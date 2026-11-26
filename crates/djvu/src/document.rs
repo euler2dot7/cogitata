@@ -126,23 +126,35 @@ impl Document {
         if let Some(own) = chunks.iter().find(|chunk| &chunk.name == b"Djbz") {
             return Some(Rc::new(Dictionary::decode(&own.data)));
         }
-        let include = chunks.iter().find(|chunk| &chunk.name == b"INCL")?;
-        let id = String::from_utf8_lossy(&include.data);
-        let id = id.trim_matches(|ch: char| ch.is_whitespace() || ch == '\0');
-        let index = self.parts.iter().position(|part| part.id == id)?;
+        // A page may include several parts, and not only a dictionary:
+        // annotations shared by the whole book are included the same
+        // way, and DjVuLibre's own tools put them first. The dictionary
+        // is in the first included part that has one.
         let mut kept = self.dictionaries.borrow_mut();
-        if let Some(at) = kept.iter().position(|(part, _)| *part == index) {
-            let entry = kept.remove(at);
-            kept.push(entry);
-        } else {
-            let (_, shared) = container::read_part(&self.source, &self.parts[index])?;
-            let data = &shared.iter().find(|chunk| &chunk.name == b"Djbz")?.data;
+        for include in chunks.iter().filter(|chunk| &chunk.name == b"INCL") {
+            let id = String::from_utf8_lossy(&include.data);
+            let id = id.trim_matches(|ch: char| ch.is_whitespace() || ch == '\0');
+            let Some(index) = self.parts.iter().position(|part| part.id == id) else {
+                continue;
+            };
+            if let Some(at) = kept.iter().position(|(part, _)| *part == index) {
+                let entry = kept.remove(at);
+                kept.push(entry);
+                return kept.last().map(|(_, dictionary)| Rc::clone(dictionary));
+            }
+            let Some((_, shared)) = container::read_part(&self.source, &self.parts[index]) else {
+                continue;
+            };
+            let Some(data) = shared.iter().find(|chunk| &chunk.name == b"Djbz") else {
+                continue;
+            };
             if kept.len() >= DICTIONARIES_KEPT {
                 kept.remove(0);
             }
-            kept.push((index, Rc::new(Dictionary::decode(data))));
+            kept.push((index, Rc::new(Dictionary::decode(&data.data))));
+            return kept.last().map(|(_, dictionary)| Rc::clone(dictionary));
         }
-        kept.last().map(|(_, dictionary)| Rc::clone(dictionary))
+        None
     }
 
     /// Decode the layers of a page.
