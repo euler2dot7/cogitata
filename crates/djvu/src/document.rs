@@ -146,7 +146,10 @@ impl Document {
     }
 
     /// Decode the layers of a page.
-    pub fn layers(&self, page: usize) -> Option<Layers> {
+    /// The layers of a page, the pictures put together only as finely as
+    /// a page `width` pixels wide needs (`usize::MAX`: in full).
+    pub fn layers(&self, page: usize, width: usize) -> Option<Layers> {
+        let full = self.info(page).map_or(1, |info| info.width as usize).max(1);
         let chunks = self.chunks(page)?;
         let named = |name: &'static [u8; 4]| chunks.iter().filter(move |chunk| &chunk.name == name);
         let mask =
@@ -156,7 +159,10 @@ impl Document {
             let mut parts = named(name);
             let mut picture = Wavelet::new(&parts.next()?.data)?;
             parts.for_each(|chunk| picture.add(&chunk.data));
-            Some(picture.pixmap())
+            // The picture covers the page at its own resolution: as many
+            // of its pixels are needed as the page will have across.
+            let needed = (width.min(full) as u64 * picture.width() as u64).div_ceil(full as u64);
+            Some(picture.pixmap_reduced(picture.reduction_for(needed as usize)))
         };
         let foreground = match (picture(b"FG44"), named(b"FGbz").next()) {
             (Some(picture), _) => Foreground::Picture(picture),
@@ -258,7 +264,7 @@ mod tests {
             (1, Some(PageInfo { width: 100, height: 50, dpi: 300 }))
         );
         assert!(document.info(1).is_none() && document.words(0).is_empty() && document.bookmarks.is_empty());
-        let layers = document.layers(0).unwrap();
+        let layers = document.layers(0, usize::MAX).unwrap();
         assert!(layers.mask.is_none() && layers.background.is_none());
         assert!(Document::new(Source::Memory(b"not a djvu file at all".to_vec())).is_none());
     }

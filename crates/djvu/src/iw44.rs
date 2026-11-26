@@ -219,10 +219,17 @@ impl Plane {
         }
     }
 
-    /// Turn the coefficients back into a picture of `width` x `height`:
-    /// one signed value per pixel. `coarse`: stop one step early and
-    /// repeat every pixel twice each way (colour needs no more).
-    fn picture(&self, width: usize, height: usize, coarse: bool) -> Vec<i8> {
+    /// Turn the coefficients back into a picture of `width` x `height`,
+    /// made `reduction` times smaller each way (1, 2, 4, 8 or 16): one
+    /// signed value per pixel, `width.div_ceil(reduction)` to a row.
+    ///
+    /// A wavelet holds the picture at every scale at once: put back
+    /// together only down to the scale asked for, a smaller picture
+    /// costs a fraction of the whole one - the finest steps are the
+    /// most work. `coarse`: the plane holds nothing finer than half
+    /// its size (colour), and each of its values stands for two pixels
+    /// each way.
+    fn picture(&self, width: usize, height: usize, coarse: bool, reduction: usize) -> Vec<i8> {
         let (stride, rows) = (self.across * 32, self.down * 32);
         let mut data = vec![0i16; stride * rows];
         // The coefficients of a block lie interleaved: the bits of a
@@ -244,7 +251,8 @@ impl Plane {
         }
         // From the coarsest scale to the finest: down the columns, then
         // along the rows.
-        let finest = if coarse { 2 } else { 1 };
+        let reduction = reduction.clamp(1, 16).next_power_of_two().min(16);
+        let finest = reduction.max(if coarse { 2 } else { 1 });
         let mut scale = 16;
         while scale >= finest {
             let (count_x, count_y) = ((width - 1) / scale + 1, (height - 1) / scale + 1);
@@ -256,11 +264,15 @@ impl Plane {
             }
             scale /= 2;
         }
-        let mut picture = Vec::with_capacity(width * height);
-        for y in 0..height {
-            let row = if coarse { y & !1 } else { y } * stride;
-            for x in 0..width {
-                let value = i32::from(data[row + if coarse { x & !1 } else { x }]);
+        // Each value of the result is the one at its place on the grid
+        // of the finest scale put back.
+        let (to_width, to_height) = (width.div_ceil(reduction), height.div_ceil(reduction));
+        let on_grid = |at: usize| (at * reduction) & !(finest - 1);
+        let mut picture = Vec::with_capacity(to_width * to_height);
+        for y in 0..to_height {
+            let row = on_grid(y) * stride;
+            for x in 0..to_width {
+                let value = i32::from(data[row + on_grid(x)]);
                 picture.push(((value + 32) >> 6).clamp(-128, 127) as i8);
             }
         }
@@ -379,9 +391,33 @@ impl Wavelet {
     }
 
     /// The picture as it stands.
+    #[cfg(test)]
     pub fn pixmap(&self) -> Pixmap {
-        let (width, height) = (self.width, self.height);
-        let brightness = self.planes[0].picture(width, height, false);
+        self.pixmap_reduced(1)
+    }
+
+    /// Width in pixels, in full.
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    /// How many times smaller the picture can be made each way (a power
+    /// of two) and still be at least `width` pixels wide: no more of it
+    /// is put together than a page shown that wide needs.
+    pub fn reduction_for(&self, width: usize) -> usize {
+        let mut reduction = 1;
+        while reduction < 16 && self.width / (reduction * 2) >= width.max(1) {
+            reduction *= 2;
+        }
+        reduction
+    }
+
+    /// The picture as it stands, made `reduction` times smaller each way
+    /// (see [`Wavelet::reduction_for`]).
+    pub fn pixmap_reduced(&self, reduction: usize) -> Pixmap {
+        let reduction = reduction.clamp(1, 16).next_power_of_two().min(16);
+        let brightness = self.planes[0].picture(self.width, self.height, false, reduction);
+        let (width, height) = (self.width.div_ceil(reduction), self.height.div_ceil(reduction));
         let mut rgb = vec![0u8; width * height * 3];
         // Stored from the bottom row up.
         let rows = |plane: &[i8], y: usize| -> std::ops::Range<usize> {
@@ -397,8 +433,8 @@ impl Wavelet {
             }
             return Pixmap { width, height, rgb };
         }
-        let blue = self.planes[1].picture(width, height, self.colour_coarse);
-        let red = self.planes[2].picture(width, height, self.colour_coarse);
+        let blue = self.planes[1].picture(self.width, self.height, self.colour_coarse, reduction);
+        let red = self.planes[2].picture(self.width, self.height, self.colour_coarse, reduction);
         for y in 0..height {
             let range = rows(&brightness, y);
             let source = brightness[range.clone()].iter().zip(&blue[range.clone()]).zip(&red[range]);
@@ -427,17 +463,39 @@ mod tests {
         let mut plane = Plane::new(64, 32);
         plane.coefficients[0] = 64 * 40;
         plane.coefficients[1024] = 64 * 40;
-        let picture = plane.picture(64, 32, false);
+        let picture = plane.picture(64, 32, false, 1);
         assert!(picture.iter().all(|&value| (39..=41).contains(&value)), "{:?}", &picture[..16]);
         // Unlike: the picture runs smoothly from one to the other.
         plane.coefficients[1024] = 64 * -20;
-        let picture = plane.picture(64, 32, false);
+        let picture = plane.picture(64, 32, false, 1);
         assert!(
             picture[..32].windows(2).all(|pair| pair[0] >= pair[1]) && picture[0] == 40 && picture[32] == -20
         );
         // Coarse: every pixel twice each way.
-        let coarse = plane.picture(64, 32, true);
+        let coarse = plane.picture(64, 32, true, 1);
         assert!(coarse.chunks(2).all(|pair| pair[0] == pair[1]));
+        // Made smaller: the same picture, at every other (fourth...)
+        // place of the coarse one.
+        let half = plane.picture(64, 32, false, 2);
+        assert_eq!(half.len(), 32 * 16);
+        assert_eq!((half[0], half[16]), (40, -20));
+        assert!(half[..17].windows(2).all(|pair| pair[0] >= pair[1]));
+        let smallest = plane.picture(64, 32, false, 16);
+        // Every sixteenth place: the two averages, and between them
+        // what the coarsest step predicts there, halfway.
+        assert_eq!(smallest, [40, 10, -20, -20, 40, 10, -20, -20]);
+    }
+
+    #[test]
+    fn a_picture_is_put_together_no_finer_than_needed() {
+        let picture = Wavelet::new(&[0, 0, 0x81, 2, 0x04, 0, 0x03, 0, 0]).unwrap();
+        assert_eq!((picture.width, picture.height), (1024, 768));
+        assert_eq!(picture.reduction_for(1200), 1);
+        assert_eq!(picture.reduction_for(512), 2);
+        assert_eq!(picture.reduction_for(300), 2);
+        assert_eq!(picture.reduction_for(1), 16);
+        let small = picture.pixmap_reduced(4);
+        assert_eq!((small.width, small.height, small.rgb.len()), (256, 192, 256 * 192 * 3));
     }
 
     #[test]

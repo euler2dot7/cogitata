@@ -203,7 +203,7 @@ impl PageSource for DjvuBook {
     }
 
     fn draw_page(&self, page: usize, width: u32, height: u32) -> Option<Vec<u8>> {
-        let layers = self.document.layers(page)?;
+        let layers = self.document.layers(page, width.clamp(1, 16_384) as usize)?;
         Some(render(&layers, width.clamp(1, 16_384) as usize, height.clamp(1, 16_384) as usize))
     }
 
