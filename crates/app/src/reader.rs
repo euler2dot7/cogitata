@@ -316,9 +316,11 @@ impl Reader {
 
     pub fn resize(&mut self, width: u32, height: u32) {
         self.window = (width, height);
-        // A window too narrow to share: the panel goes back over the page.
+        // A window too narrow to share: the panel goes back over the page
+        // (and over the bar, which steps aside as for any panel).
         if self.docked.is_some() && !self.can_dock() {
             self.drawer = self.docked.take();
+            self.bar.hide();
         }
         self.apply_dock();
     }
@@ -334,6 +336,16 @@ impl Reader {
     /// Whether the window is wide enough for the panel and a page.
     fn can_dock(&self) -> bool {
         self.window.0 as f32 - self.sidebar_px() >= 320.0 * self.scale
+    }
+
+    /// How much of the window's left belongs to the docked panel for
+    /// the pointer: none of it while the help has the whole window.
+    fn panel_reach(&self) -> f32 {
+        if self.help.is_some() {
+            0.0
+        } else {
+            self.dock()
+        }
     }
 
     /// How much of the window's left the docked panel takes.
@@ -1206,7 +1218,7 @@ impl Reader {
             return Effect::None;
         }
         let dock = self.dock();
-        self.press_in_dock = dock > 0.0 && x < dock;
+        self.press_in_dock = x < self.panel_reach();
         if self.press_in_dock {
             return Effect::None;
         }
@@ -1265,7 +1277,7 @@ impl Reader {
     pub fn hover(&mut self, x: f32, y: f32) -> Effect {
         self.pointer = (x, y);
         let dock = self.dock();
-        let over_panel = dock > 0.0 && x < dock;
+        let over_panel = x < self.panel_reach();
         let panel = self
             .docked
             .as_mut()
@@ -1283,7 +1295,7 @@ impl Reader {
     pub fn is_clickable(&self, x: f32, y: f32) -> bool {
         let dock = self.dock();
         match &self.docked {
-            Some(drawer) if x < dock => {
+            Some(drawer) if x < self.panel_reach() => {
                 matches!(drawer.sidebar.hit(x, y), Hit::Tab(_) | Hit::Row(_) | Hit::Pin)
             }
             _ => self.clickable_page(x - dock, y),
@@ -1526,6 +1538,9 @@ impl Reader {
     /// page, and what is left of a faster spin or swipe is dropped: a
     /// spread is too big a step to follow the wheel one-to-one.
     pub fn wheel(&mut self, notches: f32, now: Instant) -> Effect {
+        // (The panel as wide as it is drawn, which is not always as wide
+        // as it was last made.)
+        let reach = self.panel_reach();
         let wheel = &mut self.wheel;
         // A new gesture starts after a pause or a change of direction.
         let stale = wheel.last_event.is_some_and(|last| now.duration_since(last) > WHEEL_GESTURE_GAP);
@@ -1534,8 +1549,7 @@ impl Reader {
         }
         wheel.last_event = Some(now);
         wheel.pending += notches;
-        let dock = if self.docked.is_some() { self.preferences.sidebar_width * self.scale } else { 0.0 };
-        if let Some(drawer) = self.docked.as_mut().filter(|_| self.pointer.0 < dock) {
+        if let Some(drawer) = self.docked.as_mut().filter(|_| self.pointer.0 < reach) {
             let rows = wheel.pending.trunc();
             wheel.pending -= rows;
             drawer.sidebar.scroll_by((rows * WHEEL_LINES) as isize);
@@ -1656,8 +1670,10 @@ impl Reader {
     /// the corner going away), if it will.
     pub fn next_wake(&self) -> Option<Instant> {
         // The page number in the corner going away; a button's name
-        // coming up.
-        match (self.indicator.1, self.bar.tooltip_due()) {
+        // coming up - on the bar, which is not there under the panel or
+        // the help.
+        let naming = if self.drawer.is_some() || self.help.is_some() { None } else { self.bar.tooltip_due() };
+        match (self.indicator.1, naming) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }
@@ -1731,6 +1747,12 @@ impl Reader {
     fn paint_page(&mut self, canvas: &mut Canvas<'_>) {
         let theme = self.session.settings().theme;
         let fonts = Rc::clone(&self.fonts);
+        // The page number in the corner has had its time, whatever is
+        // over the page meanwhile: a time that has passed is not left
+        // standing, to be woken up for again and again.
+        if self.indicator.1.is_some_and(|until| Instant::now() >= until) {
+            self.indicator.1 = None;
+        }
         if let Some(scroll) = &mut self.help {
             draw_help(canvas, &*fonts, &theme, self.scale, HELP, scroll);
             return;
@@ -1938,4 +1960,186 @@ fn chapter_marks(session: &Session) -> Vec<Mark> {
         marks.push(Mark { at, depth, title: entry.title.clone() });
     });
     marks
+}
+
+#[cfg(test)]
+mod tests {
+    use cogitata_bundled_fonts::BundledFonts;
+    use cogitata_fonts::{FontNames, FontSet};
+    use cogitata_model::{BookError, BookSource, Chapter, Metadata, PageSource};
+
+    use super::*;
+
+    /// A book of blank fixed pages, 600 x 800 points, with an entry in
+    /// its contents for every page.
+    struct Sheets {
+        metadata: Metadata,
+        toc: Vec<TocEntry>,
+    }
+
+    impl Sheets {
+        fn new(pages: usize) -> Self {
+            let entry = |page| TocEntry {
+                title: format!("Section {}", page + 1),
+                target: Target { chapter: page, anchor: None },
+                children: Vec::new(),
+            };
+            Self { metadata: Metadata::default(), toc: (0..pages).map(entry).collect() }
+        }
+    }
+
+    impl BookSource for Sheets {
+        fn metadata(&self) -> &Metadata {
+            &self.metadata
+        }
+        fn toc(&self) -> &[TocEntry] {
+            &self.toc
+        }
+        fn chapter_count(&self) -> usize {
+            self.toc.len()
+        }
+        fn chapter(&self, _: usize) -> cogitata_model::Result<Chapter> {
+            Ok(Chapter::default())
+        }
+        fn chapter_weight(&self, _: usize) -> u64 {
+            1
+        }
+        fn resource(&self, path: &str) -> cogitata_model::Result<Vec<u8>> {
+            Err(BookError::NotFound(path.to_owned()))
+        }
+        fn pages(&self) -> Option<&dyn PageSource> {
+            Some(self)
+        }
+    }
+
+    impl PageSource for Sheets {
+        fn page_count(&self) -> usize {
+            self.toc.len()
+        }
+        fn page_size(&self, _: usize) -> Option<(f32, f32)> {
+            Some((600.0, 800.0))
+        }
+        fn draw_page(&self, _: usize, width: u32, height: u32) -> Option<Vec<u8>> {
+            Some(vec![255; width as usize * height as usize * 3])
+        }
+        fn locator(&self, page: usize) -> Locator {
+            Locator::chapter_start(page)
+        }
+        fn page_at(&self, locator: &Locator) -> usize {
+            locator.chapter
+        }
+    }
+
+    const WINDOW: (u32, u32) = (820, 600);
+
+    /// A reader of such a book in a window, as the program sets one up.
+    fn reader(sidebar_width: f32, sidebar_pinned: bool) -> Reader {
+        let preferences = Preferences {
+            font_px: 19.0,
+            theme: 0,
+            pages: PageMode::One,
+            zoom: Zoom::FitPage,
+            trim: false,
+            cover: false,
+            wide: false,
+            sidebar_width,
+            sidebar_pinned,
+        };
+        let fonts: Rc<dyn FontBackend> = Rc::new(FontSet::new(BundledFonts, FontNames::default()));
+        let settings = Reader::view_settings(&preferences, 1.0);
+        let session = Session::open(Box::new(Sheets::new(40)), Rc::clone(&fonts), settings, WINDOW, None);
+        let mut reader = Reader::new(session, fonts, preferences, 1.0);
+        reader.follow_session();
+        reader
+    }
+
+    fn paint(reader: &mut Reader) {
+        let mut pixels = vec![0u32; WINDOW.0 as usize * WINDOW.1 as usize];
+        let mut canvas = Canvas::new(&mut pixels, WINDOW.0, WINDOW.1).unwrap();
+        reader.paint(&mut canvas);
+    }
+
+    fn page(reader: &Reader) -> usize {
+        reader.pages.as_ref().unwrap().view.current_page()
+    }
+
+    /// Where a row of the docked panel is, as it was last drawn.
+    fn a_row(reader: &Reader, x: f32) -> f32 {
+        let sidebar = &reader.docked.as_ref().unwrap().sidebar;
+        let mut rows = (0..WINDOW.1).step_by(2).map(|y| y as f32);
+        rows.find(|y| matches!(sidebar.hit(x, *y), Hit::Row(row) if row > 3)).unwrap()
+    }
+
+    #[test]
+    fn nothing_asks_to_be_drawn_again_and_again_under_the_help() {
+        let mut reader = reader(sidebar::DEFAULT_WIDTH, false);
+        paint(&mut reader);
+        assert_eq!(reader.next_wake(), None);
+        // A page turn shows the page's number for a moment...
+        reader.execute(Command::PageDown);
+        paint(&mut reader);
+        assert!(reader.next_wake().is_some_and(|at| at > Instant::now()));
+        // ...and when the moment has passed with the help open over the
+        // page, that is the end of it: no time in the past is left to
+        // wake up for, over and over.
+        reader.execute(Command::Help);
+        assert!(reader.help.is_some());
+        reader.indicator.1 = Some(Instant::now() - Duration::from_millis(1));
+        paint(&mut reader);
+        assert_eq!(reader.next_wake(), None);
+        // The same for the name of a bar button the pointer rests on,
+        // which the help hides.
+        reader.execute(Command::Cancel);
+        reader.hover(40.0, 2.0);
+        reader.hover(40.0, 12.0);
+        let due = reader.next_wake();
+        reader.execute(Command::Help);
+        paint(&mut reader);
+        assert!(due.is_none() || reader.next_wake().is_none(), "nothing is due while the bar is not shown");
+    }
+
+    #[test]
+    fn the_help_has_the_whole_window_when_a_panel_is_docked() {
+        let mut reader = reader(sidebar::DEFAULT_WIDTH, true);
+        reader.execute(Command::Contents);
+        assert!(reader.sidebar_docked());
+        paint(&mut reader);
+        let y = a_row(&reader, 60.0);
+        reader.execute(Command::Help);
+        paint(&mut reader);
+        // Nothing of the panel is there to be clicked or pointed at...
+        assert!(!reader.is_clickable(60.0, y));
+        reader.hover(60.0, y);
+        // ...the wheel moves the help, not the list beneath it...
+        let before = reader.docked.as_ref().unwrap().sidebar.hit(60.0, y);
+        reader.wheel(3.0, Instant::now());
+        assert_eq!(reader.help, Some(3), "the help moved");
+        reader.execute(Command::Cancel);
+        paint(&mut reader);
+        assert_eq!(reader.docked.as_ref().unwrap().sidebar.hit(60.0, y), before, "the list did not");
+        // ...and a click where a row lies beneath goes to the help.
+        reader.execute(Command::Help);
+        paint(&mut reader);
+        reader.press(60.0, y);
+        reader.release(60.0, y);
+        assert_eq!(page(&reader), 0, "the book stayed where it was");
+    }
+
+    #[test]
+    fn the_wheel_over_the_page_turns_it_however_wide_the_panel_would_be() {
+        // A panel made 600 wide in a larger window: in this one it is
+        // held to six tenths of the window, 492.
+        let mut reader = reader(600.0, true);
+        reader.execute(Command::Contents);
+        assert!(reader.sidebar_docked());
+        paint(&mut reader);
+        assert_eq!(reader.dock(), 492.0);
+        reader.hover(550.0, 300.0);
+        reader.wheel(1.0, Instant::now());
+        assert_eq!(page(&reader), 1, "over the page: the page turns");
+        // Over the panel the list moves and the page stays.
+        reader.hover(100.0, 300.0);
+        reader.wheel(1.0, Instant::now() + Duration::from_secs(2));
+        assert_eq!(page(&reader), 1);
+    }
 }
