@@ -77,10 +77,7 @@ impl Fb2Book {
         }
         let invalid = |error: cogitata_zip::ZipError| BookError::Format(error.to_string());
         let archive = ZipArchive::new(store).map_err(invalid)?;
-        let name = archive
-            .names()
-            .find(|name| name.to_ascii_lowercase().ends_with(".fb2"))
-            .or_else(|| archive.names().next())
+        let name = book_in(archive.names())
             .map(str::to_owned)
             .ok_or_else(|| BookError::Format("the archive is empty".into()))?;
         Self::read(Box::new(archive.into_stream(&name).map_err(invalid)?))
@@ -142,6 +139,20 @@ impl Fb2Book {
 
         assembly.finish(Pictures { source, binaries: Binaries::new(pictures_from, ids) })
     }
+}
+
+/// Which entry of an archive is the book: one named `.fb2`, or failing
+/// that any - but not what a Mac puts into its archives beside each
+/// file (`__MACOSX/._book.fb2`: the file's attributes, not a book), nor
+/// a folder. Of several, the first by name, so that the same archive
+/// always opens as the same book: the names come in no order.
+fn book_in<'a>(names: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let rank = |name: &str| {
+        let file = name.rsplit('/').next().unwrap_or(name);
+        let aside = name.split('/').any(|part| part == "__MACOSX") || file.starts_with("._");
+        (aside || file.is_empty(), !name.to_ascii_lowercase().ends_with(".fb2"))
+    };
+    names.min_by_key(|name| (rank(name), *name))
 }
 
 /// A book being put together from the pieces of its file.
@@ -484,31 +495,43 @@ mod tests {
 
     /// The same, deflated at the given level (0: only stored blocks).
     fn zipped_at(name: &str, data: &[u8], level: u8) -> Vec<u8> {
-        let packed = miniz_oxide::deflate::compress_to_vec(data, level);
+        archive_of(&[(name, data)], level)
+    }
+
+    /// A ZIP archive of these entries, deflated at the given level.
+    fn archive_of(entries: &[(&str, &[u8])], level: u8) -> Vec<u8> {
         let mut out = Vec::new();
-        let header = |out: &mut Vec<u8>, signature: u32, central: bool| {
-            out.extend(signature.to_le_bytes());
-            out.extend([20, 0].repeat(if central { 2 } else { 1 })); // versions
-            out.extend([0, 0, 8, 0, 0, 0, 0, 0]); // flags, deflate, time, date
-            out.extend(0u32.to_le_bytes()); // checksum: not looked at when read in parts
-            out.extend((packed.len() as u32).to_le_bytes());
-            out.extend((data.len() as u32).to_le_bytes());
-            out.extend((name.len() as u16).to_le_bytes());
-            out.extend([0u8; 2]); // extra
-            if central {
-                out.extend([0u8; 14]); // comment, disk, attributes, offset of the entry
-            }
-            out.extend(name.as_bytes());
-        };
-        header(&mut out, 0x0403_4b50, false);
-        out.extend(&packed);
-        let directory = out.len() as u32;
-        header(&mut out, 0x0201_4b50, true);
-        let size = out.len() as u32 - directory;
+        let mut directory = Vec::new();
+        for (name, data) in entries {
+            let packed = miniz_oxide::deflate::compress_to_vec(data, level);
+            let header = |out: &mut Vec<u8>, signature: u32, at: Option<u32>| {
+                out.extend(signature.to_le_bytes());
+                out.extend([20, 0].repeat(if at.is_some() { 2 } else { 1 })); // versions
+                out.extend([0, 0, 8, 0, 0, 0, 0, 0]); // flags, deflate, time, date
+                out.extend(0u32.to_le_bytes()); // checksum: not looked at when read in parts
+                out.extend((packed.len() as u32).to_le_bytes());
+                out.extend((data.len() as u32).to_le_bytes());
+                out.extend((name.len() as u16).to_le_bytes());
+                out.extend([0u8; 2]); // extra
+                if let Some(at) = at {
+                    out.extend([0u8; 10]); // comment, disk, attributes
+                    out.extend(at.to_le_bytes()); // where the entry is
+                }
+                out.extend(name.as_bytes());
+            };
+            let at = out.len() as u32;
+            header(&mut out, 0x0403_4b50, None);
+            out.extend(&packed);
+            header(&mut directory, 0x0201_4b50, Some(at));
+        }
+        let start = out.len() as u32;
+        out.extend(&directory);
         out.extend(0x0605_4b50u32.to_le_bytes());
-        out.extend([0, 0, 0, 0, 1, 0, 1, 0]);
-        out.extend(size.to_le_bytes());
-        out.extend(directory.to_le_bytes());
+        out.extend([0, 0, 0, 0]);
+        out.extend((entries.len() as u16).to_le_bytes());
+        out.extend((entries.len() as u16).to_le_bytes());
+        out.extend((directory.len() as u32).to_le_bytes());
+        out.extend(start.to_le_bytes());
         out.extend([0u8; 2]);
         out
     }
@@ -680,6 +703,35 @@ mod tests {
         assert_eq!(meta.authors, ["A B"]);
         assert_eq!(book.chapter_count(), 1);
         assert_eq!(book.resource("p").unwrap(), b"!");
+    }
+
+    #[test]
+    fn the_book_is_found_among_what_else_an_archive_holds() {
+        // As a Mac packs it: beside the book, a file of the same name
+        // with `._` before it, which is not a book. Entries come out of
+        // an archive in no order, a different one each time.
+        let book = b"<FictionBook><body><section><p>the book</p></section></body></FictionBook>";
+        let other = b"<FictionBook><body><section><p>another</p></section></body></FictionBook>";
+        let archive = archive_of(
+            &[
+                ("__MACOSX/._book.fb2", &[0, 5, 22, 7, 0, 2, 0, 0][..]),
+                ("notes/._zebra.fb2", &[0, 5, 22, 7][..]),
+                ("zebra.FB2", &other[..]),
+                ("book.fb2", &book[..]),
+                ("cover.jpg", &[0xff, 0xd8][..]),
+            ],
+            6,
+        );
+        for _ in 0..40 {
+            let book = Fb2Book::from_bytes(&archive).unwrap();
+            assert_eq!(show(&book.chapter(0).unwrap()), ["the book"], "the first by name, each time");
+        }
+        // No name says which is the book: still not the Mac's own files.
+        let archive =
+            archive_of(&[("__MACOSX/._a", &[0, 5][..]), ("._b", &[0, 5][..]), ("text", &book[..])], 6);
+        for _ in 0..40 {
+            assert!(Fb2Book::from_bytes(&archive).is_ok());
+        }
     }
 
     #[test]
