@@ -97,18 +97,23 @@ pub fn run(args: Args) -> Result<(), Error> {
     drop(terminal);
     asked?;
 
-    state.books.insert(key, reader.session().locator());
+    // What is this reader's own goes into the file as it is now: another
+    // reader may have written to it since this one read it.
     let preferences = reader.preferences();
-    state.terminal = Some(TerminalState {
+    let terminal = TerminalState {
         theme: preferences.theme_name().to_owned(),
         pages: preferences.pages.name().to_owned(),
         wide: preferences.wide,
         column: preferences.column,
+    };
+    let saved = store.as_ref().map(|store| {
+        store.update(|state| {
+            state.books.insert(key, reader.session().locator());
+            state.terminal = Some(terminal);
+        })
     });
-    if let Some(store) = &store {
-        if let Err(error) = store.save(&state) {
-            eprintln!("cogitata: could not save reading position: {error}");
-        }
+    if let Some(Err(error)) = saved {
+        eprintln!("cogitata: could not save reading position: {error}");
     }
     Ok(read?)
 }

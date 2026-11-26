@@ -158,21 +158,25 @@ pub fn run(args: Args) -> Result<(), Error> {
     }
 
     window::run(reader, |reader| {
-        state.books.insert(key.clone(), reader.session().locator());
-        state.font_px = Some(reader.preferences().font_px);
-        state.theme = Some(reader.preferences().theme_name().to_owned());
-        state.pages = Some(reader.preferences().pages.name().to_owned());
-        state.zoom = Some(reader.preferences().zoom.name());
-        state.trim = Some(reader.preferences().trim);
-        state.cover = Some(reader.preferences().cover);
-        state.wide = Some(reader.preferences().wide);
-        state.sidebar_width = Some(reader.preferences().sidebar_width);
-        state.sidebar_pinned = Some(reader.preferences().sidebar_pinned);
-        state.sidebar_open = reader.sidebar_docked();
-        if let Some(store) = &store {
-            if let Err(error) = store.save(&state) {
-                eprintln!("cogitata: could not save reading position: {error}");
-            }
+        // What is this window's own goes into the file as it is now:
+        // another reader may have written to it since this one read it.
+        let saved = store.as_ref().map(|store| {
+            store.update(|state| {
+                state.books.insert(key.clone(), reader.session().locator());
+                state.font_px = Some(reader.preferences().font_px);
+                state.theme = Some(reader.preferences().theme_name().to_owned());
+                state.pages = Some(reader.preferences().pages.name().to_owned());
+                state.zoom = Some(reader.preferences().zoom.name());
+                state.trim = Some(reader.preferences().trim);
+                state.cover = Some(reader.preferences().cover);
+                state.wide = Some(reader.preferences().wide);
+                state.sidebar_width = Some(reader.preferences().sidebar_width);
+                state.sidebar_pinned = Some(reader.preferences().sidebar_pinned);
+                state.sidebar_open = reader.sidebar_docked();
+            })
+        });
+        if let Some(Err(error)) = saved {
+            eprintln!("cogitata: could not save reading position: {error}");
         }
     })
 }

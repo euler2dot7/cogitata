@@ -166,9 +166,28 @@ impl Store {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let temporary = self.path.with_extension("tmp");
+        // (A name of this process's own: two readers saving at once do
+        // not write into each other's file.)
+        let temporary = self.path.with_extension(format!("tmp{}", std::process::id()));
         fs::write(&temporary, state.serialize())?;
         fs::rename(&temporary, &self.path)
+    }
+
+    /// Change what is stored: the file as it is now, with `change` made
+    /// to it. A reader saves this way, and changes only what is its own
+    /// (its book's place, its settings) - so that two readers open at
+    /// once do not undo each other's saving with what each read from
+    /// the file when it started.
+    pub fn update(&self, change: impl FnOnce(&mut State)) -> io::Result<()> {
+        let mut state = match fs::read_to_string(&self.path) {
+            Ok(text) => State::parse(&text),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => State::default(),
+            // Not to be read just now: better not saved than saved
+            // without what the file holds.
+            Err(error) => return Err(error),
+        };
+        change(&mut state);
+        self.save(&state)
     }
 }
 
@@ -267,6 +286,39 @@ mod tests {
         let state = State { font_px: Some(20.0), ..State::default() };
         store.save(&state).unwrap();
         assert_eq!(store.load(), state);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn two_readers_do_not_undo_each_others_saving() {
+        let dir = std::env::temp_dir().join(format!("cogitata-store-test-two-{}", std::process::id()));
+        let (first, second) = (Store::at(dir.join("state")), Store::at(dir.join("state")));
+        let place = |chapter| Locator { chapter, position: Position::default() };
+        let put = |store: &Store, book: &str, chapter| {
+            store.update(|state| {
+                state.books.insert(book.into(), place(chapter));
+            })
+        };
+        put(&first, "/books/old", 1).unwrap();
+        // Both start, and read the file; then each saves as it goes.
+        let (_, _) = (first.load(), second.load());
+        first
+            .update(|state| {
+                state.books.insert("/books/a".into(), place(5));
+                state.theme = Some("dark".into());
+            })
+            .unwrap();
+        second
+            .update(|state| {
+                state.books.insert("/books/b".into(), place(7));
+                state.terminal = Some(TerminalState { column: 60, ..TerminalState::default() });
+            })
+            .unwrap();
+        put(&first, "/books/a", 6).unwrap();
+        let saved = first.load();
+        let places: Vec<_> = saved.books.iter().map(|(book, at)| (book.as_str(), at.chapter)).collect();
+        assert_eq!(places, [("/books/a", 6), ("/books/b", 7), ("/books/old", 1)]);
+        assert_eq!((saved.theme.as_deref(), saved.terminal.map(|t| t.column)), (Some("dark"), Some(60)));
         fs::remove_dir_all(&dir).unwrap();
     }
 }
