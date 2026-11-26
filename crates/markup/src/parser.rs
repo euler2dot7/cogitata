@@ -37,6 +37,12 @@ struct Parser<'a> {
     open: Vec<NodeId>,
 }
 
+/// Whether a name (of an element, of a processing instruction) can
+/// begin with this character.
+fn name_start(ch: char) -> bool {
+    ch.is_alphabetic() || ch == '_'
+}
+
 impl<'a> Parser<'a> {
     fn rest(&self) -> &'a str {
         &self.input[self.pos..]
@@ -65,13 +71,17 @@ impl<'a> Parser<'a> {
                 self.doc.push_text(self.current(), &cdata[..end]);
                 self.pos += 9;
                 self.skip_past("]]>");
-            } else if rest.starts_with("<?") {
+            } else if rest.starts_with("<?") && rest[2..].starts_with(name_start) {
+                // (A processing instruction has a name. `<?` before
+                // anything else is text - in a book that writes its
+                // formulas with a bare `<`, text that must not swallow
+                // the rest of the book.)
                 self.skip_past("?>");
             } else if rest.starts_with("<!") {
                 self.skip_declaration();
             } else if rest.starts_with("</") {
                 self.close_tag();
-            } else if rest[1..].starts_with(|c: char| c.is_alphabetic() || c == '_') {
+            } else if rest[1..].starts_with(name_start) {
                 self.open_tag();
             } else {
                 // A lone '<' that does not start a tag is literal text.
@@ -233,6 +243,13 @@ mod tests {
         let doc = parse_bytes(src.as_bytes(), Syntax::Xml);
         assert_eq!(doc.root().elements().count(), 1);
         assert_eq!(doc.root().child("r").unwrap().text(), "ok");
+    }
+
+    #[test]
+    fn a_processing_instruction_has_a_name_or_it_is_text() {
+        let doc = parse("<r><?pi <x>?><p>a <?\u{bb}, b</p><p>c <? d</p></r>", Syntax::Xml);
+        let texts: Vec<String> = doc.root().child("r").unwrap().elements().map(|p| p.text()).collect();
+        assert_eq!(texts, ["a <?\u{bb}, b", "c <? d"]);
     }
 
     #[test]
