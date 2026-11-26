@@ -77,8 +77,10 @@ const ROW_GAP: f32 = 6.0;
 const TRIMMED_GAP: f32 = 18.0;
 /// What a step (a wheel notch, an arrow key) scrolls, in logical pixels.
 const STEP: f32 = 48.0;
-/// Drawn pages kept: at most this many bytes.
-const CACHE_BYTES: usize = 160 * 1024 * 1024;
+/// Drawn pages kept besides those in view: the rows just before and
+/// just after them (turning back a page, or on, takes no drawing), and
+/// at most this many bytes of them.
+const CACHE_BYTES: usize = 48 * 1024 * 1024;
 /// Looking for the pages' margins: how many left and how many right
 /// pages are looked at, and how wide they are drawn for it.
 const MARGIN_SAMPLES: usize = 3;
@@ -734,15 +736,23 @@ impl PageView {
 
     /// Drop the pages shown longest ago, down to what memory is given.
     fn forget_old(&mut self) {
+        // The pages of the rows in view, and of a row each side.
+        let (first, last) = (self.row_at(self.top), self.row_at(self.top + self.view.1 - 1.0));
+        let near = |row: usize| self.rows.get(row).map(|row| row.first..row.first + row.count);
+        let from = near(first.saturating_sub(1)).map_or(0, |pages| pages.start);
+        let to = near(last + 1).or_else(|| near(last)).map_or(0, |pages| pages.end);
+        let paints = self.paints;
+        // What is in view stays, whatever its size; what is far goes, and
+        // so does a page drawn before at another size or in other
+        // colours than it is shown in now.
+        let shown: Vec<usize> = self.drawn.iter().filter(|d| d.used == paints).map(|d| d.page).collect();
+        self.drawn.retain(|drawn| {
+            drawn.used == paints || ((from..to).contains(&drawn.page) && !shown.contains(&drawn.page))
+        });
         let bytes = |drawn: &[Drawn]| drawn.iter().map(|d| d.pixels.len() * 4).sum::<usize>();
-        // What is in view stays, whatever its size.
-        while bytes(&self.drawn) > CACHE_BYTES || self.drawn.len() > 12 {
-            let oldest = self
-                .drawn
-                .iter()
-                .enumerate()
-                .filter(|(_, d)| d.used != self.paints)
-                .min_by_key(|(_, d)| d.used);
+        while bytes(&self.drawn) > CACHE_BYTES {
+            let oldest =
+                self.drawn.iter().enumerate().filter(|(_, d)| d.used != paints).min_by_key(|(_, d)| d.used);
             match oldest {
                 Some((index, _)) => drop(self.drawn.swap_remove(index)),
                 None => break,
@@ -1067,6 +1077,34 @@ mod tests {
         assert!(r < 110 && g < 110 && b < r, "a highlighter turns dark: {r} {g} {b}");
         let sepia = Theme::SEPIA.background;
         assert_eq!(themed_rgb([255, 255, 255], &Theme::SEPIA), [sepia.0, sepia.1, sepia.2]);
+    }
+
+    #[test]
+    fn only_the_pages_around_the_view_are_kept() {
+        let (book, mut pages) = view(Zoom::FitPage, PageMode::One, (60, 80));
+        let mut pixels = vec![0u32; 60 * 80];
+        for _ in 0..6 {
+            pages.draw_ahead(&book, &Theme::LIGHT);
+            pages.step(true, true);
+            let mut canvas = Canvas::new(&mut pixels, 60, 80).unwrap();
+            pages.paint(&mut canvas, &book, &Theme::LIGHT);
+        }
+        // On page 6: pages 5, 6 and 7 (drawn ahead) are kept, no more.
+        let mut kept: Vec<usize> = pages.drawn.iter().map(|drawn| drawn.page).collect();
+        kept.sort_unstable();
+        assert_eq!((pages.current_page(), kept), (6, vec![5, 6]));
+        pages.draw_ahead(&book, &Theme::LIGHT);
+        assert_eq!(pages.drawn.len(), 3);
+        // Turning back a page draws nothing.
+        let draws = book.draws.get();
+        pages.step(false, true);
+        let mut canvas = Canvas::new(&mut pixels, 60, 80).unwrap();
+        pages.paint(&mut canvas, &book, &Theme::LIGHT);
+        assert_eq!(book.draws.get(), draws);
+        // Shown in other colours: the page drawn in the old ones goes.
+        let mut canvas = Canvas::new(&mut pixels, 60, 80).unwrap();
+        pages.paint(&mut canvas, &book, &Theme::DARK);
+        assert_eq!(pages.drawn.iter().filter(|drawn| drawn.page == 5).count(), 1);
     }
 
     #[test]
