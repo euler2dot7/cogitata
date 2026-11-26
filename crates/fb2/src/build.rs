@@ -1,4 +1,9 @@
-//! From the XML tree of an FB2 file to chapters and a table of contents.
+//! From the XML of an FB2 file to chapters and a table of contents.
+//!
+//! The builder is given the document piece by piece, as trees - the
+//! cover, then for each body its sections and what lies between them -
+//! and gives finished chapters back as it goes ([`Builder::drain`]), so
+//! that neither the whole document nor the whole book is ever held.
 //!
 //! FB2 nests `<section>`s to any depth and has no notion of a "file per
 //! chapter" the way EPUB has, so this module decides where chapters begin:
@@ -27,8 +32,10 @@ const SPLIT_DEPTH: usize = 2;
 const CARRY_LIMIT: u64 = 2000;
 /// Heading size by nesting level, as a multiple of the body size.
 const HEADING_SIZES: [f32; 4] = [1.7, 1.45, 1.25, 1.1];
-/// Placeholder chapter of a link whose target is not known yet.
-const UNRESOLVED: usize = usize::MAX;
+/// The chapter of a link whose target is not known when the link is
+/// built (it may lie further on in the book): the book fills it in
+/// when the chapter is handed out.
+pub(crate) const UNRESOLVED: usize = usize::MAX;
 
 /// The formatting in force at a point of the document.
 #[derive(Debug, Clone, Copy)]
@@ -81,16 +88,31 @@ struct Line {
     content: bool,
 }
 
+/// What is left when every piece has been built and every chapter
+/// drained.
 pub(crate) struct Built {
-    pub chapters: Vec<Chapter>,
-    pub weights: Vec<u64>,
     pub toc: Vec<TocEntry>,
+    /// The chapter of every element id, for resolving links.
+    pub ids: HashMap<String, usize>,
+}
+
+/// The body being built.
+struct Body {
+    /// A notes body: one chapter that footnote links point into.
+    notes: bool,
+    /// The chapter it begins.
+    chapter: usize,
+    title: String,
+    toc: Vec<TocEntry>,
 }
 
 #[derive(Default)]
 pub(crate) struct Builder {
-    chapters: Vec<Chapter>,
-    weights: Vec<u64>,
+    /// Chapters finished and not yet drained, each with its weight.
+    finished: Vec<(Chapter, u64)>,
+    /// How many chapters were finished: the number of the one in hand.
+    count: usize,
+    body: Option<Body>,
     toc: Vec<TocEntry>,
     /// Chapter of every element id, for resolving links.
     ids: HashMap<String, usize>,
@@ -119,59 +141,75 @@ impl Builder {
         self.finish_chapter();
     }
 
-    /// One `<body>`: the book itself, or (any later or named body) its
-    /// notes, which become a single chapter that footnote links point into.
-    pub fn body(&mut self, body: NodeRef<'_>) {
+    /// A `<body>` begins: the book itself, or (any later one, or one
+    /// with a name) its notes, which become a single chapter that
+    /// footnote links point into.
+    pub fn begin_body(&mut self, named: bool) {
+        self.end_body();
         self.finish_chapter();
-        let is_notes = self.bodies > 0 || body.attr("name").is_some();
+        let notes = self.bodies > 0 || named;
         self.bodies += 1;
-        if !is_notes {
-            let mut toc = Vec::new();
-            for child in body.elements() {
-                match child.local_name() {
-                    "section" => self.section(child, 0, &mut toc),
-                    _ => self.block(child, Flow::body(), 0),
-                }
-            }
-            self.toc.append(&mut toc);
-            return self.finish_chapter();
-        }
+        self.body = Some(Body { notes, chapter: self.count, title: String::new(), toc: Vec::new() });
+    }
 
-        let chapter = self.chapters.len();
-        let mut title = String::new();
-        for child in body.elements() {
-            match child.local_name() {
-                "title" => title = self.title(child, 0),
-                "section" => {
-                    self.notes = true;
-                    self.section(child, SPLIT_DEPTH, &mut Vec::new());
-                    self.notes = false;
-                }
-                _ => self.block(child, Flow::body(), SPLIT_DEPTH),
-            }
+    /// A top-level `<section>` of the body in hand.
+    pub fn body_section(&mut self, section: NodeRef<'_>) {
+        let Some(mut body) = self.body.take() else { return };
+        if body.notes {
+            self.notes = true;
+            self.section(section, SPLIT_DEPTH, &mut Vec::new());
+            self.notes = false;
+        } else {
+            self.section(section, 0, &mut body.toc);
         }
-        if !self.blocks.is_empty() {
-            let title = if title.is_empty() { "Notes".to_owned() } else { title };
-            self.toc.push(TocEntry { title, target: Target { chapter, anchor: None }, children: Vec::new() });
+        self.body = Some(body);
+    }
+
+    /// Any other element of the body in hand: its title, an epigraph...
+    pub fn body_block(&mut self, node: NodeRef<'_>) {
+        let Some(mut body) = self.body.take() else { return };
+        match (body.notes, node.local_name()) {
+            (_, "section") => {
+                self.body = Some(body);
+                return self.body_section(node);
+            }
+            (true, "title") => body.title = self.title(node, 0),
+            (true, _) => self.block(node, Flow::body(), SPLIT_DEPTH),
+            (false, _) => self.block(node, Flow::body(), 0),
+        }
+        self.body = Some(body);
+    }
+
+    /// The body in hand has ended.
+    pub fn end_body(&mut self) {
+        let Some(mut body) = self.body.take() else { return };
+        if !body.notes {
+            self.toc.append(&mut body.toc);
+        } else if !self.blocks.is_empty() {
+            let title = if body.title.is_empty() { "Notes".to_owned() } else { body.title };
+            let target = Target { chapter: body.chapter, anchor: None };
+            self.toc.push(TocEntry { title, target, children: Vec::new() });
         }
         self.finish_chapter();
     }
 
-    pub fn finish(mut self) -> Built {
+    /// The chapters finished since the last call, in order, each with
+    /// its weight. Links to places by id have [`UNRESOLVED`] for their
+    /// chapter until the whole book is known ([`Built::ids`]).
+    pub fn drain(&mut self) -> impl Iterator<Item = (Chapter, u64)> + '_ {
+        self.finished.drain(..)
+    }
+
+    /// Every piece has been given: close what is open, so that the last
+    /// chapters can be drained.
+    pub fn end(&mut self) {
+        self.end_body();
         self.finish_chapter();
-        // Every id is known now: point the links at their chapters. A link
-        // to an id that does not exist stays within its own chapter.
-        for (index, chapter) in self.chapters.iter_mut().enumerate() {
-            for link in &mut chapter.links {
-                if let LinkTarget::Internal(target) = link {
-                    if target.chapter == UNRESOLVED {
-                        let id = target.anchor.as_deref().unwrap_or("");
-                        target.chapter = self.ids.get(id).copied().unwrap_or(index);
-                    }
-                }
-            }
-        }
-        Built { chapters: self.chapters, weights: self.weights, toc: self.toc }
+    }
+
+    /// What remains once the chapters are drained.
+    pub fn finish(self) -> Built {
+        Built { toc: self.toc, ids: self.ids }
     }
 
     fn finish_chapter(&mut self) {
@@ -184,13 +222,14 @@ impl Builder {
         }
         self.anchors.clear();
         let blocks = std::mem::take(&mut self.blocks);
-        self.chapters.push(Chapter { blocks, links: std::mem::take(&mut self.links) });
-        self.weights.push(std::mem::take(&mut self.weight).max(1));
+        let chapter = Chapter { blocks, links: std::mem::take(&mut self.links) };
+        self.finished.push((chapter, std::mem::take(&mut self.weight).max(1)));
+        self.count += 1;
     }
 
     /// Remember where an element id is and anchor the next paragraph to it.
     fn mark(&mut self, id: &str) {
-        self.ids.insert(id.to_owned(), self.chapters.len());
+        self.ids.insert(id.to_owned(), self.count);
         self.anchors.push(id.into());
     }
 
@@ -199,7 +238,7 @@ impl Builder {
             self.finish_chapter();
         }
         self.carry = false;
-        let chapter = self.chapters.len();
+        let chapter = self.count;
         // A section that opens its chapter is found by the chapter alone;
         // one further down needs an anchor, its own id or a made-up one.
         let opens_chapter = self.blocks.is_empty();
@@ -421,7 +460,7 @@ impl Builder {
                 _ => {}
             }
             if let Some(id) = child.attr("id") {
-                self.ids.insert(id.to_owned(), self.chapters.len());
+                self.ids.insert(id.to_owned(), self.count);
                 line.inlines.push(Inline::Anchor(id.into()));
             }
             self.inlines(child, style, link, line);

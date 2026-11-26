@@ -13,21 +13,6 @@ const KOI8R_LETTERS: &str = "юабцдефгхийклмнопярстужвь�
 /// windows-1252, bytes 0x80..=0x9F; the rest equals Latin-1.
 const CP1252_HIGH: &str = "€\u{fffd}‚ƒ„…†‡ˆ‰Š‹Œ\u{fffd}Ž\u{fffd}\u{fffd}‘’“”•–—˜™š›œ\u{fffd}žŸ";
 
-/// Decode a whole XML file, taking its bytes: UTF-8 (nearly every FB2
-/// file of today) becomes text without being copied, so that a large
-/// book is not held twice while it is opened.
-pub(crate) fn decode_owned(bytes: Vec<u8>) -> String {
-    let utf8 = !bytes.starts_with(b"\xEF\xBB\xBF")
-        && !bytes.starts_with(b"\xFF\xFE")
-        && !bytes.starts_with(b"\xFE\xFF")
-        && matches!(declared_encoding(&bytes).as_str(), "" | "utf-8" | "utf8");
-    if utf8 {
-        return String::from_utf8(bytes)
-            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
-    }
-    decode(&bytes).into_owned()
-}
-
 /// Decode a whole XML file.
 pub(crate) fn decode(bytes: &[u8]) -> Cow<'_, str> {
     if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
@@ -38,24 +23,25 @@ pub(crate) fn decode(bytes: &[u8]) -> Cow<'_, str> {
             return Cow::Owned(utf16(rest, big_endian));
         }
     }
-    let table = |high: &str, first: u8| -> Vec<char> {
-        let mut chars: Vec<char> = (0..first).map(char::from).collect();
-        chars.extend(high.chars());
-        chars
-    };
-    let single_byte = |chars: Vec<char>| -> Cow<'_, str> {
-        Cow::Owned(bytes.iter().map(|&b| chars.get(b as usize).copied().unwrap_or('\u{fffd}')).collect())
-    };
-    match declared_encoding(bytes).as_str() {
+    match single_byte_table(&declared_encoding(bytes)) {
+        Some(table) => Cow::Owned(bytes.iter().map(|&byte| table[usize::from(byte)]).collect()),
+        // UTF-8, or something unknown that is hopefully close to it.
+        None => String::from_utf8_lossy(bytes),
+    }
+}
+
+/// The characters of an encoding of one byte a character, by that
+/// byte; `None` for anything else (UTF-8 and what is unknown).
+fn single_byte_table(encoding: &str) -> Option<Box<[char; 256]>> {
+    let mut chars: Vec<char> = (0..0x80u8).map(char::from).collect();
+    match encoding {
         "windows-1251" | "cp1251" | "win-1251" | "windows1251" | "1251" => {
-            let mut chars = table(CP1251_HIGH, 0x80);
+            chars.extend(CP1251_HIGH.chars());
             chars.extend((0x410..=0x44f).filter_map(char::from_u32));
-            single_byte(chars)
         }
         "koi8-r" | "koi8r" | "koi8" => {
             // The upper half below the letters is box drawing, which books
             // do not use; only the few characters that matter are mapped.
-            let mut chars = table("", 0x80);
             chars.extend((0x80..0xc0).map(|b| match b {
                 0x9a => '\u{a0}',
                 0xa3 => 'ё',
@@ -64,15 +50,114 @@ pub(crate) fn decode(bytes: &[u8]) -> Cow<'_, str> {
                 _ => '\u{fffd}',
             }));
             chars.extend(KOI8R_LETTERS.chars());
-            single_byte(chars)
         }
         "windows-1252" | "cp1252" | "iso-8859-1" | "latin1" | "latin-1" => {
-            let mut chars = table(CP1252_HIGH, 0x80);
+            chars.extend(CP1252_HIGH.chars());
             chars.extend((0xa0..=0xff).filter_map(char::from_u32));
-            single_byte(chars)
         }
-        // UTF-8, or something unknown that is hopefully close to it.
-        _ => String::from_utf8_lossy(bytes),
+        _ => return None,
+    }
+    chars.resize(256, '\u{fffd}');
+    let table: Box<[char]> = chars.into_boxed_slice();
+    table.try_into().ok()
+}
+
+/// Turns the bytes of a file into text as they arrive, piece by piece,
+/// for the encodings in which a byte below 0x80 is always that ASCII
+/// character (UTF-8 and the one-byte encodings). A book can then be
+/// read in a stream, and offsets counted in its bytes hold for its
+/// markup.
+#[derive(Clone)]
+pub(crate) enum Transcoder {
+    Utf8 {
+        /// The start of a character whose rest has not arrived.
+        pending: Vec<u8>,
+        /// Whether the file's first bytes have been seen.
+        started: bool,
+    },
+    OneByte(Box<[char; 256]>),
+}
+
+impl Transcoder {
+    /// The transcoder for a file, from its first bytes. `None` for
+    /// UTF-16, which is not read in a stream ([`decode`] reads it whole).
+    pub fn for_head(head: &[u8]) -> Option<Self> {
+        if head.starts_with(b"\xFF\xFE") || head.starts_with(b"\xFE\xFF") {
+            return None;
+        }
+        Some(match single_byte_table(&declared_encoding(head)) {
+            Some(table) if !head.starts_with(b"\xEF\xBB\xBF") => Transcoder::OneByte(table),
+            _ => Transcoder::Utf8 { pending: Vec::new(), started: false },
+        })
+    }
+
+    /// Take in the next bytes of the file and append their text.
+    pub fn feed(&mut self, bytes: &[u8], out: &mut String) {
+        let (pending, started) = match self {
+            Transcoder::OneByte(table) => {
+                return out.extend(bytes.iter().map(|&byte| table[usize::from(byte)]))
+            }
+            Transcoder::Utf8 { pending, started } => (pending, started),
+        };
+        // A character cut in two by the end of the last piece is put
+        // together with its rest.
+        let joined;
+        let mut bytes = bytes;
+        if !pending.is_empty() {
+            let mut whole = std::mem::take(pending);
+            whole.extend_from_slice(bytes);
+            joined = whole;
+            bytes = &joined;
+        }
+        let mark = out.len();
+        loop {
+            match std::str::from_utf8(bytes) {
+                Ok(text) => {
+                    out.push_str(text);
+                    break;
+                }
+                Err(error) => {
+                    let (valid, rest) = bytes.split_at(error.valid_up_to());
+                    out.push_str(std::str::from_utf8(valid).unwrap_or(""));
+                    match error.error_len() {
+                        // Not UTF-8: one mark for the bad bytes.
+                        Some(bad) => {
+                            out.push('\u{fffd}');
+                            bytes = &rest[bad..];
+                        }
+                        // The start of a character: its rest comes next.
+                        None => {
+                            pending.extend_from_slice(rest);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        // A byte order mark at the very start of the file is not text.
+        if !*started && out.len() > mark {
+            *started = true;
+            if out[mark..].starts_with('\u{feff}') {
+                out.replace_range(mark..mark + '\u{feff}'.len_utf8(), "");
+            }
+        }
+    }
+
+    /// The file has ended: a character left unfinished is marked.
+    pub fn finish(&mut self, out: &mut String) {
+        if let Transcoder::Utf8 { pending, .. } = self {
+            if !std::mem::take(pending).is_empty() {
+                out.push('\u{fffd}');
+            }
+        }
+    }
+
+    /// The text of a short piece that stands on its own (a tag).
+    pub fn piece(&self, bytes: &[u8]) -> String {
+        match self {
+            Transcoder::OneByte(table) => bytes.iter().map(|&byte| table[usize::from(byte)]).collect(),
+            Transcoder::Utf8 { .. } => String::from_utf8_lossy(bytes).into_owned(),
+        }
     }
 }
 
@@ -131,14 +216,25 @@ mod tests {
     }
 
     #[test]
-    fn owned_bytes_decode_alike() {
-        for bytes in [
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><p>Да</p>".as_bytes().to_vec(),
-            b"<?xml version=\"1.0\" encoding=\"windows-1251\"?><p>\xc4\xe0</p>".to_vec(),
-            b"<p>broken \xff utf-8</p>".to_vec(),
-            "\u{feff}<p>Да</p>".as_bytes().to_vec(),
-        ] {
-            assert_eq!(decode_owned(bytes.clone()), decode(&bytes));
+    fn a_stream_decodes_as_the_whole_does_however_it_is_cut() {
+        let files: [&[u8]; 5] = [
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><p>Да — «нет» 😀</p>".as_bytes(),
+            b"<?xml version=\"1.0\" encoding=\"windows-1251\"?><p>\xc4\xe0 \xb9</p>",
+            b"<?xml version='1.0' encoding='KOI8-R'?><p>\xf0\xd2\xc9\xd7\xc5\xd4 \xa3</p>",
+            b"<p>broken \xff utf-8 \xd0</p>\xd0",
+            "\u{feff}<p>Да</p>".as_bytes(),
+        ];
+        for bytes in files {
+            for size in [1, 2, 3, 5, 7, 1000] {
+                let mut transcoder = Transcoder::for_head(bytes).unwrap();
+                let mut text = String::new();
+                bytes.chunks(size).for_each(|piece| transcoder.feed(piece, &mut text));
+                transcoder.finish(&mut text);
+                assert_eq!(text, decode(bytes), "in pieces of {size}");
+            }
         }
+        assert!(Transcoder::for_head(b"\xff\xfe<\0p\0").is_none(), "UTF-16 is read whole");
+        let cyrillic = Transcoder::for_head(b"<?xml version=\"1.0\" encoding=\"windows-1251\"?>").unwrap();
+        assert_eq!(cyrillic.piece(b"id=\"\xee\xe1\""), "id=\"об\"");
     }
 }

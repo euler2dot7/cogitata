@@ -117,15 +117,17 @@ kept apart.
 
 Measured on an ordinary desktop (program built for the terminal alone):
 
-| | EPUB, 9 MB | FB2, a long novel |
+| | EPUB, 9 MB | FB2, a long novel (14 MB, 30 pictures) |
 |---|---|---|
-| First page on screen | 6-12 ms | about 200 ms |
-| Memory | 3.3 MB | 25 MB (48 MB while opening) |
+| First page on screen | 6-12 ms | about 32 ms |
+| Memory | 3.3 MB | 8 MB |
 | Turning a page | 1 ms | 1 ms |
 | Processor while nothing happens | none | none |
 
-The FB2 figures are the format's: a FictionBook is one XML file and is read whole, in
-the window just the same. The program waits for input without waking up in terminals
+A FictionBook is one XML file, but it is not held whole: it is read in a stream, piece
+by piece, up to where its pictures begin, and a picture is read from the file when it
+is shown (which the terminal never does). (The rare book in UTF-16 is the exception: it is
+turned into UTF-8 in memory and kept there.) The program waits for input without waking up in terminals
 that report a change of their size themselves (the "in-band resize" mode of kitty, foot,
 Ghostty and others); in the rest it looks at the size four times a second.
 
@@ -160,7 +162,7 @@ others through a few traits, so any part can be replaced or reused on its own.
 | Crate | Responsibility | Depends on |
 |---|---|---|
 | `model` | Format-independent content (`Chapter`, `Paragraph`, `Inline`), reading positions (`Locator`) and the `BookSource` trait | nothing |
-| `zip` | Read-only ZIP archives | `miniz_oxide` (inflate) |
+| `zip` | Read-only ZIP archives: entries whole, or in parts from any offset (`EntryStream`, with checkpoints in the deflate stream) | `miniz_oxide` (inflate) |
 | `markup` | Tolerant XML / XHTML parser into an arena tree | nothing |
 | `css` | CSS subset: parser, selectors, cascade | nothing |
 | `epub` | `BookSource` for EPUB 2 and 3: package, contents, XHTML + CSS to model | model, zip, markup, css |
@@ -170,7 +172,7 @@ others through a few traits, so any part can be replaced or reused on its own.
 | `render` | Painting pages, text and images into a pixel buffer | model, fonts, layout, `image` |
 | `annotations` | Highlights and notes: data, collection, storage | model |
 | `bundled-fonts` | The typeface inside the program (Noto Serif: Latin, Greek, Cyrillic) as a `FontLocator` | fonts |
-| `fb2` | `BookSource` for FictionBook 2 (`.fb2`, `.fb2.zip`, `.fbz`): encodings, sections to chapters, base64 images | model, zip, markup |
+| `fb2` | `BookSource` for FictionBook 2 (`.fb2`, `.fb2.zip`, `.fbz`), read in a stream: byte source, transcoding, cutting into pieces, sections to chapters, pictures on demand | model, zip, markup |
 | `pdf` | `BookSource` for PDF: objects, cross-reference tables, fonts, page content, reading order, pictures | model, `miniz_oxide` |
 | `engine` | `Session`: navigation, history, zoom, selection, painting | all of the above except epub |
 | `tui` | The terminal front end: cell metrics, a book made for cells, a screen of cells and its escape sequences, input decoding, panel, status, the reader, the terminal itself | engine, `rustix` (terminal mode, waiting for input) |

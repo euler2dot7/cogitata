@@ -276,6 +276,7 @@ dependencies = [
  "cogitata-markup",
  "cogitata-model",
  "cogitata-zip",
+ "miniz_oxide 0.8.9",
 ]
 
 [[package]]

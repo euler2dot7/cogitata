@@ -10,5 +10,9 @@ cogitata-model.workspace = true
 cogitata-zip.workspace = true
 cogitata-markup.workspace = true
 
+[dev-dependencies]
+# To make deflated archives for the tests.
+miniz_oxide.workspace = true
+
 [lints]
 workspace = true
