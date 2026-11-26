@@ -292,7 +292,8 @@ impl Painter<'_> {
                 }
                 b"BI" => {
                     if let Some((dict, data)) = inline_image(&mut lexer) {
-                        let reader = Reader { file, jpeg: self.jpeg, named: &named_space };
+                        let reader =
+                            Reader { file, jpeg: self.jpeg, named: &named_space, at: Some(&state.ctm) };
                         if let Some(picture) = reader.read(&dict, data) {
                             picture.draw(&mut self.canvas, &state.ctm, fill_paint(&state), &state.clip);
                         }
@@ -450,7 +451,7 @@ impl Painter<'_> {
         match file.value(&dict, "Subtype").as_name() {
             Some("Form") if depth < MAX_DEPTH => self.form(&dict, start, resources, state, depth),
             Some("Image") => {
-                let reader = Reader { file, jpeg: self.jpeg, named: named_space };
+                let reader = Reader { file, jpeg: self.jpeg, named: named_space, at: Some(&state.ctm) };
                 if let Some(picture) = reader.read(&dict, file.raw_stream(&dict, start)) {
                     if picture.channels > 0 || state.fill.visible {
                         picture.draw(&mut self.canvas, &state.ctm, fill_paint(state), &state.clip);

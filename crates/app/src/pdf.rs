@@ -17,6 +17,11 @@ impl JpegDecoder for Jpeg {
         let (width, height, channels, data) = cogitata_render::decode_jpeg(jpeg)?;
         Some(Pixels { width, height, channels, data })
     }
+
+    fn decode_at_least(&self, jpeg: &[u8], width: u32, height: u32) -> Option<Pixels> {
+        let (width, height, channels, data) = cogitata_render::decode_jpeg_at_least(jpeg, width, height)?;
+        Some(Pixels { width, height, channels, data })
+    }
 }
 
 /// Finds stand-in fonts where the reader finds its own: the typeface

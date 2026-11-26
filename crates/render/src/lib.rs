@@ -19,7 +19,7 @@ mod text;
 mod theme;
 
 #[cfg(feature = "images")]
-pub use bitmap::{decode_jpeg, decode_scaled, decode_size};
+pub use bitmap::{decode_jpeg, decode_jpeg_at_least, decode_scaled, decode_size};
 pub use bitmap::{encode_png, Bitmap};
 pub use canvas::Canvas;
 pub use page::{paint_page, ImageProvider};

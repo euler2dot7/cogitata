@@ -81,6 +81,40 @@ pub fn decode_jpeg(encoded: &[u8]) -> Option<(u32, u32, u8, Vec<u8>)> {
     whole.then_some((width as u32, height as u32, channels as u8, pixels))
 }
 
+/// The pixels of a JPEG file made smaller as it is decoded, to a half,
+/// a quarter or an eighth of its size, but no smaller than `width` x
+/// `height`: decoded from the coarse part of each block, which is
+/// several times faster than decoding it whole and averaging it down.
+/// Grey and colour photographs only; those of four inks, and any that
+/// would not be made smaller, are decoded whole ([`decode_jpeg`]).
+#[cfg(feature = "images")]
+pub fn decode_jpeg_at_least(encoded: &[u8], width: u32, height: u32) -> Option<(u32, u32, u8, Vec<u8>)> {
+    use jpeg_decoder::{Decoder, PixelFormat};
+
+    let mut decoder = Decoder::new(encoded);
+    let whole = || decode_jpeg(encoded);
+    let Ok(()) = decoder.read_info() else { return whole() };
+    let Some(info) = decoder.info() else { return whole() };
+    let channels = match info.pixel_format {
+        PixelFormat::L8 => 1,
+        PixelFormat::RGB24 => 3,
+        _ => return whole(),
+    };
+    let wanted = |size: u32| size.clamp(1, u32::from(u16::MAX)) as u16;
+    let Ok((to_width, to_height)) = decoder.scale(wanted(width), wanted(height)) else { return whole() };
+    if (to_width, to_height) == (info.width, info.height) {
+        return whole();
+    }
+    let pixels = decoder.decode().ok()?;
+    let (to_width, to_height) = (u32::from(to_width), u32::from(to_height));
+    (pixels.len() == (to_width * to_height) as usize * channels).then_some((
+        to_width,
+        to_height,
+        channels as u8,
+        pixels,
+    ))
+}
+
 /// Read only the dimensions of an encoded image (cheap: header only).
 #[cfg(feature = "images")]
 pub fn decode_size(encoded: &[u8]) -> Option<(u32, u32)> {

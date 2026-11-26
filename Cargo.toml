@@ -33,6 +33,11 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 # The JPEG decoder `image` itself uses; asked directly for the raw
 # channels of CMYK photographs, which `image` gets wrong.
 zune-jpeg = "0.5"
+# A second JPEG decoder, for one thing zune-jpeg cannot do: decode a
+# photograph at a half, a quarter or an eighth of its size (from the
+# coarse coefficients alone), which a page shown small needs and which
+# is several times faster. Without threads.
+jpeg-decoder = { version = "0.3", default-features = false }
 winit = "0.30"
 softbuffer = "0.4"
 # The terminal: raw mode, window size, waiting for input. Safe wrappers

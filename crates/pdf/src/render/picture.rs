@@ -30,6 +30,14 @@ pub struct Pixels {
 /// application lends it the one it has.
 pub trait JpegDecoder {
     fn decode(&self, jpeg: &[u8]) -> Option<Pixels>;
+
+    /// The photograph made smaller as it is decoded, if the decoder can
+    /// do that, but to no less than `width` x `height`: a page shown
+    /// small needs no more. By default it is decoded whole.
+    fn decode_at_least(&self, jpeg: &[u8], width: u32, height: u32) -> Option<Pixels> {
+        let _ = (width, height);
+        self.decode(jpeg)
+    }
 }
 
 /// A picture ready to draw.
@@ -54,6 +62,11 @@ pub(crate) struct Reader<'a> {
     pub jpeg: Option<&'a dyn JpegDecoder>,
     /// Colour spaces the page has given names to.
     pub named: &'a dyn Fn(&str) -> Option<Space>,
+    /// Where the picture will be drawn (the transform that puts the unit
+    /// square on the page), if that is known: a black-and-white scan
+    /// much finer than the page is then made smaller as it is read,
+    /// without ever being unpacked whole.
+    pub at: Option<&'a Matrix>,
 }
 
 impl Reader<'_> {
@@ -65,7 +78,7 @@ impl Reader<'_> {
     fn read_at(&self, dict: &Dict, stored: Vec<u8>, depth: u32) -> Option<Picture> {
         let file = self.file;
         let int = |key: &str| file.value(dict, key).as_int().and_then(|value| usize::try_from(value).ok());
-        let (width, height) = (int("Width")?, int("Height")?);
+        let (mut width, mut height) = (int("Width")?, int("Height")?);
         if width == 0 || height == 0 || width.checked_mul(height)? > MAX_PIXELS {
             return None;
         }
@@ -82,12 +95,26 @@ impl Reader<'_> {
         let mut bits = if stencil { 1 } else { int("BitsPerComponent").unwrap_or(8) };
         let (channels, mut pixels) = match format.as_ref().map(|(name, _)| &**name) {
             Some("DCTDecode" | "DCT") => {
-                let mut decoded = self.jpeg?.decode(&data)?;
+                let jpeg = self.jpeg?;
+                // A photograph shown much smaller than it is, and not
+                // masked (a mask has the picture's own size), is made
+                // smaller as it is decoded.
+                let small = match self.at {
+                    Some(at) if depth == 0 && !self.masked(dict) => Some(shown_size(at)),
+                    _ => None,
+                };
+                let mut decoded = match small {
+                    Some((across, down)) => jpeg.decode_at_least(&data, across, down)?,
+                    None => jpeg.decode(&data)?,
+                };
                 let channels = usize::from(decoded.channels);
-                let fits = (decoded.width as usize, decoded.height as usize) == (width, height);
-                if !fits || decoded.data.len() != width * height * channels {
+                let size = (decoded.width as usize, decoded.height as usize);
+                // Its own size, or that made 2, 4 or 8 times smaller.
+                let fits = [1, 2, 4, 8].iter().any(|&k| size == (width.div_ceil(k), height.div_ceil(k)));
+                if !fits || decoded.data.len() != size.0 * size.1 * channels {
                     return None;
                 }
+                (width, height) = size;
                 if channels == 4 {
                     // Four inks: mixed as the picture's colour space
                     // says.
@@ -114,6 +141,12 @@ impl Reader<'_> {
                 };
                 bits = 1;
                 let rows = ccitt::decode(&data, &fax);
+                if fax.columns == width {
+                    if let Some(small) = self.small_scan(dict, &rows, width, height, stencil, inverted, depth)
+                    {
+                        return Some(small);
+                    }
+                }
                 self.samples(dict, &rows, fax.columns.min(width), width, height, bits, stencil)?
             }
             Some(_) => return None,
@@ -125,6 +158,13 @@ impl Reader<'_> {
                     bits = 8;
                     self.samples(dict, &coarse, width, width, height, bits, stencil)?
                 } else {
+                    if bits == 1 {
+                        if let Some(small) =
+                            self.small_scan(dict, &data, width, height, stencil, inverted, depth)
+                        {
+                            return Some(small);
+                        }
+                    }
                     self.samples(dict, &data, width, width, height, bits, stencil)?
                 }
             }
@@ -148,6 +188,51 @@ impl Reader<'_> {
         }
         let alpha = if depth == 0 { self.alpha(dict, width, height) } else { None };
         Some(Picture { width, height, channels, data: pixels, alpha, bilevel: bits == 1 && channels == 1 })
+    }
+
+    /// A black-and-white picture (one bit a pixel, rows padded to whole
+    /// bytes) that will be shown much smaller, made smaller now: each
+    /// block of pixels that becomes one is counted straight from the
+    /// bits. Unpacking a scanned page to a byte a pixel first would take
+    /// tens of megabytes and most of the time. The result is the same
+    /// as [`Picture::draw`] makes of the whole picture. `None` where
+    /// this does not apply (not much smaller, a mask, colours).
+    #[allow(clippy::too_many_arguments)]
+    fn small_scan(
+        &self,
+        dict: &Dict,
+        rows: &[u8],
+        width: usize,
+        height: usize,
+        stencil: bool,
+        inverted: bool,
+        depth: u32,
+    ) -> Option<Picture> {
+        let (nx, ny) = reduction(self.at?, width, height);
+        if stencil || depth > 0 || self.masked(dict) || (nx < 2 && ny < 2) {
+            return None;
+        }
+        if !matches!(self.space(&self.file.value(dict, "ColorSpace"))?, Space::Grey) {
+            return None;
+        }
+        let mut picture = Picture {
+            width: width.div_ceil(nx),
+            height: height.div_ceil(ny),
+            channels: 1,
+            data: count_bits(rows, (width, height), (nx, ny), inverted),
+            alpha: None,
+            bilevel: true,
+        };
+        picture.embolden();
+        // Made smaller already: drawing it does not do so again.
+        picture.bilevel = false;
+        Some(picture)
+    }
+
+    /// Whether a picture comes with a mask of its own.
+    fn masked(&self, dict: &Dict) -> bool {
+        !matches!(self.file.value(dict, "SMask"), Object::Null)
+            || !matches!(self.file.value(dict, "Mask"), Object::Null)
     }
 
     /// Undo the stream's filters up to an image format, which is left
@@ -244,45 +329,146 @@ impl Reader<'_> {
     }
 }
 
+/// How many pixels of a picture `width` x `height` fall on one pixel of
+/// the page, across and down, when `ctm` puts it there: the factors it
+/// is averaged down by before it is drawn.
+fn reduction(ctm: &Matrix, width: usize, height: usize) -> (usize, usize) {
+    let across = ctm[0].hypot(ctm[1]).max(1e-6);
+    let down = ctm[2].hypot(ctm[3]).max(1e-6);
+    (((width as f64 / across) as usize).max(1), ((height as f64 / down) as usize).max(1))
+}
+
+/// How many bits each byte has set. A table: the processors the program
+/// is built for need not have an instruction for it, and counting bit
+/// by bit is most of the work of [`count_bits`].
+const ONES: [u8; 256] = {
+    let mut table = [0u8; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        table[byte] = (byte as u8).count_ones() as u8;
+        byte += 1;
+    }
+    table
+};
+
+/// How many pixels of the page the picture spans, across and down, when
+/// `ctm` puts it there.
+fn shown_size(ctm: &Matrix) -> (u32, u32) {
+    let pixels = |x: f64, y: f64| x.hypot(y).ceil().clamp(1.0, f64::from(u16::MAX)) as u32;
+    (pixels(ctm[0], ctm[1]), pixels(ctm[2], ctm[3]))
+}
+
+/// A one-bit picture (rows padded to whole bytes, a set bit white)
+/// averaged down by `nx` x `ny`: the shade of each block, 0 black to
+/// 255 white (`inverted`: the other way round).
+fn count_bits(
+    rows: &[u8],
+    (width, height): (usize, usize),
+    (nx, ny): (usize, usize),
+    inverted: bool,
+) -> Vec<u8> {
+    let row_bytes = width.div_ceil(8);
+    let to_width = width.div_ceil(nx);
+    // Where each block of the result starts along a row.
+    let edges: Vec<usize> = (0..=to_width).map(|x| (x * nx).min(width)).collect();
+    // How many white pixels a row has before each byte; then before any
+    // place, by adding the bits of its byte that come first. The white
+    // in a block is the difference at its two edges.
+    let mut before = vec![0u32; row_bytes + 1];
+    let mut out = Vec::with_capacity(to_width * height.div_ceil(ny));
+    let mut white = vec![0u32; to_width];
+    for block in 0..height.div_ceil(ny) {
+        white.fill(0);
+        let span = (block * ny)..((block + 1) * ny).min(height);
+        for y in span.clone() {
+            // Rows the data lacks are white, as a damaged fax ends.
+            let Some(row) = rows.get(y * row_bytes..(y + 1) * row_bytes) else {
+                for (count, edge) in white.iter_mut().zip(edges.windows(2)) {
+                    *count += (edge[1] - edge[0]) as u32;
+                }
+                continue;
+            };
+            for (at, &bits) in row.iter().enumerate() {
+                before[at + 1] = before[at] + u32::from(ONES[usize::from(bits)]);
+            }
+            let upto = |x: usize| {
+                let partial = match x % 8 {
+                    0 => 0,
+                    bits => u32::from(ONES[usize::from(row[x / 8] >> (8 - bits))]),
+                };
+                before[x / 8] + partial
+            };
+            let mut left = 0;
+            for (count, &edge) in white.iter_mut().zip(&edges[1..]) {
+                let right = upto(edge);
+                *count += right - left;
+                left = right;
+            }
+        }
+        for (x, &count) in white.iter().enumerate() {
+            let pixels = ((((x + 1) * nx).min(width) - x * nx) * span.len()) as u32;
+            // Turned round, the black pixels are the light ones.
+            let light = if inverted { pixels - count } else { count };
+            out.push(((light * 255 + pixels / 2) / pixels) as u8);
+        }
+    }
+    out
+}
+
+/// `data` (`width` x `height` pixels of `channels` bytes) with every
+/// `nx` x `ny` pixels averaged into one.
+///
+/// Rows are added up first, a whole row at a time into a row of sums,
+/// and each block of rows is then divided once: the inner loops run
+/// over plain slices, which is several times faster than going pixel
+/// by pixel with a group of sums for each.
+fn average(
+    data: &[u8],
+    (width, height): (usize, usize),
+    channels: usize,
+    (nx, ny): (usize, usize),
+) -> Vec<u8> {
+    let (to_width, to_height) = (width.div_ceil(nx), height.div_ceil(ny));
+    let row_bytes = width * channels;
+    let mut out = Vec::with_capacity(to_width * to_height * channels);
+    // Sums down each column of the source, over one block of rows.
+    let mut columns = vec![0u32; row_bytes];
+    for block in 0..to_height {
+        columns.fill(0);
+        let rows = (block * ny)..((block + 1) * ny).min(height);
+        for row in data[rows.start * row_bytes..rows.end * row_bytes].chunks_exact(row_bytes) {
+            for (sum, &value) in columns.iter_mut().zip(row) {
+                *sum += u32::from(value);
+            }
+        }
+        // Then across: `nx` columns of sums make one pixel.
+        let count_rows = rows.len() as u32;
+        for x in 0..to_width {
+            let (from, to) = (x * nx, ((x + 1) * nx).min(width));
+            let count = (to - from) as u32 * count_rows;
+            for channel in 0..channels {
+                let total: u32 =
+                    columns[from * channels + channel..to * channels].iter().step_by(channels).sum();
+                out.push(((total + count / 2) / count) as u8);
+            }
+        }
+    }
+    out
+}
+
 impl Picture {
     /// The picture with every `nx` x `ny` pixels averaged into one.
     fn reduced(&self, nx: usize, ny: usize) -> Picture {
-        let (width, height) = (self.width.div_ceil(nx), self.height.div_ceil(ny));
-        let average = |data: &[u8], channels: usize| {
-            let mut out = Vec::with_capacity(width * height * channels);
-            let mut sums = vec![0u32; width * channels];
-            for block in 0..height {
-                sums.fill(0);
-                let rows = (block * ny)..((block + 1) * ny).min(self.height);
-                for y in rows.clone() {
-                    let row = &data[y * self.width * channels..][..self.width * channels];
-                    // Each sum takes the next `nx` pixels of the row.
-                    for (sum, group) in sums.chunks_exact_mut(channels).zip(row.chunks(nx * channels)) {
-                        if channels == 1 {
-                            sum[0] += group.iter().map(|&value| u32::from(value)).sum::<u32>();
-                        } else {
-                            for pixel in group.chunks_exact(channels) {
-                                for (sum, &value) in sum.iter_mut().zip(pixel) {
-                                    *sum += u32::from(value);
-                                }
-                            }
-                        }
-                    }
-                }
-                for (x, sum) in sums.chunks_exact(channels).enumerate() {
-                    let columns = ((x + 1) * nx).min(self.width) - x * nx;
-                    let count = (columns * rows.len()) as u32;
-                    out.extend(sum.iter().map(|&total| ((total + count / 2) / count) as u8));
-                }
-            }
-            out
-        };
         Picture {
-            width,
-            height,
+            width: self.width.div_ceil(nx),
+            height: self.height.div_ceil(ny),
             channels: self.channels,
-            data: if self.channels > 0 { average(&self.data, self.channels) } else { Vec::new() },
-            alpha: self.alpha.as_ref().map(|alpha| average(alpha, 1)),
+            data: if self.channels > 0 {
+                average(&self.data, (self.width, self.height), self.channels, (nx, ny))
+            } else {
+                Vec::new()
+            },
+            alpha: self.alpha.as_ref().map(|alpha| average(alpha, (self.width, self.height), 1, (nx, ny))),
             bilevel: self.bilevel,
         }
     }
@@ -323,7 +509,7 @@ impl Picture {
         // of a scan would break up).
         let across = ctm[0].hypot(ctm[1]).max(1e-6);
         let down = ctm[2].hypot(ctm[3]).max(1e-6);
-        let (nx, ny) = ((self.width as f64 / across) as usize, (self.height as f64 / down) as usize);
+        let (nx, ny) = reduction(ctm, self.width, self.height);
         let reduced;
         let picture = if nx > 1 || ny > 1 {
             let mut smaller = self.reduced(nx.max(1), ny.max(1));
@@ -439,6 +625,12 @@ mod tests {
     use crate::render::raster::Blend;
 
     fn read(objects: &[&[u8]]) -> Option<Picture> {
+        read_shown(objects, None, None)
+    }
+
+    /// Read the picture that is object 2, with a JPEG decoder and the
+    /// place it will be drawn at, if given.
+    fn read_shown(objects: &[&[u8]], jpeg: Option<&dyn JpegDecoder>, at: Option<&Matrix>) -> Option<Picture> {
         let mut all: Vec<&[u8]> = vec![b"<< /Type /Catalog /P 2 0 R >>"];
         all.extend(objects);
         let file = File::load(build(&all)).unwrap();
@@ -446,10 +638,113 @@ mod tests {
             panic!()
         };
         let named = |name: &str| (name == "Cs1").then_some(Space::Rgb);
-        Reader { file: &file, jpeg: None, named: &named }.read(&dict, file.raw_stream(&dict, start))
+        Reader { file: &file, jpeg, named: &named, at }.read(&dict, file.raw_stream(&dict, start))
+    }
+
+    /// Pretends to decode a 16 x 8 grey photograph: whole, or as small
+    /// as it is allowed to make it (no less than asked, by 2, 4 or 8).
+    struct Photo;
+
+    impl JpegDecoder for Photo {
+        fn decode(&self, _: &[u8]) -> Option<Pixels> {
+            Some(Pixels { width: 16, height: 8, channels: 1, data: vec![100; 128] })
+        }
+        fn decode_at_least(&self, _: &[u8], width: u32, height: u32) -> Option<Pixels> {
+            let k = [8, 4, 2].into_iter().find(|&k| 16 / k >= width && 8 / k >= height).unwrap_or(1);
+            Some(Pixels {
+                width: 16 / k,
+                height: 8 / k,
+                channels: 1,
+                data: vec![100; 128 / (k * k) as usize],
+            })
+        }
+    }
+
+    #[test]
+    fn a_photograph_shown_small_is_decoded_small() {
+        let photo = stream("/Width 16 /Height 8 /ColorSpace /DeviceGray /Filter /DCTDecode", b"..");
+        // Shown 4 x 2 pixels: decoded a quarter of its size each way.
+        let small = read_shown(&[&photo], Some(&Photo), Some(&[4.0, 0.0, 0.0, 2.0, 0.0, 0.0])).unwrap();
+        assert_eq!((small.width, small.height, small.data.len()), (4, 2, 8));
+        // Shown larger than it is, or where it goes is not known: whole.
+        let large = read_shown(&[&photo], Some(&Photo), Some(&[40.0, 0.0, 0.0, 20.0, 0.0, 0.0])).unwrap();
+        assert_eq!((large.width, large.height), (16, 8));
+        assert_eq!(read_shown(&[&photo], Some(&Photo), None).unwrap().width, 16);
+        // A masked photograph keeps its size, which its mask has too.
+        let masked =
+            stream("/Width 16 /Height 8 /ColorSpace /DeviceGray /Filter /DCTDecode /SMask 3 0 R", b"..");
+        let mask = stream("/Width 16 /Height 8 /BitsPerComponent 8 /ColorSpace /DeviceGray", &[255; 128]);
+        let kept =
+            read_shown(&[&masked, &mask], Some(&Photo), Some(&[4.0, 0.0, 0.0, 2.0, 0.0, 0.0])).unwrap();
+        assert_eq!((kept.width, kept.alpha.map(|alpha| alpha.len())), (16, Some(128)));
+    }
+
+    #[test]
+    fn a_scan_shown_small_is_counted_from_its_bits_as_it_is_read() {
+        // 16 x 2, the left half black: shown 2 x 1, one black and one
+        // white pixel - the black one darkened as print is.
+        let scan = stream(
+            "/Width 16 /Height 2 /BitsPerComponent 1 /ColorSpace /DeviceGray",
+            &[0x00, 0xff, 0x00, 0xff],
+        );
+        let small = read_shown(&[&scan], None, Some(&[2.0, 0.0, 0.0, 1.0, 0.0, 0.0])).unwrap();
+        assert_eq!((small.width, small.height, &small.data[..], small.bilevel), (2, 1, &[0, 255][..], false));
+        // Not much smaller: as it was.
+        let whole = read_shown(&[&scan], None, Some(&[16.0, 0.0, 0.0, 2.0, 0.0, 0.0])).unwrap();
+        assert_eq!((whole.width, whole.bilevel), (16, true));
     }
 
     const SOLID: Paint = Paint { color: [9, 9, 9], opacity: 1.0, blend: Blend::Normal };
+
+    #[test]
+    fn a_scan_counted_from_its_bits_is_the_scan_averaged() {
+        let (width, height) = (21usize, 9usize);
+        let row_bytes = width.div_ceil(8);
+        let rows: Vec<u8> = (0..row_bytes * height).map(|i| (i * 73 % 256) as u8).collect();
+        let (_, bytes) = crate::image::to_bytes(&rows, width, height, 1, &Space::Grey).unwrap();
+        for (nx, ny) in [(2, 2), (3, 4), (8, 1), (5, 3), (21, 9)] {
+            assert_eq!(
+                count_bits(&rows, (width, height), (nx, ny), false),
+                average(&bytes, (width, height), 1, (nx, ny))
+            );
+            let flipped: Vec<u8> = bytes.iter().map(|value| 255 - value).collect();
+            assert_eq!(
+                count_bits(&rows, (width, height), (nx, ny), true),
+                average(&flipped, (width, height), 1, (nx, ny)),
+                "turned round, {nx} x {ny}"
+            );
+        }
+        // Rows the data lacks count as white.
+        assert_eq!(count_bits(&[0, 0], (16, 2), (16, 2), false), [128]);
+    }
+
+    #[test]
+    fn averaging_down_matches_pixel_by_pixel() {
+        // Odd sizes, so that the last blocks are short both ways.
+        let (width, height) = (11, 7);
+        for channels in [1, 3] {
+            let data: Vec<u8> = (0..width * height * channels).map(|i| (i * 37 % 251) as u8).collect();
+            for (nx, ny) in [(1, 1), (2, 2), (3, 2), (4, 3), (11, 7), (20, 20)] {
+                let got = average(&data, (width, height), channels, (nx, ny));
+                let mut expected = Vec::new();
+                for by in 0..height.div_ceil(ny) {
+                    for bx in 0..width.div_ceil(nx) {
+                        for channel in 0..channels {
+                            let (mut total, mut count) = (0u32, 0u32);
+                            for y in by * ny..((by + 1) * ny).min(height) {
+                                for x in bx * nx..((bx + 1) * nx).min(width) {
+                                    total += u32::from(data[(y * width + x) * channels + channel]);
+                                    count += 1;
+                                }
+                            }
+                            expected.push(((total + count / 2) / count) as u8);
+                        }
+                    }
+                }
+                assert_eq!(got, expected, "{channels} channels, {nx} x {ny}");
+            }
+        }
+    }
 
     #[test]
     fn reads_samples_masks_and_faxes() {
