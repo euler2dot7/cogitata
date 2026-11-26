@@ -69,6 +69,12 @@ const MIN_ZOOM: f32 = 0.1;
 const MAX_ZOOM: f32 = 6.0;
 /// A page is never drawn with more pixels than this (a memory guard).
 const MAX_PAGE_PIXELS: f32 = 24_000_000.0;
+/// No side of a page is drawn longer than this many pixels: the
+/// backends draw none longer than 16384, and a page asked for longer
+/// would not be drawn at all.
+const MAX_PAGE_SIDE: f32 = 16_000.0;
+/// How many pages that could not be drawn are remembered as such.
+const FAILED_KEPT: usize = 64;
 /// Space between the two pages of a pair, and between rows, in logical
 /// pixels: enough to tell pages apart, no more. Trimmed pages have lost
 /// their own margins and get a gutter instead.
@@ -190,6 +196,9 @@ pub struct PageView {
     top: f32,
     left: f32,
     drawn: Vec<Drawn>,
+    /// Pages that could not be drawn, with the size they were asked at:
+    /// they are not asked for again.
+    failed: Vec<(usize, u32, u32)>,
     paints: u64,
 }
 
@@ -223,6 +232,7 @@ impl PageView {
             top: 0.0,
             left: 0.0,
             drawn: Vec::new(),
+            failed: Vec::new(),
             paints: 0,
         };
         pages.lay_out();
@@ -296,9 +306,13 @@ impl PageView {
                 Zoom::FitWidth => room / points,
                 Zoom::Custom(zoom) => zoom * self.unit(),
             };
-            // No page larger than memory allows.
-            let (page_width, page_height) = self.sizes[first];
-            let scale = scale.min((MAX_PAGE_PIXELS / (page_width * page_height)).sqrt()).max(0.01);
+            // No page of the row larger than memory allows, or longer
+            // on a side than can be drawn: a strip many times as long as
+            // it is wide is then shown narrower than it was asked for.
+            let sizes = &self.sizes[first..first + count];
+            let area = sizes.iter().map(|(width, height)| width * height).fold(1.0, f32::max);
+            let side = sizes.iter().map(|(width, height)| width.max(*height)).fold(1.0, f32::max);
+            let scale = scale.min((MAX_PAGE_PIXELS / area).sqrt()).min(MAX_PAGE_SIDE / side).max(0.01);
             let width = points * scale + gaps;
             let page_height = tallest * scale;
             let x = if width < view_width { ((view_width - width) / 2.0).round() } else { 0.0 };
@@ -701,7 +715,9 @@ impl PageView {
                 (drawn.page, drawn.width, drawn.height, drawn.colours)
                     == (frame.page, size.0, size.1, colours)
             });
-            if !kept {
+            // (One that could not be drawn is not tried in every quiet
+            // moment for ever.)
+            if !kept && !self.failed.contains(&(frame.page, size.0, size.1)) {
                 self.drawn(source, frame.page, size, theme);
                 return true;
             }
@@ -727,7 +743,19 @@ impl PageView {
             kept.used = paints;
             return Some(Rc::clone(&kept.pixels));
         }
-        let rgb = source.draw_page(page, width, height)?;
+        if self.failed.contains(&(page, width, height)) {
+            return None;
+        }
+        // Not drawn, or not at the size asked for (which would be shown
+        // askew): left as paper, and remembered so.
+        let drawn = source.draw_page(page, width, height);
+        let Some(rgb) = drawn.filter(|rgb| rgb.len() == width as usize * height as usize * 3) else {
+            if self.failed.len() >= FAILED_KEPT {
+                self.failed.remove(0);
+            }
+            self.failed.push((page, width, height));
+            return None;
+        };
         let pixels =
             Rc::new(rgb.as_chunks::<3>().0.iter().map(|&pixel| themed(pixel, theme)).collect::<Vec<u32>>());
         self.drawn.push(Drawn { page, width, height, colours, pixels: Rc::clone(&pixels), used: paints });
@@ -1115,6 +1143,114 @@ mod tests {
         assert_eq!(
             (Zoom::from_name("150%"), Zoom::from_name("5"), Zoom::from_name("huge")),
             (Some(Zoom::Custom(1.5)), None, None)
+        );
+    }
+    /// Pages of sizes of their own, drawn by a backend that, like the
+    /// real ones, draws no side longer than 16384 pixels - and one page,
+    /// if said so, not at all. Notes what it was asked for.
+    struct Odd {
+        sizes: Vec<(f32, f32)>,
+        broken: Option<usize>,
+        asked: std::cell::RefCell<Vec<(usize, u32, u32)>>,
+    }
+
+    impl Odd {
+        fn new(sizes: &[(f32, f32)], broken: Option<usize>) -> Self {
+            Self { sizes: sizes.to_vec(), broken, asked: Default::default() }
+        }
+    }
+
+    impl PageSource for Odd {
+        fn page_count(&self) -> usize {
+            self.sizes.len()
+        }
+        fn page_size(&self, page: usize) -> Option<(f32, f32)> {
+            self.sizes.get(page).copied()
+        }
+        fn draw_page(&self, page: usize, width: u32, height: u32) -> Option<Vec<u8>> {
+            self.asked.borrow_mut().push((page, width, height));
+            let fits = width <= 16_384 && height <= 16_384 && self.broken != Some(page);
+            fits.then(|| vec![255u8; width as usize * height as usize * 3])
+        }
+        fn locator(&self, page: usize) -> Locator {
+            Locator::chapter_start(page)
+        }
+        fn page_at(&self, locator: &Locator) -> usize {
+            locator.chapter
+        }
+    }
+
+    fn paint_once(pages: &mut PageView, book: &Odd, size: (u32, u32)) {
+        let mut pixels = vec![0u32; size.0 as usize * size.1 as usize];
+        let mut canvas = Canvas::new(&mut pixels, size.0, size.1).unwrap();
+        pages.paint(&mut canvas, book, &Theme::LIGHT);
+    }
+
+    #[test]
+    fn a_very_long_page_is_shown_as_large_as_it_can_be_drawn() {
+        // A strip nearly twenty-three times as long as it is wide, as wide
+        // as the view: that would be 820 x 18758 pixels, and no backend
+        // draws a side that long.
+        let size = (820, 600);
+        let book = Odd::new(&[(612.0, 792.0), (612.0, 14_000.0), (612.0, 792.0)], None);
+        let arrangement =
+            Arrangement { zoom: Zoom::FitWidth, mode: PageMode::One, trim: false, cover: false };
+        let mut pages = PageView::new(&book, arrangement, size, 1.0);
+        pages.go_to_page(1);
+        paint_once(&mut pages, &book, size);
+        let asked = book.asked.borrow().clone();
+        let strip: Vec<_> = asked.iter().filter(|(page, ..)| *page == 1).collect();
+        assert!(
+            !strip.is_empty() && strip.iter().all(|(_, width, height)| *width.max(height) <= 16_384),
+            "{asked:?}"
+        );
+        assert!(pages.drawn.iter().any(|drawn| drawn.page == 1), "and so it is drawn");
+        // Its neighbours are as wide as the view, as before.
+        assert_eq!(pages.rows[0].scale, 820.0 / 612.0);
+    }
+
+    #[test]
+    fn a_page_that_cannot_be_drawn_is_asked_for_once() {
+        let size = (600, 400);
+        let book = Odd::new(&[(600.0, 800.0); 4], Some(1));
+        let arrangement = Arrangement { zoom: Zoom::FitPage, mode: PageMode::One, trim: false, cover: false };
+        let mut pages = PageView::new(&book, arrangement, size, 1.0);
+        let asked_for = |page: usize| book.asked.borrow().iter().filter(|asked| asked.0 == page).count();
+        // It is the page after the one in view: quiet moments do not go
+        // on trying it for ever.
+        paint_once(&mut pages, &book, size);
+        let mut busy = 0;
+        while pages.draw_ahead(&book, &Theme::LIGHT) {
+            busy += 1;
+            assert!(busy < 10, "drawing ahead never comes to rest");
+        }
+        assert_eq!(asked_for(1), 1);
+        // In view, it is left as paper, and not tried at every repaint.
+        pages.go_to_page(1);
+        for _ in 0..3 {
+            paint_once(&mut pages, &book, size);
+        }
+        assert_eq!(asked_for(1), 1);
+        while pages.draw_ahead(&book, &Theme::LIGHT) {}
+        assert_eq!((asked_for(1), asked_for(2)), (1, 1), "the page after it is drawn ahead");
+    }
+
+    #[test]
+    fn no_page_of_a_pair_is_larger_than_memory_allows() {
+        // A small page and a very large one side by side, enlarged: the
+        // row is held back by the larger of the two, not by the first.
+        let size = (1400, 1040);
+        let book = Odd::new(&[(298.0, 420.0), (2384.0, 3370.0), (298.0, 420.0)], None);
+        let arrangement =
+            Arrangement { zoom: Zoom::Custom(3.0), mode: PageMode::Two, trim: false, cover: false };
+        let mut pages = PageView::new(&book, arrangement, size, 1.0);
+        paint_once(&mut pages, &book, size);
+        while pages.draw_ahead(&book, &Theme::LIGHT) {}
+        let asked = book.asked.borrow().clone();
+        let most = MAX_PAGE_PIXELS * 1.01;
+        assert!(
+            asked.iter().all(|(_, width, height)| (*width as f32) * (*height as f32) <= most),
+            "{asked:?}"
         );
     }
 }
