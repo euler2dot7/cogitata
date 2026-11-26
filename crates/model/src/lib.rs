@@ -15,6 +15,7 @@ mod book;
 mod content;
 mod error;
 mod locator;
+pub mod pack;
 pub mod paged;
 
 pub use book::{BookSource, Metadata, PageAim, PageLink, PageRun, PageSource, TocEntry};

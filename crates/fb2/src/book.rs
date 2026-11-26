@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use cogitata_markup::{parse, NodeRef, Syntax};
-use cogitata_model::{BookError, BookSource, Chapter, Metadata, Result, TocEntry};
+use cogitata_model::{pack, BookError, BookSource, Chapter, Metadata, Result, TocEntry};
 use cogitata_zip::ZipArchive;
 
 use crate::build::Builder;
@@ -20,7 +20,11 @@ use crate::{base64, encoding};
 pub struct Fb2Book {
     metadata: Metadata,
     toc: Vec<TocEntry>,
-    chapters: Vec<Chapter>,
+    /// The chapters, each packed ([`cogitata_model::pack`]): an FB2 file is
+    /// read whole, and a chapter kept as built is many small pieces that
+    /// would be copied whole every time it is asked for. Unpacked, it is
+    /// a new chapter at once.
+    chapters: Vec<Box<[u8]>>,
     weights: Vec<u64>,
     /// The end of the file, where the images are, as it was written.
     binary_text: String,
@@ -31,13 +35,20 @@ pub struct Fb2Book {
 impl Fb2Book {
     /// Open a `.fb2` file, or a ZIP archive holding one (`.fb2.zip`, `.fbz`).
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::from_bytes(&std::fs::read(path)?)
+        Self::from_owned(std::fs::read(path)?)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        Self::from_owned(bytes.to_vec())
+    }
+
+    /// Open from the bytes of a file, which are let go as soon as they
+    /// are text: a book is not kept in memory in more forms at once than
+    /// opening it needs.
+    fn from_owned(bytes: Vec<u8>) -> Result<Self> {
         if bytes.starts_with(b"PK") {
             let mut archive =
-                ZipArchive::new(Cursor::new(bytes)).map_err(|e| BookError::Format(e.to_string()))?;
+                ZipArchive::new(Cursor::new(&bytes[..])).map_err(|e| BookError::Format(e.to_string()))?;
             let name = archive
                 .names()
                 .find(|name| name.to_ascii_lowercase().ends_with(".fb2"))
@@ -45,17 +56,19 @@ impl Fb2Book {
                 .map(str::to_owned)
                 .ok_or_else(|| BookError::Format("the archive is empty".into()))?;
             let inner = archive.read(&name).map_err(|e| BookError::Format(e.to_string()))?;
-            return Self::from_xml(&encoding::decode(&inner));
+            drop(archive);
+            drop(bytes);
+            return Self::from_xml(encoding::decode_owned(inner));
         }
-        Self::from_xml(&encoding::decode(bytes))
+        Self::from_xml(encoding::decode_owned(bytes))
     }
 
-    fn from_xml(text: &str) -> Result<Self> {
+    fn from_xml(mut text: String) -> Result<Self> {
         // The images come last and are often most of the file. They are
         // base64 text that needs no XML parsing, so only what precedes
         // them is parsed; the parser copes with the missing end tag.
-        let (text, binary_text) = text.split_at(text.find("<binary").unwrap_or(text.len()));
-        let document = parse(text, Syntax::Xml);
+        let binary_text = text.split_off(text.find("<binary").unwrap_or(text.len()));
+        let document = parse(&text, Syntax::Xml);
         let root = document
             .root()
             .find("FictionBook")
@@ -74,14 +87,20 @@ impl Fb2Book {
         if built.chapters.is_empty() {
             return Err(BookError::Format("the book has no text".into()));
         }
-
+        let metadata = title_info.map(metadata).unwrap_or_default();
+        // The tree and the text it was read from are done with.
+        drop(document);
+        drop(text);
+        // Each chapter is let go as it is packed.
+        let chapters =
+            built.chapters.into_iter().map(|chapter| pack::pack(&chapter).into_boxed_slice()).collect();
         Ok(Self {
-            metadata: title_info.map(metadata).unwrap_or_default(),
+            metadata,
             toc: built.toc,
-            chapters: built.chapters,
+            chapters,
             weights: built.weights,
-            binaries: find_binaries(binary_text),
-            binary_text: binary_text.to_owned(),
+            binaries: find_binaries(&binary_text),
+            binary_text,
         })
     }
 }
@@ -140,7 +159,10 @@ impl BookSource for Fb2Book {
     }
 
     fn chapter(&self, index: usize) -> Result<Chapter> {
-        self.chapters.get(index).cloned().ok_or_else(|| BookError::NotFound(format!("chapter {index}")))
+        let packed =
+            self.chapters.get(index).ok_or_else(|| BookError::NotFound(format!("chapter {index}")))?;
+        pack::unpack(packed)
+            .ok_or_else(|| BookError::Format(format!("chapter {index} could not be unpacked")))
     }
 
     fn chapter_weight(&self, index: usize) -> u64 {

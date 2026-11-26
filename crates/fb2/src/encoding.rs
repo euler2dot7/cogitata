@@ -13,6 +13,21 @@ const KOI8R_LETTERS: &str = "юабцдефгхийклмнопярстужвь�
 /// windows-1252, bytes 0x80..=0x9F; the rest equals Latin-1.
 const CP1252_HIGH: &str = "€\u{fffd}‚ƒ„…†‡ˆ‰Š‹Œ\u{fffd}Ž\u{fffd}\u{fffd}‘’“”•–—˜™š›œ\u{fffd}žŸ";
 
+/// Decode a whole XML file, taking its bytes: UTF-8 (nearly every FB2
+/// file of today) becomes text without being copied, so that a large
+/// book is not held twice while it is opened.
+pub(crate) fn decode_owned(bytes: Vec<u8>) -> String {
+    let utf8 = !bytes.starts_with(b"\xEF\xBB\xBF")
+        && !bytes.starts_with(b"\xFF\xFE")
+        && !bytes.starts_with(b"\xFE\xFF")
+        && matches!(declared_encoding(&bytes).as_str(), "" | "utf-8" | "utf8");
+    if utf8 {
+        return String::from_utf8(bytes)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
+    }
+    decode(&bytes).into_owned()
+}
+
 /// Decode a whole XML file.
 pub(crate) fn decode(bytes: &[u8]) -> Cow<'_, str> {
     if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
@@ -113,5 +128,17 @@ mod tests {
         let mut be = vec![0xfe, 0xff];
         be.extend("<p>Да</p>".encode_utf16().flat_map(u16::to_be_bytes));
         assert_eq!(decode(&be), "<p>Да</p>");
+    }
+
+    #[test]
+    fn owned_bytes_decode_alike() {
+        for bytes in [
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><p>Да</p>".as_bytes().to_vec(),
+            b"<?xml version=\"1.0\" encoding=\"windows-1251\"?><p>\xc4\xe0</p>".to_vec(),
+            b"<p>broken \xff utf-8</p>".to_vec(),
+            "\u{feff}<p>Да</p>".as_bytes().to_vec(),
+        ] {
+            assert_eq!(decode_owned(bytes.clone()), decode(&bytes));
+        }
     }
 }
