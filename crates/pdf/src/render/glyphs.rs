@@ -25,6 +25,13 @@ const SHAPE_STEPS: f64 = 4096.0;
 /// Glyphs larger than this many pixels (headings on a poster) are not
 /// kept: they are few and would take much room.
 const LARGEST: f64 = 256.0;
+/// Nor is a glyph kept whose drawing would be longer than this many
+/// pixels on a side, whatever its size says: an outline may reach many
+/// ems beyond its square.
+const LONGEST_SIDE: f64 = 4.0 * LARGEST;
+/// A glyph further from the page's corner than this many pixels is not
+/// placed by whole pixels: it is nowhere near the page.
+const FARTHEST: f64 = 1e9;
 /// Coverage kept at most, in bytes; past it the cache starts afresh.
 const BUDGET: usize = 8 * 1024 * 1024;
 
@@ -63,7 +70,8 @@ impl Glyphs {
     /// line up); `Some((None, ..))` where it covers nothing.
     pub fn get(&self, outline: &Rc<Outline>, m: &Matrix) -> Option<Placed> {
         let scale = m[0].abs().max(m[1].abs()).max(m[2].abs()).max(m[3].abs());
-        if !(scale > 0.0 && scale <= LARGEST) || !m[4].is_finite() || !m[5].is_finite() {
+        // (A place that is not a number fails the last test too.)
+        if !(scale > 0.0 && scale <= LARGEST) || !(m[4].abs() <= FARTHEST && m[5].abs() <= FARTHEST) {
             return None;
         }
         // The origin: a whole pixel, and a quarter-pixel step within it.
@@ -80,7 +88,9 @@ impl Glyphs {
         }
 
         let within = [m[0], m[1], m[2], m[3], f64::from(step_x) / STEPS, f64::from(step_y) / STEPS];
-        let drawn = draw(outline, &within).map(Rc::new);
+        // (Too long a drawing is not kept, nor made: the caller draws
+        // the glyph as a path, of which only what is on the page counts.)
+        let drawn = draw(outline, &within)?.map(Rc::new);
         let size = drawn.as_ref().map_or(0, |drawn| drawn.coverage.alpha.len());
         if *self.bytes.borrow() + size > BUDGET {
             self.entries.borrow_mut().clear();
@@ -93,11 +103,19 @@ impl Glyphs {
     }
 }
 
-/// The coverage of an outline placed by `m` near the origin.
-fn draw(outline: &Outline, m: &Matrix) -> Option<Drawn> {
+/// The coverage of an outline placed by `m` near the origin: `None` if
+/// that would be too large a drawing to keep, `Some(None)` if the
+/// outline covers nothing.
+fn draw(outline: &Outline, m: &Matrix) -> Option<Option<Drawn>> {
     let mut path = Path::default();
     outline.add_to(&mut path, m);
-    let (min_x, min_y, max_x, max_y) = path.bounds()?;
+    let Some((min_x, min_y, max_x, max_y)) = path.bounds() else {
+        return Some(None);
+    };
+    // (Bounds that are not numbers fail this test as well.)
+    if !(f64::from(max_x - min_x) <= LONGEST_SIDE && f64::from(max_y - min_y) <= LONGEST_SIDE) {
+        return None;
+    }
     // Moved by whole pixels so that all of it is on the "page".
     let (left, top) = (min_x.floor() as i64, min_y.floor() as i64);
     let shifted = [m[0], m[1], m[2], m[3], m[4] - left as f64, m[5] - top as f64];
@@ -105,9 +123,11 @@ fn draw(outline: &Outline, m: &Matrix) -> Option<Drawn> {
     outline.add_to(&mut path, &shifted);
     let width = (max_x.ceil() as i64 - left + 1).max(1) as usize;
     let height = (max_y.ceil() as i64 - top + 1).max(1) as usize;
-    let coverage = rasterize(&path, width, height, false)?;
+    let Some(coverage) = rasterize(&path, width, height, false) else {
+        return Some(None);
+    };
     let (left, top) = (left + coverage.left as i64, top + coverage.top as i64);
-    Some(Drawn { coverage: Coverage { left: 0, top: 0, ..coverage }, left, top })
+    Some(Some(Drawn { coverage: Coverage { left: 0, top: 0, ..coverage }, left, top }))
 }
 
 #[cfg(test)]
@@ -150,5 +170,31 @@ mod tests {
         assert_eq!(flipped.unwrap().top, -10);
         // Too large to keep.
         assert!(glyphs.get(&glyph, &[1000.0, 0.0, 0.0, 1000.0, 0.0, 0.0]).is_none());
+    }
+
+    #[test]
+    fn a_glyph_far_larger_than_its_size_says_is_not_for_the_cache() {
+        // A font may draw a glyph many ems wide (its units smaller than
+        // it says, or its outline damaged): at a modest size of type it
+        // would still be a picture of millions of pixels.
+        let mut outline = Outline::default();
+        outline.move_to(0.0, 0.0);
+        outline.line_to(30_000.0, 0.0);
+        outline.line_to(30_000.0, 30_000.0);
+        outline.line_to(0.0, 30_000.0);
+        outline.close();
+        let glyphs = Glyphs::default();
+        assert!(glyphs.get(&Rc::new(outline), &[12.0, 0.0, 0.0, 12.0, 20.0, 30.0]).is_none());
+        assert_eq!(*glyphs.bytes.borrow(), 0);
+        // Nor is one whose place on the page cannot be counted in pixels.
+        assert!(glyphs.get(&square(), &[10.0, 0.0, 0.0, 10.0, 2e19, 0.0]).is_none());
+        assert!(glyphs.get(&square(), &[10.0, 0.0, 0.0, 10.0, 0.0, -2e19]).is_none());
+        // One a few ems wide is.
+        let mut wide = Outline::default();
+        wide.move_to(0.0, 0.0);
+        wide.line_to(3.0, 0.0);
+        wide.line_to(3.0, 1.0);
+        wide.close();
+        assert!(glyphs.get(&Rc::new(wide), &[100.0, 0.0, 0.0, 100.0, 0.0, 0.0]).is_some());
     }
 }

@@ -100,3 +100,88 @@ impl PageRenderer for Native {
         Some(painter.canvas.into_ppm())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::file::tests::{build, stream};
+
+    /// A page of 200 x 200 points with this content, drawn at a pixel
+    /// to the point. Its font `F` has one glyph, code 1: a square half
+    /// an em wide and high, standing on the baseline a twentieth of an
+    /// em from the origin, with an advance of 0.6 em. `G` makes what is
+    /// filled half transparent, `M` multiplies it onto what is there.
+    fn drawn(content: &str) -> Vec<u8> {
+        let font = type1::tests::sample(false);
+        let objects: [Vec<u8>; 7] = [
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << \
+              /Font << /F 5 0 R >> /ExtGState << /G << /ca 0.5 >> /M << /BM /Multiply >> >> >> >>"
+                .to_vec(),
+            stream("", content.as_bytes()),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Test /FirstChar 1 /Widths [600] \
+              /FontDescriptor 6 0 R >>"
+                .to_vec(),
+            b"<< /Type /FontDescriptor /FontName /Test /Flags 4 /FontFile 7 0 R >>".to_vec(),
+            stream("", &font),
+        ];
+        let objects: Vec<&[u8]> = objects.iter().map(Vec::as_slice).collect();
+        let book = PdfBook::from_bytes(build(&objects)).unwrap();
+        // (The picture comes with a few bytes of heading before it.)
+        let picture = Native::new().render(&book, 0, 200, 200).unwrap();
+        picture[picture.len() - 200 * 200 * 3..].to_vec()
+    }
+
+    /// How dark the page is at a pixel (its red; the pages are grey).
+    fn at(page: &[u8], x: usize, y: usize) -> u8 {
+        page[(y * 200 + x) * 3]
+    }
+
+    #[test]
+    fn text_is_drawn_from_its_embedded_font() {
+        // At 100 points the square is 50 pixels: from 15 to 65 across,
+        // from 50 to 100 down.
+        let page = drawn("BT /F 100 Tf 10 100 Td <01> Tj ET");
+        assert_eq!((at(&page, 40, 75), at(&page, 40, 40), at(&page, 80, 75)), (0, 255, 255));
+    }
+
+    #[test]
+    fn letters_that_overlap_do_not_darken_each_other() {
+        // Two squares, the second moved back so that it lies over the
+        // last 15 pixels of the first (50 to 65 across). Half
+        // transparent, they are one grey: text is painted as a whole,
+        // not letter upon letter.
+        let page = drawn("/G gs BT /F 100 Tf 10 100 Td [<01> 250 <01>] TJ ET");
+        let (first, both, second) = (at(&page, 30, 75), at(&page, 57, 75), at(&page, 80, 75));
+        assert!((126..=129).contains(&first) && first == second, "{first} {second}");
+        assert_eq!(both, first, "where they overlap");
+        // The same for a blend that is not plain covering: grey
+        // multiplied onto white once, not twice.
+        let page = drawn("/M gs 0.5 g BT /F 100 Tf 10 100 Td [<01> 250 <01>] TJ ET");
+        assert_eq!(at(&page, 57, 75), at(&page, 30, 75));
+    }
+
+    #[test]
+    fn text_placed_absurdly_far_away_is_simply_not_on_the_page() {
+        let far = "20000000000000000000";
+        for far in [
+            format!("{far} 0"),
+            format!("0 {far}"),
+            format!("-{far} 0"),
+            format!("0 -{far}"),
+            "2000000000000 2000000000000".to_owned(),
+        ] {
+            let page = drawn(&format!("BT /F 100 Tf 1 0 0 1 {far} Tm <01> Tj ET"));
+            let dark: Vec<(usize, usize)> =
+                (0..200 * 200).filter(|i| page[i * 3] != 255).map(|i| (i % 200, i / 200)).collect();
+            assert!(
+                dark.is_empty(),
+                "{far}: {} dark, from {:?} to {:?}",
+                dark.len(),
+                dark.first(),
+                dark.last()
+            );
+        }
+    }
+}

@@ -372,9 +372,13 @@ impl Painter<'_> {
         let visible = !matches!(state.mode, 3 | 7);
         // Text that is only filled - nearly all text - is laid down glyph
         // by glyph from the cache; outlined or clipping text is drawn
-        // as one path, as before.
-        let cached = state.mode == 0 && state.fill.visible;
+        // as one path, as before. So is text that does not simply cover
+        // what is beneath it (half transparent, or blended): its letters
+        // are to be painted as one, not one upon another where they
+        // overlap.
         let paint = fill_paint(state);
+        let cached =
+            state.mode == 0 && state.fill.visible && paint.opacity >= 1.0 && paint.blend == Blend::Normal;
         let mut outlines = Path::default();
         let mut decoded = String::new();
         let mut codes: Vec<(u32, f32, usize)> = Vec::new();
@@ -421,7 +425,8 @@ impl Painter<'_> {
                             }
                             None => placed(text),
                         };
-                        match self.glyphs.get(&outline, &m).filter(|_| cached) {
+                        let kept = if cached { self.glyphs.get(&outline, &m) } else { None };
+                        match kept {
                             Some((Some(drawn), (x, y))) => {
                                 let at = (x + drawn.left, y + drawn.top);
                                 self.canvas.paint_at(&drawn.coverage, at, paint, &state.clip);
