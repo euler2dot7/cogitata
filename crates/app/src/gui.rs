@@ -124,12 +124,11 @@ pub fn run(args: Args) -> Result<(), Error> {
     if let Some(hyphenator) = SyllableHyphenator::for_language(&language) {
         session = session.with_hyphenator(Box::new(hyphenator));
     }
-    let mut reader = Reader::new(session, fonts, preferences, 1.0);
-    reader.set_fallback_title(book::title_of(&args.book));
-
     // An explicit position on the command line overrides the saved one.
+    // The session goes there before the reader is made around it: the
+    // reader sets itself up for the page it starts on (it is that page
+    // whose margins are measured for trimming).
     if args.chapter.is_some() || args.page.is_some() {
-        let session = reader.session_mut();
         if let Some(chapter) = args.chapter {
             if !session.go_to(&Target { chapter, anchor: None }) {
                 return Err(
@@ -141,6 +140,8 @@ pub fn run(args: Args) -> Result<(), Error> {
             return Err("that chapter does not have so many pages".into());
         }
     }
+    let mut reader = Reader::new(session, fonts, preferences, 1.0);
+    reader.set_fallback_title(book::title_of(&args.book));
 
     reader.follow_session();
     // A panel that was pinned open is there again.
