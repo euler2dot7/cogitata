@@ -72,16 +72,27 @@ impl Font {
             font.read_cid_widths(file, &file.value(details, "W"));
         } else {
             font.table = Some(Box::new(simple_table(file, &encoding, &subtype, symbolic)));
+            // A font made of drawings (Type 3) has units of its own, set
+            // by its matrix, and counts its widths in them: the bitmap
+            // fonts of TeX have 0.012 em or so, not a thousandth. Here
+            // they are brought to thousandths, as all other widths are.
+            let unit = if subtype == "Type3" {
+                let matrix = file.value(dict, "FontMatrix");
+                let scale = matrix.as_array().and_then(|m| file.resolve(m.first()?).as_number());
+                scale.map(|s| s.abs() * 1000.0).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0)
+            } else {
+                1.0
+            };
             let first = file.value(dict, "FirstChar").as_int().unwrap_or(0).max(0) as u32;
             if let Some(widths) = file.value(dict, "Widths").as_array() {
                 for (offset, width) in widths.iter().enumerate() {
                     if let Some(width) = file.resolve(width).as_number().filter(|w| *w > 0.0) {
-                        font.widths.insert(first + offset as u32, width as f32);
+                        font.widths.insert(first + offset as u32, (width * unit) as f32);
                     }
                 }
             }
             let missing = descriptor.as_deref().and_then(|d| file.value(d, "MissingWidth").as_number());
-            font.default_width = missing.filter(|w| *w > 0.0).map_or(DEFAULT_WIDTH, |w| w as f32);
+            font.default_width = missing.filter(|w| *w > 0.0).map_or(DEFAULT_WIDTH, |w| (w * unit) as f32);
         }
 
         // Weight and slant are rarely declared; the name usually says.
@@ -232,6 +243,25 @@ mod tests {
         // No encoding at all: Adobe's standard one.
         let font = load(&[b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>"]);
         assert_eq!(decode(&font, b"a\xae\x27").0, "aﬁ’");
+    }
+
+    #[test]
+    fn widths_of_a_font_made_of_drawings_are_in_its_own_units() {
+        // As pdfTeX writes a bitmap font: glyphs drawn in units of
+        // 0.012 em (the FontMatrix), and widths counted in those.
+        let font =
+            load(&[b"<< /Type /Font /Subtype /Type3 /FontMatrix [0.012 0 0 -0.012 0 0] /FirstChar 65 \
+            /Widths [50 25] /Encoding << /Differences [65 /A /B] >> /CharProcs << >> >>"]);
+        let (text, widths) = decode(&font, b"AB");
+        assert_eq!(text, "AB");
+        assert!((widths[0] - 0.6).abs() < 1e-6 && (widths[1] - 0.3).abs() < 1e-6, "{widths:?}");
+        assert!((font.declared_width(65).unwrap() - 0.6).abs() < 1e-6);
+        // In thousandths, as other fonts have it and some programs write
+        // these too: as before.
+        let font = load(&[
+            b"<< /Type /Font /Subtype /Type3 /FontMatrix [0.001 0 0 0.001 0 0] /FirstChar 65 /Widths [700] >>",
+        ]);
+        assert!((decode(&font, b"A").1[0] - 0.7).abs() < 1e-6);
     }
 
     #[test]
