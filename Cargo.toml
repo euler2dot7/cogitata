@@ -1,0 +1,58 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+cogitata-model = { path = "crates/model" }
+cogitata-zip = { path = "crates/zip" }
+cogitata-markup = { path = "crates/markup" }
+cogitata-css = { path = "crates/css" }
+cogitata-epub = { path = "crates/epub" }
+cogitata-fb2 = { path = "crates/fb2" }
+cogitata-pdf = { path = "crates/pdf" }
+cogitata-djvu = { path = "crates/djvu" }
+cogitata-annotations = { path = "crates/annotations" }
+# Their defaults (font files, picture decoding) are asked for by the crates
+# that need them, so that a terminal-only build goes without.
+cogitata-fonts = { path = "crates/fonts", default-features = false }
+cogitata-bundled-fonts = { path = "crates/bundled-fonts" }
+cogitata-layout = { path = "crates/layout" }
+cogitata-hyphen = { path = "crates/hyphen" }
+cogitata-render = { path = "crates/render", default-features = false }
+cogitata-engine = { path = "crates/engine", default-features = false }
+cogitata-tui = { path = "crates/tui" }
+
+miniz_oxide = "0.8"
+ab_glyph = "0.2"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+# The JPEG decoder `image` itself uses; asked directly for the raw
+# channels of CMYK photographs, which `image` gets wrong.
+zune-jpeg = "0.5"
+winit = "0.30"
+softbuffer = "0.4"
+# The terminal: raw mode, window size, waiting for input. Safe wrappers
+# over the system calls, and on Linux without the C library.
+rustix = { version = "1", default-features = false, features = ["std", "termios", "event"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# Text layout and glyph rasterising are too slow to use unoptimised.
+[profile.dev]
+opt-level = 1

@@ -1,0 +1,513 @@
+use std::rc::Rc;
+
+use cogitata_fonts::{FontKey, FontMetrics, GlyphBitmap, GlyphSource, VMetrics};
+use cogitata_model::{
+    Block, BlockStyle, BookError, BookSource, Chapter, Inline, LinkId, LinkTarget, Locator, Metadata,
+    Paragraph, Position, Result, Target, TextRun, TextStyle, TocEntry,
+};
+use cogitata_render::Canvas;
+
+use crate::{Activation, PageMode, Session, ViewSettings};
+
+/// Fixed-width metrics and a solid block for every glyph.
+struct BlockFont;
+
+impl FontMetrics for BlockFont {
+    fn v_metrics(&self, _: FontKey, px: f32) -> VMetrics {
+        VMetrics { ascent: px * 0.8, descent: px * 0.2 }
+    }
+    fn advance(&self, _: FontKey, px: f32, _: char) -> f32 {
+        px * 0.5
+    }
+    fn kerning(&self, _: FontKey, _: f32, _: char, _: char) -> f32 {
+        0.0
+    }
+}
+
+impl GlyphSource for BlockFont {
+    fn glyph(&self, _: FontKey, _: f32, ch: char, _: u8) -> Option<Rc<GlyphBitmap>> {
+        (!ch.is_whitespace()).then(|| {
+            Rc::new(GlyphBitmap { left: 0, top: -4, width: 3, height: 4, coverage: vec![255; 12].into() })
+        })
+    }
+}
+
+/// Three chapters of twelve one-line paragraphs; chapter 1 is unreadable.
+/// The first paragraph of chapter 0 is a link to anchor "p9" of chapter 2.
+struct FakeBook {
+    metadata: Metadata,
+    toc: Vec<TocEntry>,
+}
+
+impl FakeBook {
+    fn new() -> Self {
+        let entry = |title: &str, chapter, anchor: Option<&str>| TocEntry {
+            title: title.into(),
+            target: Target { chapter, anchor: anchor.map(Into::into) },
+            children: Vec::new(),
+        };
+        Self {
+            metadata: Metadata { title: "Fake".into(), ..Metadata::default() },
+            toc: vec![entry("Zero", 0, None), entry("Two", 2, None), entry("Two, later", 2, Some("p9"))],
+        }
+    }
+}
+
+impl BookSource for FakeBook {
+    fn metadata(&self) -> &Metadata {
+        &self.metadata
+    }
+    fn toc(&self) -> &[TocEntry] {
+        &self.toc
+    }
+    fn chapter_count(&self) -> usize {
+        3
+    }
+    fn chapter(&self, index: usize) -> Result<Chapter> {
+        if index == 1 {
+            return Err(BookError::Format("broken".into()));
+        }
+        let blocks = (0..12)
+            .map(|i| {
+                let link = (index == 0 && i == 0).then_some(LinkId(0));
+                let run = TextRun { text: format!("c{index}p{i}"), style: TextStyle::default(), link };
+                let inlines = vec![Inline::Anchor(format!("p{i}").into()), Inline::Text(run)];
+                Block::Paragraph(Paragraph { style: BlockStyle::default(), inlines })
+            })
+            .collect();
+        let links = vec![LinkTarget::Internal(Target { chapter: 2, anchor: Some("p9".into()) })];
+        Ok(Chapter { blocks, links })
+    }
+    fn chapter_weight(&self, _: usize) -> u64 {
+        100
+    }
+    fn resource(&self, path: &str) -> Result<Vec<u8>> {
+        Err(BookError::NotFound(path.into()))
+    }
+}
+
+/// 10px font, 1.0 line height, no margins: a 200x50 view shows 5 lines.
+fn settings() -> ViewSettings {
+    ViewSettings {
+        font_px: 10.0,
+        line_height: 1.0,
+        margin_x: 0.0,
+        margin_top: 0.0,
+        margin_bottom: 0.0,
+        ..ViewSettings::default()
+    }
+}
+
+fn open(start: Option<Locator>) -> Session {
+    Session::open(Box::new(FakeBook::new()), Rc::new(BlockFont), settings(), (200, 50), start)
+}
+
+fn at(session: &Session) -> (usize, usize) {
+    let info = session.page_info();
+    (info.chapter, info.page)
+}
+
+#[test]
+fn pages_turn_across_chapters() {
+    let mut s = open(None);
+    assert_eq!(s.page_info().page_count, 3);
+    assert!(!s.prev_page(), "already at the start of the book");
+    assert!(s.next_page() && s.next_page());
+    assert_eq!(at(&s), (0, 2));
+    // Next page crosses into the (broken) chapter 1, shown as a notice.
+    assert!(s.next_page());
+    assert_eq!((at(&s), s.page_info().page_count), ((1, 0), 1));
+    assert!(s.next_page());
+    assert_eq!(at(&s), (2, 0));
+    // Going back lands on the last page of the previous chapter.
+    assert!(s.prev_page() && s.prev_page());
+    assert_eq!(at(&s), (0, 2));
+
+    while s.next_page() {}
+    assert_eq!(at(&s), (2, 2));
+    assert!(s.prev_chapter());
+    assert_eq!(at(&s), (2, 0));
+    assert!(s.prev_chapter());
+    assert_eq!(at(&s), (1, 0));
+}
+
+#[test]
+fn progress_grows_monotonically() {
+    let mut s = open(None);
+    let mut last = s.page_info().progress;
+    assert_eq!(last, 0.0);
+    while s.next_page() {
+        let now = s.page_info().progress;
+        assert!(now > last, "{now} should exceed {last}");
+        last = now;
+    }
+    assert!(last > 0.85 && last <= 1.0);
+}
+
+#[test]
+fn links_navigate_and_back_returns() {
+    let mut s = open(None);
+    assert!(!s.can_go_back());
+    assert_eq!(s.activate(150.0, 5.0), Activation::Nothing);
+    assert!(s.link_at(5.0, 5.0).is_some());
+    assert_eq!(s.activate(5.0, 5.0), Activation::Navigated);
+    // Anchor p9 is on the second page (lines 5..9) of chapter 2.
+    assert_eq!(at(&s), (2, 1));
+    assert_eq!(s.current_toc_index(), Some(2));
+    assert!(s.back());
+    assert_eq!(at(&s), (0, 0));
+    assert_eq!(s.current_toc_index(), Some(0));
+    assert!(!s.back());
+
+    // Contents entries work the same way; unknown chapters are refused.
+    assert!(s.go_to(&Target { chapter: 2, anchor: None }));
+    assert_eq!((at(&s), s.current_toc_index()), ((2, 0), Some(1)));
+    assert!(!s.go_to(&Target { chapter: 9, anchor: None }));
+    // Jumping to where we already are leaves no history entry.
+    assert!(s.go_to(&Target { chapter: 2, anchor: None }));
+    assert!(s.back() && !s.back());
+}
+
+#[test]
+fn reading_position_survives_font_and_window_changes() {
+    let mut s = open(None);
+    s.next_page();
+    let reading = s.locator();
+    assert_eq!(reading.position.block, 5);
+
+    s.set_font_px(25.0); // 2 lines per page
+    assert_eq!(s.page_info().page_count, 6);
+    assert_eq!(at(&s), (0, 2), "the page holding block 5 (blocks 4 and 5)");
+    assert_eq!(s.locator(), reading, "zooming is not navigation");
+    s.set_font_px(10.0);
+    assert_eq!((at(&s), s.locator()), ((0, 1), reading), "zooming back returns to the same page");
+
+    s.resize(200, 40); // 4 lines per page
+    assert_eq!((at(&s), s.page_info().page_count), ((0, 1), 3));
+    s.resize(200, 50);
+    assert_eq!((at(&s), s.locator()), ((0, 1), reading));
+
+    // Turning a page while zoomed does move the reading position.
+    s.set_font_px(25.0);
+    s.next_page();
+    assert_eq!(s.locator().position.block, 6);
+    s.set_font_px(10.0);
+
+    // A saved locator reopens the book at the same place.
+    let reopened = open(Some(reading));
+    assert_eq!(at(&reopened), (0, 1));
+    // A locator from another edition of the book is clamped, not fatal.
+    let clamped = open(Some(Locator::chapter_start(99)));
+    assert_eq!(at(&clamped), (2, 0));
+}
+
+#[test]
+fn paints_text_onto_the_background() {
+    let mut s = open(None);
+    let mut pixels = vec![0u32; 200 * 50];
+    let mut canvas = Canvas::new(&mut pixels, 200, 50).unwrap();
+    s.paint(&mut canvas);
+    let theme = s.settings().theme;
+    let count = |color: cogitata_render::Color| pixels.iter().filter(|&&p| p == color.to_pixel()).count();
+    // First line is a link (4 glyphs of 12 pixels), the other four lines
+    // are plain text.
+    assert_eq!(count(theme.link), 4 * 12);
+    assert_eq!(count(theme.text), 4 * 4 * 12);
+    assert_eq!(count(theme.background), 200 * 50 - 5 * 4 * 12);
+}
+
+#[test]
+fn selects_highlights_and_annotates_text() {
+    use cogitata_annotations::HighlightColor;
+    let mut s = open(None);
+    // Lines are 10px tall, characters 5px wide; line 2 reads "c0p1".
+    s.begin_selection(5.0, 15.0);
+    assert_eq!(s.selection(), None, "a click without a drag selects nothing");
+    assert!(s.extend_selection(15.0, 15.0));
+    assert!(!s.extend_selection(16.0, 15.0), "same character boundary: no repaint needed");
+    assert_eq!(s.selected_text().as_deref(), Some("c0p1"), "widened to the whole word");
+    // Dragging backwards past the start works too.
+    s.extend_selection(0.0, 15.0);
+    assert_eq!(s.selected_text().as_deref(), Some("c0p1"));
+    s.extend_selection(12.0, 25.0);
+    assert_eq!(s.selected_text().as_deref(), Some("c0p1\nc0p2"));
+
+    let id = s.highlight_selection(HighlightColor::Green).unwrap().unwrap();
+    assert_eq!(s.selection(), None, "highlighting consumes the selection");
+    assert_eq!(s.highlight_selection(HighlightColor::Green).unwrap(), None);
+    let found = s.annotation_at(12.0, 25.0).expect("highlight under the pointer");
+    assert_eq!((found.id, found.quote.as_str(), found.chapter), (id, "c0p1\nc0p2", 0));
+    assert!(s.annotation_at(2.0, 5.0).is_none(), "the line above the highlight");
+    assert!(s.annotation_at(150.0, 15.0).is_none(), "right of the text");
+
+    // Painting shows the highlight, and a margin bar once it has a note.
+    let theme = s.settings().theme;
+    let paint_count = |s: &mut Session, color: cogitata_render::Color| {
+        let mut pixels = vec![0u32; 200 * 50];
+        s.paint(&mut Canvas::new(&mut pixels, 200, 50).unwrap());
+        pixels.iter().filter(|&&p| p == color.to_pixel()).count()
+    };
+    let green = theme.highlights[HighlightColor::Green.index()];
+    // Two whole 20px words on lines 2 and 3, 10px tall, minus glyph pixels.
+    assert_eq!(paint_count(&mut s, green), (20 + 20) * 10 - 8 * 12);
+    assert!(s.set_highlight_color(id, HighlightColor::Pink).unwrap());
+    assert_eq!(paint_count(&mut s, green), 0);
+    assert!(s.set_note(id, "remember this").unwrap());
+    assert!(s.annotations().get(id).unwrap().has_note());
+
+    // The annotation is a navigation target, with history.
+    while s.next_page() {}
+    assert!(s.go_to_annotation(id));
+    assert_eq!(at(&s), (0, 0));
+    assert!(s.back());
+    assert_eq!(at(&s), (2, 2));
+
+    assert!(s.remove_annotation(id).unwrap());
+    assert!(s.annotations().is_empty());
+    assert!(!s.go_to_annotation(id));
+    // Turning the page drops a selection in progress.
+    s.restore(Locator::default());
+    s.begin_selection(0.0, 5.0);
+    s.extend_selection(20.0, 5.0);
+    s.next_page();
+    assert_eq!(s.selection(), None);
+}
+
+/// A 400px-wide view fits two 185px pages and a 30px gutter; the left
+/// page starts at x = 0 and the right one at x = 215.
+fn open_spread(start: Option<Locator>) -> Session {
+    let settings = ViewSettings { pages: PageMode::Two, ..settings() };
+    Session::open(Box::new(FakeBook::new()), Rc::new(BlockFont), settings, (400, 50), start)
+}
+
+#[test]
+fn a_spread_turns_two_pages_at_a_time() {
+    let mut s = open_spread(None);
+    let info = s.page_info();
+    assert_eq!((s.pages_shown(), info.page, info.page_count, info.shown), (2, 0, 3, 2));
+    // The third page of the chapter is alone on its spread.
+    assert!(s.next_page());
+    assert_eq!((at(&s), s.page_info().shown), ((0, 2), 1));
+    assert!(s.next_page());
+    assert_eq!(at(&s), (1, 0));
+    // Backwards: the previous chapter opens on its last spread.
+    assert!(s.prev_page());
+    assert_eq!(at(&s), (0, 2));
+    assert!(s.prev_page());
+    assert_eq!(at(&s), (0, 0));
+    assert!(!s.prev_page());
+}
+
+#[test]
+fn a_spread_starts_on_an_even_page_and_keeps_the_position() {
+    // Paragraph 7 is on the second page, the right half of the first spread.
+    let seventh = Locator { chapter: 0, position: Position { block: 7, inline: 1, byte: 0 } };
+    let mut s = open_spread(Some(seventh));
+    assert_eq!((at(&s), s.locator()), ((0, 0), seventh));
+    // Back to one page: that page is the one holding the position.
+    s.set_settings(settings());
+    assert_eq!((s.pages_shown(), at(&s), s.locator()), (1, (0, 1), seventh));
+    assert!(s.go_to_page(2) && !s.go_to_page(3));
+    s.set_settings(ViewSettings { pages: PageMode::Two, ..settings() });
+    assert_eq!(at(&s), (0, 2));
+}
+
+#[test]
+fn a_narrow_view_shows_one_page_even_if_two_were_asked_for() {
+    let mut s = open_spread(None);
+    s.resize(200, 50);
+    assert_eq!((s.pages_shown(), s.page_info().shown), (1, 1));
+    assert!(s.next_page());
+    assert_eq!(at(&s), (0, 1));
+}
+
+#[test]
+fn both_pages_of_a_spread_take_clicks_and_selections() {
+    let mut s = open_spread(None);
+    // The same spot on the right page is plain text; on the left, the link.
+    assert_eq!(s.activate(217.0, 2.0), Activation::Nothing);
+    assert!(s.link_at(2.0, 2.0).is_some() && s.link_at(217.0, 2.0).is_none());
+    // A selection can run from the left page onto the right one.
+    s.begin_selection(0.0, 2.0);
+    assert!(s.extend_selection(230.0, 2.0));
+    let text = s.selected_text().unwrap();
+    assert!(text.starts_with("c0p0") && text.contains("c0p4") && text.ends_with("c0p5"), "{text:?}");
+    assert_eq!(s.activate(2.0, 2.0), Activation::Navigated);
+}
+
+#[test]
+fn automatic_mode_follows_the_width_and_fills_the_view() {
+    // 10px font: two pages need 2 x 200px and a 30px gutter.
+    let mut s = Session::open(Box::new(FakeBook::new()), Rc::new(BlockFont), settings(), (429, 50), None);
+    assert_eq!((s.pages_shown(), s.text_area().w), (1, 429.0));
+    s.resize(430, 50);
+    assert_eq!((s.pages_shown(), s.text_area().w), (2, 430.0));
+    // On a very wide view the pages keep growing instead of leaving margins.
+    s.resize(2000, 50);
+    assert_eq!((s.pages_shown(), s.text_area().w), (2, 2000.0));
+    // One page by name is a centred column of limited width.
+    s.set_settings(ViewSettings { pages: PageMode::One, ..settings() });
+    let area = s.text_area();
+    assert_eq!((s.pages_shown(), area.x, area.w), (1, 820.0, 360.0));
+}
+
+#[test]
+fn bookmarks_mark_the_page_in_view() {
+    let mut s = open(None);
+    assert!(s.next_page());
+    assert_eq!(s.bookmark_in_view(), None);
+    assert!(s.toggle_bookmark().unwrap());
+    let id = s.bookmark_in_view().expect("the page is bookmarked");
+    let bookmark = s.annotations().get(id).unwrap().clone();
+    assert!(bookmark.is_bookmark());
+    assert_eq!(bookmark.quote, "c0p5 c0p6 c0p7 c0p8 c0p9", "labelled with the words of the page");
+    // Other pages are not marked, and the bookmark is a place to return to.
+    assert!(s.next_page());
+    assert_eq!(s.bookmark_in_view(), None);
+    assert!(s.go_to_annotation(id));
+    assert_eq!((at(&s), s.bookmark_in_view()), ((0, 1), Some(id)));
+    // On a spread, a bookmark on either page counts.
+    s.set_settings(ViewSettings { pages: PageMode::Two, ..settings() });
+    s.resize(400, 50);
+    assert_eq!((at(&s), s.bookmark_in_view()), ((0, 0), Some(id)));
+    // Toggling again removes it; a bookmark is never a highlight.
+    assert!(s.annotation_at(2.0, 2.0).is_none());
+    assert!(!s.toggle_bookmark().unwrap());
+    assert!(s.annotations().is_empty());
+}
+
+/// The paragraph at the top of the page in view.
+fn top(session: &Session) -> u32 {
+    session.locator().position.block
+}
+
+#[test]
+fn scrolls_by_lines_and_pages_follow_from_there() {
+    // Five one-line paragraphs per page, twelve in the chapter.
+    let mut s = open(None);
+    assert!(s.scroll_lines(1));
+    assert_eq!((at(&s), top(&s)), ((0, 1), 1), "a short page 0 is left above");
+    assert!(s.scroll_lines(3));
+    assert_eq!(top(&s), 4);
+    assert!(s.scroll_lines(-1));
+    assert_eq!(top(&s), 3);
+    // Page turns continue from the scrolled position...
+    assert!(s.next_page());
+    assert_eq!(top(&s), 8);
+    assert!(s.scroll_lines(-2));
+    assert_eq!(top(&s), 6);
+    // ...and the first page back returns to the chapter's own pages,
+    // showing the one with the text just above.
+    assert!(s.prev_page());
+    assert_eq!((at(&s), top(&s)), ((0, 1), 5));
+    assert!(s.prev_page());
+    assert_eq!((at(&s), top(&s)), ((0, 0), 0));
+}
+
+#[test]
+fn line_scrolling_crosses_chapters_and_stops_at_the_ends() {
+    let mut s = open(None);
+    assert!(!s.scroll_lines(-1), "the start of the book");
+    assert!(s.scroll_lines(10), "more lines than the page has: its last line comes to the top");
+    assert_eq!(top(&s), 4);
+    while at(&s).0 == 0 {
+        assert!(s.scroll_lines(2));
+    }
+    assert_eq!(at(&s), (1, 0), "from the last page, on to the next chapter");
+    assert!(s.scroll_lines(-1));
+    assert_eq!(at(&s), (0, 2), "and back to the last page of the previous one");
+    while s.scroll_lines(3) {}
+    assert_eq!(at(&s).0, 2, "the end of the book");
+    // With two pages in view, a line step is a page turn.
+    let mut spread = open_spread(None);
+    assert!(spread.scroll_lines(1));
+    assert_eq!(at(&spread), (0, 2));
+}
+
+#[test]
+fn the_marker_of_a_note_leads_back_to_where_the_link_was() {
+    let mut s = open(None);
+    assert!(s.next_page());
+    assert!(s.prev_page());
+    // The link on the first line goes to "p9" of chapter 2, the fifth
+    // line of its second page. Nothing there is a link to begin with.
+    assert_eq!(s.activate(2.0, 2.0), Activation::Navigated);
+    assert_eq!(at(&s), (2, 1));
+    assert!(s.link_at(2.0, 45.0).is_some(), "the short text at the anchor has become a link");
+    assert!(s.link_at(2.0, 35.0).is_none(), "its neighbours have not");
+    assert_eq!(s.activate(2.0, 45.0), Activation::Navigated);
+    assert_eq!(at(&s), (0, 0), "back at the page the link was on");
+    // The round trip is in the history like any other jump.
+    assert!(s.back());
+    assert_eq!(at(&s), (2, 1));
+    // Arriving by other means (the contents) adds no link.
+    let mut s = open(None);
+    assert!(s.go_to(&Target { chapter: 2, anchor: Some("p9".into()) }));
+    assert!(s.link_at(2.0, 45.0).is_none());
+}
+
+#[test]
+fn returning_shows_the_page_as_it_was_and_points_at_the_reference() {
+    let mut s = open(None);
+    // Scroll two lines: the link's line is gone, the page starts at "c0p2".
+    assert!(s.scroll_lines(2));
+    assert!(s.next_page() && s.scroll_lines(-1));
+    assert_eq!(top(&s), 6);
+    let here = s.locator();
+    // Leave for another chapter and come back: the page must begin with
+    // the same line although the chapter's own pages break elsewhere.
+    assert!(s.go_to(&Target { chapter: 2, anchor: None }));
+    assert!(s.back());
+    assert_eq!((s.locator(), top(&s)), (here, 6));
+    assert!(s.next_page());
+    assert_eq!(top(&s), 11, "and reading goes on from there");
+
+    // Following the link and returning by the note's marker selects the
+    // link's text, so that it is found at once.
+    let mut s = open(None);
+    assert_eq!(s.activate(2.0, 2.0), Activation::Navigated);
+    assert_eq!(s.selected_text(), None);
+    assert_eq!(s.activate(2.0, 45.0), Activation::Navigated);
+    assert_eq!((at(&s), s.selected_text().as_deref()), ((0, 0), Some("c0p0")));
+}
+
+#[test]
+fn finds_text_through_the_book_and_round_its_end() {
+    let mut session = open(None);
+    // Chapter 0 has "c0p3"; whatever the case it is typed in.
+    assert!(session.find("C0P3", true));
+    assert_eq!(session.selected_text().as_deref(), Some("c0p3"));
+    assert_eq!(session.locator().chapter, 0);
+    // "p1" is in c0p1, c0p10, c0p11 - and found again from each on.
+    let mut found = Vec::new();
+    session.restore(Locator::chapter_start(0));
+    for _ in 0..4 {
+        assert!(session.find("p1", true));
+        let (start, _) = session.selection().unwrap();
+        found.push((session.locator().chapter, start.block));
+    }
+    // After chapter 0's three, on past the unreadable chapter into the last.
+    assert_eq!(found, [(0, 1), (0, 10), (0, 11), (2, 1)]);
+    // Back again: the last of chapter 0.
+    assert!(session.find("p1", false));
+    assert_eq!((session.locator().chapter, session.selection().unwrap().0.block), (0, 11));
+    // From the last chapter the search goes round to the first.
+    assert!(session.find("c2p11", true) && session.find("c0p0", true));
+    assert_eq!(session.locator().chapter, 0);
+    assert!(session.back(), "a find in another chapter can be returned from");
+    assert!(!session.find("nowhere", true) && !session.find("  ", true));
+}
+
+#[test]
+fn goes_to_a_share_of_the_book() {
+    let mut session = open(None);
+    assert_eq!((session.chapter_fraction(0), session.chapter_fraction(2)), (0.0, 2.0 / 3.0));
+    assert!(session.go_to_fraction(0.7));
+    assert_eq!(session.locator().chapter, 2);
+    assert!((session.page_info().progress - 0.7).abs() < 0.1);
+    assert!(session.go_to_fraction(0.0));
+    assert_eq!((session.locator().chapter, session.page_info().page), (0, 0));
+    assert!(session.back() && session.locator().chapter == 2, "and returned from");
+    assert!(session.go_to_fraction(1.0));
+    assert_eq!(session.locator().chapter, 2);
+}

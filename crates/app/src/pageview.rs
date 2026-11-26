@@ -1,0 +1,941 @@
+//! The view of a book of fixed pages (a PDF shown as printed).
+//!
+//! The pages lie one under another - or in pairs, side by side - on a
+//! strip that is scrolled, and the view decides how large they are: as
+//! large as fits whole, as wide as the window, or at a zoom the reader
+//! chose. With trimming on, what is fitted is not the sheet but what is
+//! printed on it: the empty margins on all four sides are left out, so
+//! that the text itself fills the window. The reader adds no margins of
+//! its own.
+//!
+//! Only the geometry lives here, and a small store of drawn pages. What
+//! a page looks like is the book's business ([`PageSource`]); the
+//! colours follow the reader's theme (a night mode, or paper tinted).
+
+use std::rc::Rc;
+
+use cogitata_engine::PageMode;
+use cogitata_model::PageSource;
+use cogitata_render::{Canvas, Color, Theme};
+
+/// How large the pages are shown.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Zoom {
+    /// A whole page (or pair) in view; moving goes page by page.
+    FitPage,
+    /// As wide as the window.
+    FitWidth,
+    /// A fixed size: 1.0 is the size the page has on paper.
+    Custom(f32),
+}
+
+impl Zoom {
+    /// The name the mode is saved and given on the command line by.
+    pub fn name(self) -> String {
+        match self {
+            Zoom::FitPage => "fit-page".into(),
+            Zoom::FitWidth => "fit-width".into(),
+            Zoom::Custom(zoom) => format!("{:.0}", zoom * 100.0),
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "fit-page" | "page" => Some(Zoom::FitPage),
+            "fit-width" | "width" => Some(Zoom::FitWidth),
+            percent => {
+                let percent: f32 = percent.trim_end_matches('%').parse().ok()?;
+                (MIN_ZOOM * 100.0..=MAX_ZOOM * 100.0)
+                    .contains(&percent)
+                    .then_some(Zoom::Custom(percent / 100.0))
+            }
+        }
+    }
+}
+
+/// How the pages are arranged and sized: what the reader chooses.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Arrangement {
+    pub zoom: Zoom,
+    pub mode: PageMode,
+    /// Leave out the pages' empty margins.
+    pub trim: bool,
+    /// In pairs, the first page stands alone (a book's cover), so that
+    /// left and right pages are as in print.
+    pub cover: bool,
+}
+
+const MIN_ZOOM: f32 = 0.1;
+const MAX_ZOOM: f32 = 6.0;
+/// A page is never drawn with more pixels than this (a memory guard).
+const MAX_PAGE_PIXELS: f32 = 24_000_000.0;
+/// Space between the two pages of a pair, and between rows, in logical
+/// pixels: enough to tell pages apart, no more. Trimmed pages have lost
+/// their own margins and get a gutter instead.
+const PAIR_GAP: f32 = 2.0;
+const ROW_GAP: f32 = 6.0;
+const TRIMMED_GAP: f32 = 18.0;
+/// What a step (a wheel notch, an arrow key) scrolls, in logical pixels.
+const STEP: f32 = 48.0;
+/// Drawn pages kept: at most this many bytes.
+const CACHE_BYTES: usize = 160 * 1024 * 1024;
+/// Looking for the pages' margins: how many left and how many right
+/// pages are looked at, and how wide they are drawn for it.
+const MARGIN_SAMPLES: usize = 3;
+const MARGIN_SAMPLE_WIDTH: u32 = 220;
+/// The margin kept around trimmed pages, as a share of the page.
+const KEPT_MARGIN: f32 = 0.012;
+
+/// One row of the strip: a page, or a pair.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Row {
+    first: usize,
+    count: usize,
+    /// Where the row begins on the strip, and how much of the strip it
+    /// takes (with the space after it).
+    top: f32,
+    height: f32,
+    /// Where its pages are drawn: left edge, top, and pixels per point.
+    x: f32,
+    y: f32,
+    scale: f32,
+    width: f32,
+    /// Height of its tallest page, in pixels.
+    page_height: f32,
+}
+
+/// Where a page is on the screen: of its shown part the corner and
+/// size in pixels, and how to get from the page's points to pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frame {
+    pub page: usize,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// Pixels per point.
+    pub scale: f32,
+    /// The screen position of the page's own top-left corner (which a
+    /// trimmed page keeps out of sight).
+    pub origin: (f32, f32),
+}
+
+impl Frame {
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+
+    /// A point of the screen in the page's points.
+    pub fn to_page(self, x: f32, y: f32) -> (f32, f32) {
+        ((x - self.origin.0) / self.scale, (y - self.origin.1) / self.scale)
+    }
+
+    /// A rectangle of the page (x, y, width, height in points) on the
+    /// screen, clipped to the page's shown part.
+    pub fn to_screen(self, rect: [f32; 4]) -> Option<(i32, i32, u32, u32)> {
+        let left = (self.origin.0 + rect[0] * self.scale).max(self.x);
+        let top = (self.origin.1 + rect[1] * self.scale).max(self.y);
+        let right = (self.origin.0 + (rect[0] + rect[2]) * self.scale).min(self.x + self.width);
+        let bottom = (self.origin.1 + (rect[1] + rect[3]) * self.scale).min(self.y + self.height);
+        (right > left && bottom > top).then(|| {
+            (
+                left.round() as i32,
+                top.round() as i32,
+                (right - left).ceil() as u32,
+                (bottom - top).ceil() as u32,
+            )
+        })
+    }
+}
+
+/// A page drawn for the screen.
+struct Drawn {
+    page: usize,
+    width: u32,
+    height: u32,
+    /// The colours it was drawn in.
+    colours: (u32, u32),
+    pixels: Rc<Vec<u32>>,
+    /// When it was last shown (a counter of paints).
+    used: u64,
+}
+
+pub struct PageView {
+    /// Page sizes in points.
+    sizes: Vec<(f32, f32)>,
+    arrangement: Arrangement,
+    /// Display scale: physical pixels per logical pixel.
+    scale: f32,
+    view: (f32, f32),
+    /// The shares of a page that are empty margin - left, top, right,
+    /// bottom - for pages on the left and on the right of a book (even
+    /// and odd counted from 0), as measured for trimming.
+    margins: [[f32; 4]; 2],
+    rows: Vec<Row>,
+    /// The strip's whole height and greatest width.
+    extent: (f32, f32),
+    /// How far the view is scrolled.
+    top: f32,
+    left: f32,
+    drawn: Vec<Drawn>,
+    paints: u64,
+}
+
+impl std::fmt::Debug for PageView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PageView")
+            .field("pages", &self.sizes.len())
+            .field("arrangement", &self.arrangement)
+            .field("top", &self.top)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PageView {
+    pub fn new(source: &dyn PageSource, arrangement: Arrangement, view: (u32, u32), scale: f32) -> Self {
+        let sizes = (0..source.page_count())
+            .map(|page| source.page_size(page).unwrap_or((612.0, 792.0)))
+            .map(|(width, height)| (width.max(1.0), height.max(1.0)))
+            .collect();
+        let mut pages = Self {
+            sizes,
+            arrangement,
+            scale,
+            view: (view.0 as f32, view.1 as f32),
+            margins: [[0.0; 4]; 2],
+            rows: Vec::new(),
+            extent: (0.0, 0.0),
+            top: 0.0,
+            left: 0.0,
+            drawn: Vec::new(),
+            paints: 0,
+        };
+        pages.lay_out();
+        pages
+    }
+
+    // ----- Layout ----------------------------------------------------------
+
+    /// Pixels per point at a zoom of 1: paper size on a 96 dpi screen,
+    /// times the display's scale.
+    fn unit(&self) -> f32 {
+        self.scale * 96.0 / 72.0
+    }
+
+    fn pairs(&self) -> bool {
+        match self.arrangement.mode {
+            PageMode::One => false,
+            PageMode::Two => self.sizes.len() > 1,
+            // Side by side when the window is wider than it is tall.
+            PageMode::Auto => self.sizes.len() > 1 && self.view.0 > self.view.1 * 1.15,
+        }
+    }
+
+    pub fn pages_per_row(&self) -> usize {
+        if self.pairs() {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// The part of a page that is shown: left, top, width and height in
+    /// points - all of it, or what is inside its margins.
+    fn shown(&self, page: usize) -> [f32; 4] {
+        let (width, height) = self.sizes[page];
+        if !self.arrangement.trim {
+            return [0.0, 0.0, width, height];
+        }
+        let [left, top, right, bottom] = self.margins[page % 2];
+        [left * width, top * height, (1.0 - left - right) * width, (1.0 - top - bottom) * height]
+    }
+
+    fn gaps(&self) -> (f32, f32) {
+        let trimmed = self.arrangement.trim && self.margins != [[0.0; 4]; 2];
+        let pair = if trimmed { TRIMMED_GAP } else { PAIR_GAP };
+        let row = if trimmed { TRIMMED_GAP } else { ROW_GAP };
+        ((pair * self.scale).round(), (row * self.scale).round())
+    }
+
+    /// Work out where every page is, keeping in view what was in view.
+    fn lay_out(&mut self) {
+        let held = self.held();
+        let per_row = self.pages_per_row();
+        let (view_width, view_height) = self.view;
+        let (pair_gap, row_gap) = self.gaps();
+        let zoom = self.arrangement.zoom;
+        self.rows.clear();
+        let (mut top, mut widest) = (0.0f32, 0.0f32);
+        let mut first = 0;
+        while first < self.sizes.len() {
+            // A cover stands alone at the head of the pairs.
+            let count = if per_row == 2 && self.arrangement.cover && first == 0 { 1 } else { per_row };
+            let count = count.min(self.sizes.len() - first);
+            let parts: Vec<[f32; 4]> = (first..first + count).map(|page| self.shown(page)).collect();
+            let points: f32 = parts.iter().map(|part| part[2]).sum();
+            let tallest = parts.iter().map(|part| part[3]).fold(0.0, f32::max);
+            let gaps = pair_gap * (count - 1) as f32;
+            let room = (view_width - gaps).max(1.0);
+            let scale = match zoom {
+                Zoom::FitPage => (room / points).min(view_height / tallest),
+                Zoom::FitWidth => room / points,
+                Zoom::Custom(zoom) => zoom * self.unit(),
+            };
+            // No page larger than memory allows.
+            let (page_width, page_height) = self.sizes[first];
+            let scale = scale.min((MAX_PAGE_PIXELS / (page_width * page_height)).sqrt()).max(0.01);
+            let width = points * scale + gaps;
+            let page_height = tallest * scale;
+            let x = if width < view_width { ((view_width - width) / 2.0).round() } else { 0.0 };
+            let row = match zoom {
+                // Each row has the view to itself, its pages centred.
+                Zoom::FitPage => Row {
+                    first,
+                    count,
+                    top,
+                    height: view_height,
+                    x,
+                    y: top + ((view_height - page_height) / 2.0).round(),
+                    scale,
+                    width,
+                    page_height,
+                },
+                _ => Row {
+                    first,
+                    count,
+                    top,
+                    height: page_height.round() + row_gap,
+                    x,
+                    y: top,
+                    scale,
+                    width,
+                    page_height,
+                },
+            };
+            top += row.height;
+            widest = widest.max(width);
+            self.rows.push(row);
+            first += count;
+        }
+        // No gap after the last row.
+        if zoom != Zoom::FitPage && !self.rows.is_empty() {
+            top -= row_gap;
+        }
+        self.extent = (top, widest);
+        self.hold(held);
+    }
+
+    /// The row at a height of the strip.
+    fn row_at(&self, y: f32) -> usize {
+        let after = self.rows.partition_point(|row| row.top + row.height <= y);
+        after.min(self.rows.len().saturating_sub(1))
+    }
+
+    fn row_of(&self, page: usize) -> Option<Row> {
+        let index = self.rows.partition_point(|row| row.first + row.count <= page);
+        self.rows.get(index).copied()
+    }
+
+    /// What is at the top of the view: a page, and how far into its row
+    /// the view has scrolled (as a share of the row).
+    fn held(&self) -> (usize, f32) {
+        match self.rows.get(self.row_at(self.top)) {
+            Some(row) => (row.first, ((self.top - row.top) / row.height.max(1.0)).clamp(0.0, 1.0)),
+            None => (0, 0.0),
+        }
+    }
+
+    fn hold(&mut self, (page, share): (usize, f32)) {
+        if let Some(row) = self.row_of(page) {
+            // Page by page, a row is shown whole.
+            let share = if self.arrangement.zoom == Zoom::FitPage { 0.0 } else { share };
+            self.top = row.top + share * row.height;
+        }
+        self.clamp();
+    }
+
+    fn clamp(&mut self) {
+        self.top = self.top.clamp(0.0, (self.extent.0 - self.view.1).max(0.0)).round();
+        self.left = self.left.clamp(0.0, (self.extent.1 - self.view.0).max(0.0)).round();
+        if self.arrangement.zoom == Zoom::FitPage {
+            // Never between two pages.
+            self.top = self.rows.get(self.row_at(self.top + self.view.1 / 2.0)).map_or(0.0, |row| row.top);
+        }
+    }
+
+    /// Where the pages of a row are on the screen.
+    fn frames(&self, row: &Row) -> Vec<Frame> {
+        let (pair_gap, _) = self.gaps();
+        let mut x = row.x - self.left;
+        let mut frames = Vec::with_capacity(row.count);
+        for page in row.first..row.first + row.count {
+            let [left, top, width, height] = self.shown(page);
+            let (width, height) =
+                ((width * row.scale).round().max(1.0), (height * row.scale).round().max(1.0));
+            // Pages of unequal height are centred on their row.
+            let y = row.y - self.top + ((row.page_height - height) / 2.0).round();
+            let origin = (x - (left * row.scale).round(), y - (top * row.scale).round());
+            frames.push(Frame { page, x, y, width, height, scale: row.scale, origin });
+            x += width + pair_gap;
+        }
+        frames
+    }
+
+    /// The pages with any part in view, and where they are.
+    pub fn visible(&self) -> Vec<Frame> {
+        let (first, last) = (self.row_at(self.top), self.row_at(self.top + self.view.1 - 1.0));
+        let rows = self.rows.get(first..=last).unwrap_or(&[]);
+        let seen = |frame: &Frame| frame.x < self.view.0 && frame.x + frame.width > 0.0;
+        rows.iter().flat_map(|row| self.frames(row)).filter(seen).collect()
+    }
+
+    /// The page under a point of the screen.
+    pub fn frame_at(&self, x: f32, y: f32) -> Option<Frame> {
+        self.visible().into_iter().find(|frame| frame.contains(x, y))
+    }
+
+    // ----- Settings --------------------------------------------------------
+
+    pub fn resize(&mut self, width: u32, height: u32) {
+        self.view = (width.max(1) as f32, height.max(1) as f32);
+        self.lay_out();
+    }
+
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = scale;
+        self.lay_out();
+    }
+
+    pub fn set_mode(&mut self, mode: PageMode) {
+        self.arrangement.mode = mode;
+        self.lay_out();
+    }
+
+    pub fn arrangement(&self) -> Arrangement {
+        self.arrangement
+    }
+
+    pub fn set_zoom(&mut self, zoom: Zoom) {
+        self.arrangement.zoom = zoom;
+        self.lay_out();
+    }
+
+    /// Switch between fitting the page and fitting the width; the
+    /// name of what is fitted now, for the status line.
+    pub fn next_fit(&mut self) -> &'static str {
+        self.set_zoom(if self.arrangement.zoom == Zoom::FitPage { Zoom::FitWidth } else { Zoom::FitPage });
+        match (self.arrangement.zoom, self.arrangement.trim) {
+            (Zoom::FitPage, false) => "Fit page",
+            (Zoom::FitPage, true) => "Fit page, margins trimmed",
+            (_, false) => "Fit width",
+            (_, true) => "Fit width, margins trimmed",
+        }
+    }
+
+    /// Leave the pages' margins out, or show them again. With `on`
+    /// the margins are measured on the pages around here.
+    pub fn set_trim(&mut self, on: bool, source: &dyn PageSource) -> &'static str {
+        self.arrangement.trim = on;
+        if on {
+            self.measure_margins(source);
+        }
+        self.lay_out();
+        match (on, self.margins == [[0.0; 4]; 2]) {
+            (false, _) => "Whole pages, with their margins",
+            (true, true) => "These pages have no margins to trim",
+            (true, false) => "Margins trimmed: the text fills the window",
+        }
+    }
+
+    /// In pairs, let the first page stand alone or not.
+    pub fn set_cover(&mut self, cover: bool) -> &'static str {
+        self.arrangement.cover = cover;
+        self.lay_out();
+        if cover {
+            "Pairs as in a book: the cover alone, then 2-3, 4-5"
+        } else {
+            "Pairs from the first page: 1-2, 3-4"
+        }
+    }
+
+    /// The size pages are shown at, 1.0 being their size on paper.
+    pub fn zoom_factor(&self) -> f32 {
+        self.rows.get(self.row_at(self.top)).map_or(1.0, |row| row.scale / self.unit())
+    }
+
+    /// Make the pages larger or smaller by a factor, from whatever size
+    /// they are shown at now.
+    pub fn zoom_by(&mut self, factor: f32) {
+        // In steps of a whole per cent, so that stepping back and forth
+        // returns to the same sizes.
+        let zoom = ((self.zoom_factor() * factor * 100.0).round() / 100.0).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.set_zoom(Zoom::Custom(zoom));
+    }
+
+    /// Find how much of the pages around here is empty at each side.
+    /// Left and right pages are measured apart (their margins mirror
+    /// each other), a few of each, and all pages of a kind are then
+    /// trimmed alike: the text stays put from page to page.
+    fn measure_margins(&mut self, source: &dyn PageSource) {
+        let from = self.current_page();
+        let mut margins = [[1.0f32; 4]; 2];
+        for page in (from..self.sizes.len()).take(MARGIN_SAMPLES * 2) {
+            let (width, height) = self.sizes[page];
+            let sample =
+                (MARGIN_SAMPLE_WIDTH, (MARGIN_SAMPLE_WIDTH as f32 * height / width).round().max(1.0) as u32);
+            let Some(pixels) = source.draw_page(page, sample.0, sample.1) else { continue };
+            if let Some(empty) = empty_margins(&pixels, sample.0 as usize) {
+                let kind = &mut margins[page % 2];
+                *kind = std::array::from_fn(|side| kind[side].min(empty[side]));
+            }
+        }
+        // A kind of page with nothing found on it borrows the other's
+        // (mirrored); with nothing found at all there is nothing to trim.
+        let found = |kind: &[f32; 4]| kind[0] < 1.0;
+        let mirrored = |kind: [f32; 4]| [kind[2], kind[1], kind[0], kind[3]];
+        self.margins = match (found(&margins[0]), found(&margins[1])) {
+            (true, true) => margins,
+            (true, false) => [margins[0], mirrored(margins[0])],
+            (false, true) => [mirrored(margins[1]), margins[1]],
+            (false, false) => [[0.0; 4]; 2],
+        };
+        if self.margins != [[0.0; 4]; 2] {
+            // Keep a sliver, so that text does not touch the edge.
+            self.margins = self.margins.map(|kind| kind.map(|share| (share - KEPT_MARGIN).max(0.0)));
+        }
+    }
+
+    // ----- Moving ----------------------------------------------------------
+
+    /// Scroll by pixels; `false` if the view did not move.
+    pub fn scroll_by(&mut self, dx: f32, dy: f32) -> bool {
+        let before = (self.top, self.left);
+        self.left += dx;
+        // Page by page, there is no half-way between pages.
+        if self.arrangement.zoom != Zoom::FitPage {
+            self.top += dy;
+        }
+        self.clamp();
+        (self.top, self.left) != before
+    }
+
+    /// A small step (`whole` false: an arrow key, a wheel notch) or a
+    /// large one (a page key), forward or back.
+    pub fn step(&mut self, forward: bool, whole: bool) -> bool {
+        let before = self.top;
+        let direction = if forward { 1.0 } else { -1.0 };
+        if self.arrangement.zoom == Zoom::FitPage {
+            let row = self.row_at(self.top) as i64 + direction as i64;
+            if let Some(row) = usize::try_from(row).ok().and_then(|row| self.rows.get(row)) {
+                self.top = row.top;
+            }
+        } else {
+            // A page key keeps a little of what was read in view.
+            let distance = if whole { self.view.1 * 0.9 } else { STEP * self.scale };
+            self.top += direction * distance;
+        }
+        self.clamp();
+        self.top != before
+    }
+
+    pub fn go_to_page(&mut self, page: usize) {
+        self.hold((page.min(self.sizes.len().saturating_sub(1)), 0.0));
+    }
+
+    pub fn go_to_end(&mut self) {
+        self.top = f32::MAX;
+        self.clamp();
+    }
+
+    /// Bring a place on a page (a height in points) into view, if it
+    /// is not: a third of the way down the window.
+    pub fn show_spot(&mut self, page: usize, y: f32) {
+        let Some(row) = self.row_of(page) else { return };
+        if self.arrangement.zoom == Zoom::FitPage {
+            self.top = row.top;
+        } else {
+            let spot = row.y + (y - self.shown(page)[1]) * row.scale;
+            if spot < self.top + STEP * self.scale || spot > self.top + self.view.1 - 2.0 * STEP * self.scale
+            {
+                self.top = spot - self.view.1 / 3.0;
+            }
+        }
+        self.clamp();
+    }
+
+    /// The page being read: the one a third of the way down the view.
+    pub fn current_page(&self) -> usize {
+        self.rows.get(self.row_at(self.top + self.view.1 / 3.0)).map_or(0, |row| row.first)
+    }
+
+    /// The first and last page with any part in view.
+    pub fn pages_in_view(&self) -> (usize, usize) {
+        let (first, last) = (self.row_at(self.top), self.row_at(self.top + self.view.1 - 1.0));
+        match (self.rows.get(first), self.rows.get(last)) {
+            (Some(first), Some(last)) => (first.first, last.first + last.count - 1),
+            _ => (0, 0),
+        }
+    }
+
+    pub fn page_count(&self) -> usize {
+        self.sizes.len()
+    }
+
+    /// The width of the view, in pixels.
+    pub fn width(&self) -> f32 {
+        self.view.0
+    }
+
+    // ----- Painting --------------------------------------------------------
+
+    /// The size a page is drawn at for a frame: all of it, though only
+    /// the frame's part may be shown.
+    fn drawn_size(&self, frame: &Frame) -> (u32, u32) {
+        let (width, height) = self.sizes[frame.page];
+        ((width * frame.scale).round().max(1.0) as u32, (height * frame.scale).round().max(1.0) as u32)
+    }
+
+    pub fn paint(&mut self, canvas: &mut Canvas<'_>, source: &dyn PageSource, theme: &Theme) {
+        canvas.clear(theme.background);
+        self.paints += 1;
+        for frame in self.visible() {
+            let size = self.drawn_size(&frame);
+            let (x, y, width, height) =
+                (frame.x as i32, frame.y as i32, frame.width as u32, frame.height as u32);
+            match self.drawn(source, frame.page, size, theme) {
+                Some(pixels) => {
+                    let part =
+                        ((frame.x - frame.origin.0) as u32, (frame.y - frame.origin.1) as u32, width, height);
+                    canvas.blit_part(&pixels, size.0, part, x, y);
+                }
+                // A page that cannot be drawn is left as paper.
+                None => canvas.fill_rect(x, y, width, height, paper(theme)),
+            }
+        }
+        self.forget_old();
+    }
+
+    /// Draw one page that will be wanted next and is not drawn yet - a
+    /// page of the row after those in view - so that turning to it
+    /// takes no time. `false`: there was nothing to do.
+    pub fn draw_ahead(&mut self, source: &dyn PageSource, theme: &Theme) -> bool {
+        let last = self.row_at(self.top + self.view.1 - 1.0);
+        let Some(next) = self.rows.get(last + 1).copied() else {
+            return false;
+        };
+        let colours = (theme.background.to_pixel(), theme.text.to_pixel());
+        for frame in self.frames(&next) {
+            let size = self.drawn_size(&frame);
+            let kept = self.drawn.iter().any(|drawn| {
+                (drawn.page, drawn.width, drawn.height, drawn.colours)
+                    == (frame.page, size.0, size.1, colours)
+            });
+            if !kept {
+                self.drawn(source, frame.page, size, theme);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// A page at a size, in the theme's colours: from the store, or
+    /// drawn now.
+    fn drawn(
+        &mut self,
+        source: &dyn PageSource,
+        page: usize,
+        (width, height): (u32, u32),
+        theme: &Theme,
+    ) -> Option<Rc<Vec<u32>>> {
+        let paints = self.paints;
+        let colours = (theme.background.to_pixel(), theme.text.to_pixel());
+        let kept = self.drawn.iter_mut().find(|drawn| {
+            (drawn.page, drawn.width, drawn.height, drawn.colours) == (page, width, height, colours)
+        });
+        if let Some(kept) = kept {
+            kept.used = paints;
+            return Some(Rc::clone(&kept.pixels));
+        }
+        let rgb = source.draw_page(page, width, height)?;
+        let pixels =
+            Rc::new(rgb.as_chunks::<3>().0.iter().map(|&pixel| themed(pixel, theme)).collect::<Vec<u32>>());
+        self.drawn.push(Drawn { page, width, height, colours, pixels: Rc::clone(&pixels), used: paints });
+        Some(pixels)
+    }
+
+    /// Drop the pages shown longest ago, down to what memory is given.
+    fn forget_old(&mut self) {
+        let bytes = |drawn: &[Drawn]| drawn.iter().map(|d| d.pixels.len() * 4).sum::<usize>();
+        // What is in view stays, whatever its size.
+        while bytes(&self.drawn) > CACHE_BYTES || self.drawn.len() > 12 {
+            let oldest = self
+                .drawn
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| d.used != self.paints)
+                .min_by_key(|(_, d)| d.used);
+            match oldest {
+                Some((index, _)) => drop(self.drawn.swap_remove(index)),
+                None => break,
+            }
+        }
+    }
+}
+
+/// The colour of an empty page in a theme.
+fn paper(theme: &Theme) -> Color {
+    let [r, g, b] = themed_rgb([255, 255, 255], theme);
+    Color(r, g, b)
+}
+
+fn themed(pixel: [u8; 3], theme: &Theme) -> u32 {
+    let [r, g, b] = themed_rgb(pixel, theme);
+    u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
+}
+
+/// A page's colour as a theme shows it. On a light theme the page is
+/// printed on the theme's paper: white becomes the background colour.
+/// On a dark one, light and dark change places - white paper becomes
+/// the dark background, black ink the light text - while colours keep
+/// their hue, so that a red stays red.
+fn themed_rgb(pixel: [u8; 3], theme: &Theme) -> [u8; 3] {
+    let (paper, ink) = (
+        [theme.background.0, theme.background.1, theme.background.2],
+        [theme.text.0, theme.text.1, theme.text.2],
+    );
+    let dark = u32::from(paper[0]) + u32::from(paper[1]) + u32::from(paper[2]) < 3 * 128;
+    if !dark {
+        return [0, 1, 2].map(|c| (u16::from(pixel[c]) * u16::from(paper[c]) / 255) as u8);
+    }
+    // Brightness as the eye weighs it: a yellow highlighter is nearly
+    // as bright as paper and has to become nearly as dark, or the text
+    // under it - now light - could not be read.
+    let brightness =
+        (299 * i32::from(pixel[0]) + 587 * i32::from(pixel[1]) + 114 * i32::from(pixel[2])) / 1000;
+    let shift = 255 - 2 * brightness;
+    [0, 1, 2].map(|c| {
+        let turned = (i32::from(pixel[c]) + shift).clamp(0, 255);
+        (i32::from(paper[c]) + turned * (i32::from(ink[c]) - i32::from(paper[c])) / 255) as u8
+    })
+}
+
+/// How much of a drawn page (RGB, `width` pixels to a row) is empty at
+/// its left, top, right and bottom, as shares of its width and height;
+/// `None` for a blank page.
+fn empty_margins(rgb: &[u8], width: usize) -> Option<[f32; 4]> {
+    let rows = rgb.len() / (width * 3).max(1);
+    let dark = |column: usize, row: usize| {
+        let at = (row * width + column) * 3;
+        u32::from(rgb[at]) + u32::from(rgb[at + 1]) + u32::from(rgb[at + 2]) < 3 * 200
+    };
+    // A column or row counts as printed when more than a speck of it
+    // is dark (scans have specks).
+    let printed_column = |column: usize| {
+        let specks = (rows / 200).max(1);
+        (0..rows).filter(|&row| dark(column, row)).take(specks + 1).count() > specks
+    };
+    let printed_row = |row: usize| {
+        let specks = (width / 200).max(1);
+        (0..width).filter(|&column| dark(column, row)).take(specks + 1).count() > specks
+    };
+    let left = (0..width).find(|&column| printed_column(column))?;
+    let right = (0..width).rev().find(|&column| printed_column(column))?;
+    let top = (0..rows).find(|&row| printed_row(row))?;
+    let bottom = (0..rows).rev().find(|&row| printed_row(row))?;
+    Some([
+        left as f32 / width as f32,
+        top as f32 / rows as f32,
+        (width - 1 - right) as f32 / width as f32,
+        (rows - 1 - bottom) as f32 / rows as f32,
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use cogitata_model::Locator;
+
+    use super::*;
+
+    /// Pages of 600 x 800 points, white with a black block in the
+    /// middle half of their width and height; counts what it is asked
+    /// to draw.
+    struct Book {
+        pages: usize,
+        draws: Cell<usize>,
+    }
+
+    impl PageSource for Book {
+        fn page_count(&self) -> usize {
+            self.pages
+        }
+        fn page_size(&self, _: usize) -> Option<(f32, f32)> {
+            Some((600.0, 800.0))
+        }
+        fn draw_page(&self, _: usize, width: u32, height: u32) -> Option<Vec<u8>> {
+            self.draws.set(self.draws.get() + 1);
+            let (width, height) = (width as usize, height as usize);
+            let mut pixels = vec![255u8; width * height * 3];
+            for row in height / 4..height * 3 / 4 {
+                for column in width / 4..width * 3 / 4 {
+                    pixels[(row * width + column) * 3..][..3].fill(0);
+                }
+            }
+            Some(pixels)
+        }
+        fn locator(&self, page: usize) -> Locator {
+            Locator::chapter_start(page)
+        }
+        fn page_at(&self, locator: &Locator) -> usize {
+            locator.chapter
+        }
+    }
+
+    fn view(zoom: Zoom, mode: PageMode, size: (u32, u32)) -> (Book, PageView) {
+        let book = Book { pages: 10, draws: Cell::new(0) };
+        let arrangement = Arrangement { zoom, mode, trim: false, cover: false };
+        let pages = PageView::new(&book, arrangement, size, 1.0);
+        (book, pages)
+    }
+
+    #[test]
+    fn fitting_modes_size_the_pages() {
+        // A whole page in a view of 600 x 400: half size, centred.
+        let (_, mut pages) = view(Zoom::FitPage, PageMode::One, (600, 400));
+        assert_eq!((pages.rows[0].scale, pages.rows[0].x, pages.rows[0].height), (0.5, 150.0, 400.0));
+        assert!((pages.zoom_factor() - 0.375).abs() < 1e-3, "half of 96/72");
+        // As wide as the view.
+        assert_eq!(pages.next_fit(), "Fit width");
+        assert_eq!((pages.rows[0].scale, pages.rows[0].x, pages.rows[0].height), (1.0, 0.0, 806.0));
+        assert_eq!((pages.next_fit(), pages.arrangement().zoom), ("Fit page", Zoom::FitPage));
+        // A chosen zoom: 100% is 96 pixels to the inch.
+        pages.set_zoom(Zoom::Custom(1.5));
+        assert_eq!((pages.rows[0].scale, pages.zoom_factor()), (2.0, 1.5));
+        pages.zoom_by(2.0);
+        assert_eq!(pages.arrangement().zoom, Zoom::Custom(3.0));
+    }
+
+    #[test]
+    fn trimming_fits_the_text_not_the_sheet() {
+        // The print is the middle half of each page, both ways.
+        let (book, mut pages) = view(Zoom::FitPage, PageMode::One, (600, 400));
+        assert_eq!(pages.set_trim(true, &book), "Margins trimmed: the text fills the window");
+        let frame = pages.visible()[0];
+        // Nearly twice the size: the block (and a sliver of margin)
+        // fills the height of the view.
+        assert!((0.93..1.0).contains(&frame.scale), "{frame:?}");
+        assert!(
+            frame.height > 390.0 && frame.origin.1 < -180.0 && frame.origin.0 < frame.x - 130.0,
+            "{frame:?}"
+        );
+        // Points of the page and of the screen answer each other.
+        let (x, y) = frame.to_page(frame.x, frame.y);
+        assert!((x - 143.0).abs() < 4.0 && (y - 190.0).abs() < 4.0, "{x} {y}");
+        assert!(frame.to_screen([0.0, 0.0, 100.0, 100.0]).is_none(), "the margin is out of sight");
+        assert!(frame.to_screen([300.0, 400.0, 10.0, 10.0]).is_some());
+        // Width fitted: the text as wide as the window.
+        pages.next_fit();
+        let frame = pages.visible()[0];
+        assert!((1.9..2.0).contains(&frame.scale) && frame.x == 0.0 && frame.width == 600.0, "{frame:?}");
+        // In pairs the two blocks of text come together, a gutter between.
+        pages.set_mode(PageMode::Two);
+        let frames = pages.visible();
+        assert_eq!(frames[1].x - (frames[0].x + frames[0].width), 18.0);
+        assert_eq!(pages.set_trim(false, &book), "Whole pages, with their margins");
+        assert_eq!(pages.visible()[0].origin, (pages.visible()[0].x, pages.visible()[0].y));
+        // Nothing printed: nothing to trim.
+        assert_eq!(empty_margins(&[255; 8 * 4 * 3], 8), None);
+    }
+
+    #[test]
+    fn pairs_sit_side_by_side() {
+        let (_, mut pages) = view(Zoom::FitPage, PageMode::Two, (1202, 800));
+        assert_eq!((pages.rows.len(), pages.rows[0].count, pages.pages_per_row()), (5, 2, 2));
+        assert_eq!((pages.rows[0].scale, pages.rows[0].width, pages.rows[0].x), (1.0, 1202.0, 0.0));
+        let frames = pages.visible();
+        assert_eq!((frames[0].x, frames[1].x, frames[1].page), (0.0, 602.0, 1), "two pixels apart");
+        assert_eq!(pages.frame_at(700.0, 10.0).map(|frame| frame.page), Some(1));
+        // As in a book: the cover alone, then 2-3, 4-5...
+        pages.set_cover(true);
+        let firsts: Vec<(usize, usize)> = pages.rows.iter().map(|row| (row.first, row.count)).collect();
+        assert_eq!(firsts, [(0, 1), (1, 2), (3, 2), (5, 2), (7, 2), (9, 1)]);
+        pages.go_to_page(4);
+        assert_eq!((pages.current_page(), pages.pages_in_view()), (3, (3, 4)));
+        pages.set_cover(false);
+        // Automatic: pairs in a wide window, single pages in a tall one.
+        pages.set_mode(PageMode::Auto);
+        assert_eq!(pages.pages_per_row(), 2);
+        pages.resize(600, 800);
+        assert_eq!((pages.pages_per_row(), pages.rows.len()), (1, 10));
+    }
+
+    #[test]
+    fn moves_by_pages_or_by_steps() {
+        let (_, mut pages) = view(Zoom::FitPage, PageMode::One, (600, 800));
+        assert!(pages.step(true, false) && pages.step(true, true));
+        assert_eq!((pages.current_page(), pages.pages_in_view()), (2, (2, 2)), "page by page either way");
+        assert!(!pages.scroll_by(0.0, 300.0), "no dragging between pages");
+        pages.go_to_end();
+        assert_eq!((pages.current_page(), pages.step(true, true)), (9, false));
+        // Scrolling: fit width in a short view.
+        let (_, mut pages) = view(Zoom::FitWidth, PageMode::One, (600, 400));
+        assert!(pages.step(true, false));
+        assert_eq!(pages.top, 48.0);
+        assert!(pages.step(true, true));
+        assert_eq!(pages.top, 408.0, "nine tenths of the view");
+        assert!(pages.scroll_by(0.0, 500.0));
+        assert_eq!((pages.current_page(), pages.pages_in_view()), (1, (1, 1)));
+        // A place out of view is brought a third of the way down.
+        pages.show_spot(3, 400.0);
+        assert_eq!(pages.top, (3.0 * 806.0 + 400.0 - 400.0 / 3.0f32).round());
+        // Changing the size keeps the place: still on page 2, as far in.
+        pages.go_to_page(1);
+        pages.scroll_by(0.0, 403.0);
+        pages.set_zoom(Zoom::Custom(0.375));
+        assert_eq!((pages.current_page(), pages.top), (1, 406.0 + 203.0), "half-way down the second page");
+    }
+
+    #[test]
+    fn draws_each_page_once_and_in_theme_colours() {
+        let (book, mut pages) = view(Zoom::FitPage, PageMode::One, (60, 80));
+        let mut pixels = vec![0u32; 60 * 80];
+        let mut canvas = Canvas::new(&mut pixels, 60, 80).unwrap();
+        pages.paint(&mut canvas, &book, &Theme::LIGHT);
+        pages.paint(&mut canvas, &book, &Theme::LIGHT);
+        assert_eq!(book.draws.get(), 1, "the second paint came from the store");
+        // The next page is drawn ahead, once; turning to it then draws
+        // nothing.
+        assert!(pages.draw_ahead(&book, &Theme::LIGHT) && !pages.draw_ahead(&book, &Theme::LIGHT));
+        pages.step(true, true);
+        let mut canvas = Canvas::new(&mut pixels, 60, 80).unwrap();
+        pages.paint(&mut canvas, &book, &Theme::LIGHT);
+        assert_eq!(book.draws.get(), 2);
+        assert_eq!((pixels[0], pixels[40 * 60 + 30]), (Theme::LIGHT.background.to_pixel(), 0));
+        // At night: the paper dark, the ink light.
+        let mut canvas = Canvas::new(&mut pixels, 60, 80).unwrap();
+        pages.paint(&mut canvas, &book, &Theme::DARK);
+        assert_eq!(
+            (pixels[0], pixels[40 * 60 + 30]),
+            (Theme::DARK.background.to_pixel(), Theme::DARK.text.to_pixel())
+        );
+        // Colours keep their hue when light and dark change places.
+        let [r, g, b] = themed_rgb([200, 0, 0], &Theme::DARK);
+        assert!(r > g + 50 && r > b + 50 && g.abs_diff(b) < 6, "{r} {g} {b}");
+        let [r, g, b] = themed_rgb([255, 255, 0], &Theme::DARK);
+        assert!(r < 110 && g < 110 && b < r, "a highlighter turns dark: {r} {g} {b}");
+        let sepia = Theme::SEPIA.background;
+        assert_eq!(themed_rgb([255, 255, 255], &Theme::SEPIA), [sepia.0, sepia.1, sepia.2]);
+    }
+
+    #[test]
+    fn zoom_names() {
+        for zoom in [Zoom::FitPage, Zoom::FitWidth, Zoom::Custom(1.25)] {
+            assert_eq!(Zoom::from_name(&zoom.name()), Some(zoom));
+        }
+        assert_eq!(
+            (Zoom::from_name("150%"), Zoom::from_name("5"), Zoom::from_name("huge")),
+            (Some(Zoom::Custom(1.5)), None, None)
+        );
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "cogitata-fonts"
+description = "Font lookup, metrics and cached glyph rasterising behind small traits"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ab_glyph = { workspace = true, optional = true }
+
+[features]
+# Reading font files: metrics and glyphs from TrueType and OpenType fonts.
+# The traits alone are enough for a front end that draws no glyphs.
+default = ["truetype"]
+truetype = ["dep:ab_glyph"]
+
+[lints]
+workspace = true

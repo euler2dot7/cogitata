@@ -1,0 +1,9 @@
+[package]
+name = "cogitata-css"
+description = "CSS subset parser and selector matcher, independent of any DOM"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "cogitata-render"
+description = "CPU renderer: paints laid-out pages, text and images into a pixel buffer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cogitata-model.workspace = true
+cogitata-fonts.workspace = true
+cogitata-layout.workspace = true
+image = { workspace = true, optional = true }
+zune-jpeg = { workspace = true, optional = true }
+
+[features]
+# Decoding the pictures of a book (JPEG, PNG, GIF, WebP) and writing
+# compressed PNG files. A program that only draws text can do without.
+default = ["images"]
+images = ["dep:image", "dep:zune-jpeg"]
+
+[lints]
+workspace = true

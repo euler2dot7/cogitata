@@ -1,0 +1,70 @@
+# Flatpak manifest for cogitata.
+#
+# Build and install for the current user (from the repository's root):
+#
+#   flatpak install --user flathub org.freedesktop.Platform//25.08 \
+#       org.freedesktop.Sdk//25.08 org.freedesktop.Sdk.Extension.rust-stable//25.08
+#   flatpak-builder --user --install --force-clean packaging/build/flatpak \
+#       packaging/it.golovchenko.Cogitata.yml
+#   flatpak run it.golovchenko.Cogitata book.epub
+#
+# A single-file bundle to hand to someone else:
+#
+#   flatpak-builder --repo=packaging/build/repo --force-clean packaging/build/flatpak \
+#       packaging/it.golovchenko.Cogitata.yml
+#   flatpak build-bundle packaging/build/repo packaging/build/cogitata.flatpak it.golovchenko.Cogitata
+#
+# If a newer runtime than 25.08 is current, change the three version numbers.
+# The application id is a placeholder: before publishing anywhere, replace it
+# (here, in the file names and inside the .desktop and .metainfo.xml files)
+# with one under a domain you control.
+#
+# The build fetches the Rust crates from crates.io ("--share=network" below).
+# That is fine for building locally; Flathub does not allow it and wants the
+# crates listed as sources (generated with flatpak-cargo-generator from
+# Cargo.lock).
+
+app-id: it.golovchenko.Cogitata
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: cogitata
+
+finish-args:
+  # A window: Wayland, or X11 where there is no Wayland.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # Books are opened where they are; nothing in them is changed. Reading
+  # positions, highlights and notes go to the application's own directories
+  # (~/.var/app/it.golovchenko.Cogitata), which need no permission.
+  - --filesystem=home:ro
+  - --filesystem=/media:ro
+  - --filesystem=/run/media:ro
+  # No network, no devices, no session bus: the reader needs none of them.
+
+modules:
+  - name: cogitata
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/cogitata/cargo
+    build-commands:
+      - cargo build --release --locked -p cogitata
+      - install -Dm755 target/release/cogitata /app/bin/cogitata
+      - install -Dm644 packaging/it.golovchenko.Cogitata.desktop /app/share/applications/it.golovchenko.Cogitata.desktop
+      - install -Dm644 packaging/it.golovchenko.Cogitata.metainfo.xml /app/share/metainfo/it.golovchenko.Cogitata.metainfo.xml
+      - install -Dm644 packaging/it.golovchenko.Cogitata.svg /app/share/icons/hicolor/scalable/apps/it.golovchenko.Cogitata.svg
+      - install -Dm644 packaging/it.golovchenko.Cogitata.png /app/share/icons/hicolor/256x256/apps/it.golovchenko.Cogitata.png
+      - install -Dm644 crates/bundled-fonts/fonts/OFL.txt /app/share/licenses/cogitata/NotoSerif-OFL.txt
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - target
+          - packaging/build

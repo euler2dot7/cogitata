@@ -1,0 +1,544 @@
+//! Reading a book of fixed pages: the page view, and the text that
+//! lies on the pages - found, selected, highlighted, followed.
+//!
+//! The pages are pictures; what makes them text again is the book's
+//! account of where each piece of text is ([`PageRun`]). A position in
+//! a page's text is the number of a character in reading order, and
+//! everything here - a selection, a search hit, a highlight - is a
+//! range of those on one page.
+
+use std::rc::Rc;
+
+use cogitata_model::{PageAim, PageRun, PageSource};
+use cogitata_render::{Canvas, Color, Theme};
+
+use crate::pageview::{Frame, PageView};
+
+/// The text of one page, with where each character is.
+#[derive(Debug, Default)]
+pub struct PageText {
+    runs: Vec<PageRun>,
+    /// All the text, pieces joined by a space or (between lines) a
+    /// line break.
+    chars: Vec<char>,
+    /// The same, for comparing: lower case, any white space a space.
+    folded: Vec<char>,
+    /// Where in `chars` each run starts.
+    starts: Vec<usize>,
+}
+
+impl PageText {
+    pub fn new(runs: Vec<PageRun>) -> Self {
+        let mut text = Self { runs, ..Self::default() };
+        for (index, run) in text.runs.iter().enumerate() {
+            if let Some(previous) = index.checked_sub(1).map(|index| &text.runs[index]) {
+                let same_line = (previous.y - run.y).abs() < previous.height * 0.5;
+                text.chars.push(if same_line { ' ' } else { '\n' });
+            }
+            text.starts.push(text.chars.len());
+            text.chars.extend(run.text.chars());
+        }
+        let fold = |ch: &char| if ch.is_whitespace() { ' ' } else { ch.to_lowercase().next().unwrap_or(*ch) };
+        text.folded = text.chars.iter().map(fold).collect();
+        text
+    }
+
+    fn run_len(&self, run: usize) -> usize {
+        self.starts.get(run + 1).map_or(self.chars.len(), |next| next - 1) - self.starts[run]
+    }
+
+    /// How far from a run's left edge its `k`-th character starts (the
+    /// run's width for the place after its last): as the book says, or
+    /// taking the characters to be equally wide.
+    fn edge(&self, run: usize, k: usize) -> f32 {
+        let (piece, length) = (&self.runs[run], self.run_len(run));
+        if k >= length {
+            return piece.width;
+        }
+        match piece.offsets.get(k) {
+            Some(&offset) if piece.offsets.len() == length => offset,
+            _ => piece.width * k as f32 / length as f32,
+        }
+    }
+
+    /// The character at a point of the page (in points): the one under
+    /// it, or the nearest on the line the point is in. `None` away from
+    /// any text.
+    pub fn char_at(&self, x: f32, y: f32) -> Option<usize> {
+        let on_line = |run: &&PageRun| y >= run.y && y < run.y + run.height;
+        let distance = |run: &PageRun| (run.x - x).max(x - (run.x + run.width)).max(0.0);
+        let (index, run) = self
+            .runs
+            .iter()
+            .enumerate()
+            .filter(|(_, run)| on_line(run))
+            .min_by(|a, b| distance(a.1).total_cmp(&distance(b.1)))?;
+        // Not for a click far out in the margin.
+        if distance(run) > run.height * 3.0 {
+            return None;
+        }
+        // The gap between characters that the point is nearest to.
+        let length = self.run_len(index);
+        let along = x - run.x;
+        let before = (0..length).find(|&k| along < (self.edge(index, k) + self.edge(index, k + 1)) / 2.0);
+        Some(self.starts[index] + before.unwrap_or(length))
+    }
+
+    /// The rectangles (x, y, width, height in points) that characters
+    /// `from..to` cover, one per piece of text.
+    pub fn boxes(&self, from: usize, to: usize) -> Vec<[f32; 4]> {
+        let mut boxes = Vec::new();
+        for (index, run) in self.runs.iter().enumerate() {
+            let (start, length) = (self.starts[index], self.run_len(index));
+            let (first, last) = (from.max(start), to.min(start + length));
+            if first >= last || length == 0 {
+                continue;
+            }
+            let (from, to) = (self.edge(index, first - start), self.edge(index, last - start));
+            boxes.push([run.x + from, run.y, to - from, run.height]);
+        }
+        boxes
+    }
+
+    pub fn slice(&self, from: usize, to: usize) -> String {
+        let text: String = self.chars.get(from..to.min(self.chars.len())).unwrap_or(&[]).iter().collect();
+        // Lines of a page are joined as they would be read.
+        text.replace("-\n", "").replace('\n', " ")
+    }
+
+    /// Where `needle` (folded: see [`fold`]) occurs.
+    pub fn find(&self, needle: &[char]) -> Vec<(usize, usize)> {
+        if needle.is_empty() || needle.len() > self.folded.len() {
+            return Vec::new();
+        }
+        let starts = 0..=self.folded.len() - needle.len();
+        starts
+            .filter(|&at| self.folded[at..at + needle.len()] == *needle)
+            .map(|at| (at, at + needle.len()))
+            .collect()
+    }
+
+    /// The whole word around a character.
+    pub fn word_at(&self, at: usize) -> (usize, usize) {
+        let inside = |index: usize| self.chars.get(index).is_some_and(|ch| ch.is_alphanumeric());
+        let (mut from, mut to) = (at.min(self.chars.len()), at.min(self.chars.len()));
+        while from > 0 && inside(from - 1) {
+            from -= 1;
+        }
+        while inside(to) {
+            to += 1;
+        }
+        (from, to)
+    }
+}
+
+/// Text as it is compared in a search: lower case, white space alike.
+pub fn fold(text: &str) -> Vec<char> {
+    let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+    words.join(" ").chars().collect()
+}
+
+/// A range of characters on a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stretch {
+    pub page: usize,
+    pub from: usize,
+    pub to: usize,
+}
+
+/// A search in progress.
+#[derive(Debug)]
+struct Search {
+    /// What is looked for, as typed and folded.
+    query: String,
+    needle: Vec<char>,
+    /// The page the hits in hand are on, and which of them is current.
+    page: usize,
+    hits: Vec<(usize, usize)>,
+    current: usize,
+}
+
+/// How many pages' text is kept at hand.
+const TEXTS_KEPT: usize = 8;
+/// Searching looks through at most this many pages at a go, so that a
+/// long book without the word does not seem to hang for ever.
+const SEARCH_PAGES: usize = 3000;
+
+pub struct Paged {
+    pub view: PageView,
+    texts: Vec<(usize, Rc<PageText>)>,
+    /// The selection: the page, where the drag began and where it is.
+    selection: Option<(usize, usize, usize)>,
+    search: Option<Search>,
+}
+
+impl std::fmt::Debug for Paged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Paged")
+            .field("view", &self.view)
+            .field("search", &self.search)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Paged {
+    pub fn new(view: PageView) -> Self {
+        Self { view, texts: Vec::new(), selection: None, search: None }
+    }
+
+    /// The text of a page, read from the book once and kept for a while.
+    pub fn text(&mut self, source: &dyn PageSource, page: usize) -> Rc<PageText> {
+        if let Some(at) = self.texts.iter().position(|(kept, _)| *kept == page) {
+            let kept = self.texts.remove(at);
+            self.texts.push(kept);
+        } else {
+            if self.texts.len() >= TEXTS_KEPT {
+                self.texts.remove(0);
+            }
+            self.texts.push((page, Rc::new(PageText::new(source.page_text(page)))));
+        }
+        Rc::clone(&self.texts[self.texts.len() - 1].1)
+    }
+
+    /// The page and character under a point of the screen.
+    pub fn char_at(&mut self, source: &dyn PageSource, x: f32, y: f32) -> Option<(usize, usize)> {
+        let frame = self.view.frame_at(x, y)?;
+        let (px, py) = frame.to_page(x, y);
+        Some((frame.page, self.text(source, frame.page).char_at(px, py)?))
+    }
+
+    // ----- Selection -------------------------------------------------------
+
+    /// Start selecting at a point; `false` if there is no text there
+    /// (the drag then moves the page instead).
+    pub fn begin_selection(&mut self, source: &dyn PageSource, x: f32, y: f32) -> bool {
+        self.selection = self.char_at(source, x, y).map(|(page, at)| (page, at, at));
+        self.selection.is_some()
+    }
+
+    /// Carry the selection on to a point. A selection stays on the page
+    /// it began on.
+    pub fn extend_selection(&mut self, source: &dyn PageSource, x: f32, y: f32) -> bool {
+        let Some((page, anchor, head)) = self.selection else {
+            return false;
+        };
+        let Some(frame) = self.view.visible().into_iter().find(|frame| frame.page == page) else {
+            return false;
+        };
+        // Outside the page counts as its nearest edge.
+        let (px, py) = frame.to_page(x.clamp(frame.x, frame.x + frame.width - 1.0), y);
+        let Some(at) = self.text(source, page).char_at(px, py) else {
+            return false;
+        };
+        self.selection = Some((page, anchor, at));
+        at != head
+    }
+
+    /// Select the word at a point (a double click).
+    pub fn select_word(&mut self, source: &dyn PageSource, x: f32, y: f32) -> bool {
+        let Some((page, at)) = self.char_at(source, x, y) else {
+            return false;
+        };
+        let (from, to) = self.text(source, page).word_at(at);
+        self.selection = (to > from).then_some((page, from, to));
+        self.selection.is_some()
+    }
+
+    pub fn clear_selection(&mut self) -> bool {
+        self.selection.take().is_some()
+    }
+
+    /// What is selected, if more than nothing.
+    pub fn selection(&self) -> Option<Stretch> {
+        let (page, anchor, head) = self.selection?;
+        (anchor != head).then_some(Stretch { page, from: anchor.min(head), to: anchor.max(head) })
+    }
+
+    pub fn selected_text(&mut self, source: &dyn PageSource) -> Option<String> {
+        let stretch = self.selection()?;
+        Some(self.text(source, stretch.page).slice(stretch.from, stretch.to))
+    }
+
+    // ----- Links -----------------------------------------------------------
+
+    /// Where a click at a point of the screen leads, if it is on a link.
+    pub fn link_at(&self, source: &dyn PageSource, x: f32, y: f32) -> Option<PageAim> {
+        let frame = self.view.frame_at(x, y)?;
+        let (px, py) = frame.to_page(x, y);
+        let inside = |link: &cogitata_model::PageLink| {
+            px >= link.x && px < link.x + link.width && py >= link.y && py < link.y + link.height
+        };
+        source.page_links(frame.page).into_iter().find(inside).map(|link| link.aim)
+    }
+
+    // ----- Search ----------------------------------------------------------
+
+    pub fn searching(&self) -> bool {
+        self.search.is_some()
+    }
+
+    pub fn end_search(&mut self) {
+        self.search = None;
+    }
+
+    /// Look for `query` from the page in view onwards (round the end of
+    /// the book to its start) and show the first place found. Returns
+    /// what to tell the reader.
+    pub fn search(&mut self, source: &dyn PageSource, query: &str) -> String {
+        let needle = fold(query);
+        if needle.is_empty() {
+            self.search = None;
+            return "Nothing to look for".into();
+        }
+        let page = self.view.current_page();
+        self.search =
+            Some(Search { query: query.trim().to_owned(), needle, page, hits: Vec::new(), current: 0 });
+        self.seek(source, page, true, true)
+    }
+
+    /// Go to the next place found (or the one before).
+    pub fn search_next(&mut self, source: &dyn PageSource, forward: bool) -> String {
+        let Some(search) = &mut self.search else {
+            return String::new();
+        };
+        let within = if forward { search.current + 1 < search.hits.len() } else { search.current > 0 };
+        if within {
+            search.current = if forward { search.current + 1 } else { search.current - 1 };
+            return self.show_hit(source);
+        }
+        let count = self.view.page_count();
+        let from = if forward { (search.page + 1) % count } else { (search.page + count - 1) % count };
+        self.seek(source, from, forward, false)
+    }
+
+    /// Find the nearest page with a hit, starting with `from`.
+    fn seek(&mut self, source: &dyn PageSource, from: usize, forward: bool, fresh: bool) -> String {
+        let count = self.view.page_count();
+        let Some(needle) = self.search.as_ref().map(|search| search.needle.clone()) else {
+            return String::new();
+        };
+        for step in 0..count.min(SEARCH_PAGES) {
+            let page = if forward { (from + step) % count } else { (from + count - step % count) % count };
+            // Pages passed by are not worth keeping: read, not stored.
+            let hits = PageText::new(source.page_text(page)).find(&needle);
+            if hits.is_empty() {
+                continue;
+            }
+            if let Some(search) = &mut self.search {
+                search.current = if forward { 0 } else { hits.len() - 1 };
+                (search.page, search.hits) = (page, hits);
+            }
+            return self.show_hit(source);
+        }
+        let query = self.search.as_ref().map(|search| search.query.clone()).unwrap_or_default();
+        if fresh {
+            self.search = None;
+        }
+        match source.page_text(self.view.current_page()).is_empty() && fresh {
+            true => format!("\u{201c}{query}\u{201d} not found (this page has no text to search: a scan?)"),
+            false => format!("\u{201c}{query}\u{201d} not found"),
+        }
+    }
+
+    /// Bring the current hit into view and say where it is.
+    fn show_hit(&mut self, source: &dyn PageSource) -> String {
+        let Some(search) = &self.search else {
+            return String::new();
+        };
+        let (page, hit, count, current) =
+            (search.page, search.hits[search.current], search.hits.len(), search.current);
+        let query = search.query.clone();
+        let spot = self.text(source, page).boxes(hit.0, hit.1).first().map_or(0.0, |rect| rect[1]);
+        self.view.show_spot(page, spot);
+        format!(
+            "\u{201c}{query}\u{201d}: {} of {count} on page {}   Enter or N next  ·  P previous  ·  Esc done",
+            current + 1,
+            page + 1
+        )
+    }
+
+    // ----- Painting --------------------------------------------------------
+
+    /// Lay over the drawn pages what marks their text: highlights (each
+    /// a stretch and its colour), the hits of a search, the selection.
+    pub fn paint_marks(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        source: &dyn PageSource,
+        theme: &Theme,
+        highlights: &[(Stretch, Color)],
+    ) {
+        let frames = self.view.visible();
+        let mut mark = |paged: &mut Paged, frame: &Frame, from: usize, to: usize, color: Color, alpha: u8| {
+            for rect in paged.text(source, frame.page).boxes(from, to) {
+                if let Some((x, y, width, height)) = frame.to_screen(rect) {
+                    canvas.tint_rect(x, y, width, height, color, alpha);
+                }
+            }
+        };
+        for frame in &frames {
+            for (stretch, color) in highlights.iter().filter(|(stretch, _)| stretch.page == frame.page) {
+                mark(self, frame, stretch.from, stretch.to, *color, 120);
+            }
+            let hits = self.search.as_ref().filter(|search| search.page == frame.page);
+            if let Some((hits, current)) = hits.map(|search| (search.hits.clone(), search.current)) {
+                for (index, hit) in hits.into_iter().enumerate() {
+                    // The current hit stands out from the others.
+                    let (color, alpha) =
+                        if index == current { (theme.link, 110) } else { (theme.selection, 150) };
+                    mark(self, frame, hit.0, hit.1, color, alpha);
+                }
+            }
+            if let Some(stretch) = self.selection().filter(|stretch| stretch.page == frame.page) {
+                mark(self, frame, stretch.from, stretch.to, theme.link, 70);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cogitata_engine::PageMode;
+    use cogitata_model::{Locator, PageLink};
+
+    use super::*;
+    use crate::pageview::{Arrangement, Zoom};
+
+    /// Three pages of 400 x 600 points. Each has two lines; the second
+    /// page's first word is a link to page 3.
+    struct Book;
+
+    fn run(x: f32, y: f32, text: &str) -> PageRun {
+        PageRun {
+            x,
+            y,
+            width: text.chars().count() as f32 * 10.0,
+            height: 20.0,
+            text: text.to_owned(),
+            offsets: Vec::new(),
+        }
+    }
+
+    impl PageSource for Book {
+        fn page_count(&self) -> usize {
+            3
+        }
+        fn page_size(&self, _: usize) -> Option<(f32, f32)> {
+            Some((400.0, 600.0))
+        }
+        fn draw_page(&self, _: usize, width: u32, height: u32) -> Option<Vec<u8>> {
+            Some(vec![255; (width * height * 3) as usize])
+        }
+        fn page_text(&self, page: usize) -> Vec<PageRun> {
+            match page {
+                0 => vec![
+                    run(50.0, 100.0, "The quick"),
+                    run(150.0, 100.0, "brown fox"),
+                    run(50.0, 130.0, "jumps high"),
+                ],
+                1 => vec![run(50.0, 100.0, "Chapter two"), run(50.0, 130.0, "A Fox again, and a fox-")],
+                _ => Vec::new(),
+            }
+        }
+        fn page_links(&self, page: usize) -> Vec<PageLink> {
+            match page {
+                1 => vec![PageLink { x: 50.0, y: 100.0, width: 70.0, height: 20.0, aim: PageAim::Page(2) }],
+                _ => Vec::new(),
+            }
+        }
+        fn locator(&self, page: usize) -> Locator {
+            Locator::chapter_start(page)
+        }
+        fn page_at(&self, locator: &Locator) -> usize {
+            locator.chapter
+        }
+    }
+
+    /// A view of 400 x 600 at one pixel to the point.
+    fn paged() -> Paged {
+        let arrangement = Arrangement { zoom: Zoom::FitPage, mode: PageMode::One, trim: false, cover: false };
+        Paged::new(PageView::new(&Book, arrangement, (400, 600), 1.0))
+    }
+
+    #[test]
+    fn text_has_places() {
+        let text = PageText::new(Book.page_text(0));
+        assert_eq!(text.slice(0, 99), "The quick brown fox jumps high");
+        // Under a point; beside a line; nowhere near.
+        assert_eq!(
+            (text.char_at(72.0, 110.0), text.char_at(20.0, 110.0), text.char_at(72.0, 300.0)),
+            (Some(2), Some(0), None)
+        );
+        assert_eq!(text.char_at(390.0, 135.0), None, "far out in the margin");
+        // "quick brown": the end of one piece and the start of the next.
+        assert_eq!(text.boxes(4, 15), [[90.0, 100.0, 50.0, 20.0], [150.0, 100.0, 50.0, 20.0]]);
+        assert_eq!((text.word_at(5), text.slice(4, 9)), ((4, 9), "quick".to_owned()));
+        assert_eq!(text.find(&fold("FOX  jumps")), [(16, 25)], "across a line, whatever the case");
+        let hyphened = PageText::new(vec![run(0.0, 0.0, "philo-"), run(0.0, 30.0, "sophy")]);
+        assert_eq!(hyphened.slice(0, 99), "philosophy");
+        // Where the book says how wide letters are, that is gone by:
+        // "il" is narrow, "m" wide.
+        let narrow = PageRun { offsets: vec![0.0, 3.0, 6.0], ..run(0.0, 0.0, "ilm") };
+        let text = PageText::new(vec![narrow]);
+        assert_eq!(text.boxes(2, 3), [[6.0, 0.0, 24.0, 20.0]]);
+        let at = |x: f32| text.char_at(x, 5.0);
+        assert_eq!((at(4.0), at(5.0), at(20.0)), (Some(1), Some(2), Some(3)));
+    }
+
+    #[test]
+    fn selects_by_dragging_and_by_word() {
+        let mut paged = paged();
+        assert!(!paged.begin_selection(&Book, 300.0, 400.0), "no text there");
+        assert!(paged.begin_selection(&Book, 92.0, 110.0));
+        assert_eq!(paged.selection(), None, "nothing until the pointer moves");
+        assert!(paged.extend_selection(&Book, 201.0, 110.0));
+        assert_eq!(paged.selected_text(&Book).as_deref(), Some("quick brown"));
+        // Dragged back before where it began: the same, the other way.
+        paged.extend_selection(&Book, 50.0, 110.0);
+        assert_eq!(paged.selection(), Some(Stretch { page: 0, from: 0, to: 4 }));
+        assert!(paged.select_word(&Book, 160.0, 110.0));
+        assert_eq!(paged.selected_text(&Book).as_deref(), Some("brown"));
+        assert!(paged.clear_selection() && !paged.clear_selection());
+    }
+
+    #[test]
+    fn searches_through_the_book_and_round_its_end() {
+        let mut paged = paged();
+        let found = paged.search(&Book, "fox");
+        assert!(found.contains("1 of 1 on page 1"), "{found}");
+        // On: the next page has two; then round to the start again.
+        let found = paged.search_next(&Book, true);
+        assert!(found.contains("1 of 2 on page 2") && paged.view.current_page() == 1, "{found}");
+        assert!(paged.search_next(&Book, true).contains("2 of 2 on page 2"));
+        assert!(paged.search_next(&Book, true).contains("1 of 1 on page 1"));
+        // And back, to the last one of the page before.
+        assert!(paged.search_next(&Book, false).contains("2 of 2 on page 2"));
+        assert!(paged.searching());
+        // Not there: the search ends.
+        assert_eq!(paged.search(&Book, "zebra"), "\u{201c}zebra\u{201d} not found");
+        assert!(!paged.searching());
+        // A page without text says why nothing can be found on it.
+        paged.view.go_to_page(2);
+        assert!(paged.search(&Book, "zebra").contains("a scan?"));
+    }
+
+    #[test]
+    fn links_and_marks() {
+        let mut paged = paged();
+        paged.view.go_to_page(1);
+        assert_eq!(paged.link_at(&Book, 60.0, 110.0), Some(PageAim::Page(2)));
+        assert_eq!(paged.link_at(&Book, 200.0, 110.0), None);
+        // A highlight tints the page where its text is.
+        let mut pixels = vec![0x00ff_ffffu32; 400 * 600];
+        let mut canvas = Canvas::new(&mut pixels, 400, 600).unwrap();
+        let yellow = Color(255, 255, 0);
+        paged.paint_marks(
+            &mut canvas,
+            &Book,
+            &Theme::LIGHT,
+            &[(Stretch { page: 1, from: 0, to: 7 }, yellow)],
+        );
+        assert_ne!(pixels[110 * 400 + 60], 0x00ff_ffff, "over \u{201c}Chapter\u{201d}");
+        assert_eq!(pixels[110 * 400 + 150], 0x00ff_ffff, "not over \u{201c}two\u{201d}");
+    }
+}

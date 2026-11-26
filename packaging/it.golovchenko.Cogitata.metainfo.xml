@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>it.golovchenko.Cogitata</id>
+  <name>cogitata</name>
+  <summary>A fast, small reader for EPUB, FB2, PDF and DjVu books</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <description>
+    <p>cogitata reads EPUB and FB2 books as text that fits the window, and PDF and DjVu
+    books as their pages, drawn by its own code. It starts in about a tenth of a second,
+    uses little memory, and never goes online.</p>
+    <ul>
+      <li>Contents, bookmarks, highlights and notes in a side panel that can be pinned</li>
+      <li>Search, text selection and copying</li>
+      <li>Fit page or width, trimmed margins, one or two pages, zoom</li>
+      <li>Light, sepia and dark colours, also for scanned pages</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">it.golovchenko.Cogitata.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>cogitata</binary>
+  </provides>
+  <releases>
+    <release version="0.1.0" date="2026-11-25"/>
+  </releases>
+</component>

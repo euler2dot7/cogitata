@@ -1,0 +1,22 @@
+//! The reading session - everything a reader does, with no UI attached.
+//!
+//! [`Session`] is a facade over the lower crates: it owns an open book, the
+//! current chapter and its layout, and exposes reader-level operations
+//! (turn the page, follow a link, go back, change the font size, paint).
+//! A front end only translates input events into these calls and shows the
+//! pixels, so a GTK, Qt, terminal or test front end can reuse it unchanged.
+//!
+//! The session is format-agnostic: it sees books only through
+//! [`cogitata_model::BookSource`].
+
+mod images;
+mod marker;
+mod session;
+mod settings;
+
+pub use cogitata_layout::{Hyphenator, NoHyphenation};
+pub use session::{Activation, PageInfo, Session};
+pub use settings::{PageMode, ViewSettings};
+
+#[cfg(test)]
+mod tests;

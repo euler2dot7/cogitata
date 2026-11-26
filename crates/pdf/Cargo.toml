@@ -1,0 +1,17 @@
+[package]
+name = "cogitata-pdf"
+description = "PDF backend for the cogitata book model: draws the pages of a PDF, or reads its text and lets it reflow"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cogitata-model.workspace = true
+miniz_oxide.workspace = true
+
+[dev-dependencies]
+# For the `draw` example: a JPEG decoder to lend the renderer.
+cogitata-render = { workspace = true, features = ["images"] }
+
+[lints]
+workspace = true

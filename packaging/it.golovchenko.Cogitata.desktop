@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=cogitata
+GenericName=Book Reader
+Comment=A fast, small reader for EPUB, FB2, PDF and DjVu books
+Exec=cogitata %f
+Icon=it.golovchenko.Cogitata
+Terminal=false
+Categories=Office;Viewer;Literature;
+MimeType=application/epub+zip;application/x-fictionbook+xml;application/x-zip-compressed-fb2;application/pdf;image/vnd.djvu;image/vnd.djvu+multipage;
+Keywords=ebook;epub;fb2;pdf;djvu;reader;
+# cogitata opens a book given to it; started without one it has nothing to
+# show, so it is offered under "Open with" rather than in the menu.
+NoDisplay=true

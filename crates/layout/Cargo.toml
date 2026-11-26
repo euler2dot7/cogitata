@@ -1,0 +1,13 @@
+[package]
+name = "cogitata-layout"
+description = "Line breaking and pagination for the cogitata book model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cogitata-model.workspace = true
+cogitata-fonts.workspace = true
+
+[lints]
+workspace = true

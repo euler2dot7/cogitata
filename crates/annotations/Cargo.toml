@@ -1,0 +1,12 @@
+[package]
+name = "cogitata-annotations"
+description = "Highlights and notes: the data, the collection and its storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cogitata-model.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,27 @@
+[package]
+name = "cogitata-engine"
+description = "UI-independent reading session: navigation, history, font scaling, painting"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cogitata-model.workspace = true
+cogitata-annotations.workspace = true
+cogitata-fonts.workspace = true
+cogitata-layout.workspace = true
+cogitata-render.workspace = true
+
+[features]
+# Showing the pictures of a book. Without it they are left out, and no
+# image decoder is built.
+default = ["images"]
+images = ["cogitata-render/images"]
+
+[dev-dependencies]
+cogitata-fonts = { workspace = true, features = ["truetype"] }
+cogitata-epub.workspace = true
+cogitata-hyphen.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,223 @@
+//! User intentions, decoupled from the keys that trigger them.
+
+use cogitata_engine::PageMode;
+use winit::keyboard::KeyCode;
+
+/// Something the user wants done. Input handlers produce commands; the
+/// reader executes them. Rebinding keys, adding a toolbar or scripting the
+/// reader only needs another producer of these values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    LineDown,
+    LineUp,
+    PageDown,
+    PageUp,
+    /// Start of the chapter / top of a list.
+    First,
+    /// Next chapter / bottom of a list.
+    Last,
+    NextChapter,
+    PrevChapter,
+    /// Return from a followed link.
+    Back,
+    /// Open or close the sidebar where it was last left.
+    Sidebar,
+    /// Open the sidebar, or move to its next tab.
+    NextTab,
+    /// Open or close the sidebar's table of contents.
+    Contents,
+    /// Open or close the sidebar's list of bookmarks.
+    Bookmarks,
+    /// Open or close the sidebar's list of highlights and notes.
+    Highlights,
+    /// Bookmark the page in view, or remove its bookmark.
+    Bookmark,
+    /// Highlight the selected text, or change a highlight's colour.
+    Highlight,
+    /// Write a note on the selected text or on a highlight.
+    Note,
+    /// Remove the highlight in focus.
+    Delete,
+    Confirm,
+    Cancel,
+    FontLarger,
+    FontSmaller,
+    FontReset,
+    NextTheme,
+    /// Next page mode: automatic, one page, two pages.
+    PageMode,
+    /// Next way of fitting fixed pages: whole page, width, text.
+    Fit,
+    /// Ask for a page number to go to.
+    GoToPage,
+    /// Leave out the empty margins of fixed pages, or show them again.
+    Trim,
+    /// In pairs of fixed pages, let the first stand alone, or not.
+    Cover,
+    /// Ask for words to look for.
+    Search,
+    /// Copy the selected text.
+    Copy,
+    /// Open the menu of how the book is laid out.
+    ViewMenu,
+    /// Choices of that menu (and of the bar), each a state rather than
+    /// a step: a theme by its number, how fixed pages are fitted, how
+    /// many pages are shown, text across the window or in a column.
+    SetTheme(u8),
+    FitPage,
+    FitWidth,
+    Pages(PageMode),
+    TextWidth(bool),
+    Fullscreen,
+    /// Show or hide the list of keys.
+    Help,
+    Quit,
+}
+
+/// The command for a typed character, for the bindings that are about the
+/// character rather than the key: `?` sits on different keys in different
+/// layouts (Shift+/ in the US, Shift+' in Italy, Shift+7 in Russia).
+pub fn command_for_text(text: &str) -> Option<Command> {
+    match text {
+        "?" => Some(Command::Help),
+        "/" => Some(Command::Search),
+        _ => None,
+    }
+}
+
+/// A group of related entries on the help screen.
+pub struct HelpSection {
+    pub title: &'static str,
+    /// (keys, what they do).
+    pub entries: &'static [(&'static str, &'static str)],
+}
+
+/// What the help screen (`?`) shows. Keep it in step with [`command_for`].
+pub const HELP: &[HelpSection] = &[
+    HelpSection {
+        title: "Reading",
+        entries: &[
+            ("Space  PgDn  Right", "Next page"),
+            ("Shift+Space  PgUp  Left", "Previous page"),
+            ("Down  Up  or  J  K", "Scroll a line"),
+            ("Home  End", "Start or end of the book"),
+            ("]  or  N", "Next chapter"),
+            ("[  or  P", "Previous chapter"),
+            ("Backspace", "Back to where you were before a jump"),
+        ],
+    },
+    HelpSection {
+        title: "Sidebar",
+        entries: &[
+            ("T", "Table of contents"),
+            ("Shift+B", "Bookmarks"),
+            ("A", "Highlights and notes"),
+            ("Tab", "Next tab"),
+            ("Enter", "Go to the selected entry"),
+            ("Del", "Remove the selected bookmark or highlight"),
+        ],
+    },
+    HelpSection {
+        title: "View",
+        entries: &[
+            ("V", "Menu: search, view, colours, help"),
+            ("D", "Pages: automatic, one or two"),
+            ("W", "Text across the whole window, or in a column"),
+            ("/  or  Ctrl+F", "Search; then Enter or N next, P previous"),
+            ("+  and  -", "Larger or smaller text"),
+            ("0", "Default text size"),
+            ("C", "Colours: light, sepia or dark (night)"),
+            ("F  or  F11", "Full screen"),
+        ],
+    },
+    HelpSection {
+        title: "PDF and DjVu pages",
+        entries: &[
+            ("W", "Fit the whole page, or its width"),
+            ("X", "Trim the empty margins: the text fills the window"),
+            ("/  or  Ctrl+F", "Search; then Enter or N next, P previous"),
+            ("Drag over text", "Select it; Ctrl+C copies, H highlights, M notes"),
+            ("Double click", "Select a word"),
+            ("Shift+D", "Pairs: cover alone (as in a book), or from page 1"),
+            ("+  and  -  or  Ctrl+wheel", "Zoom in or out"),
+            ("0", "Back to the whole page"),
+            ("Drag beside the text", "Move the page"),
+            ("G", "Go to a page by its number"),
+        ],
+    },
+    HelpSection {
+        title: "Highlights and notes",
+        entries: &[
+            ("Drag", "Select text"),
+            ("H", "Highlight the selection"),
+            ("M", "Highlight and write a note"),
+            ("Click a highlight", "Show its note"),
+            ("H  M  Del", "Recolour, annotate or remove it"),
+        ],
+    },
+    HelpSection {
+        title: "Mouse",
+        entries: &[
+            ("Move to the top edge", "Show the bar: panel, bookmark, menu"),
+            ("Drag the panel's edge", "Make the side panel wider or narrower"),
+            ("Click the pin", "Keep the side panel open beside the page"),
+            ("Move to the bottom edge", "Chapters on the progress line; click to go"),
+            ("Click a link", "Follow it"),
+            ("Click a page edge", "Previous or next page"),
+            ("Wheel", "Scroll three lines"),
+        ],
+    },
+    HelpSection {
+        title: "General",
+        entries: &[
+            ("B", "Bookmark this page, or remove its bookmark"),
+            ("?  or  F1", "This help"),
+            ("Esc", "Close or cancel"),
+            ("Q", "Quit"),
+        ],
+    },
+];
+
+/// The default key bindings.
+///
+/// Bindings use *physical* keys, so they work the same under any keyboard
+/// layout (a Cyrillic layout still has its "Q" key where QWERTY has it).
+pub fn command_for(key: KeyCode, shift: bool) -> Option<Command> {
+    use Command::*;
+    Some(match key {
+        KeyCode::Space if shift => PageUp,
+        KeyCode::Space | KeyCode::PageDown | KeyCode::ArrowRight => PageDown,
+        KeyCode::PageUp | KeyCode::ArrowLeft => PageUp,
+        KeyCode::ArrowDown | KeyCode::KeyJ => LineDown,
+        KeyCode::ArrowUp | KeyCode::KeyK => LineUp,
+        KeyCode::Home => First,
+        KeyCode::End => Last,
+        KeyCode::BracketRight | KeyCode::KeyN => NextChapter,
+        KeyCode::BracketLeft | KeyCode::KeyP => PrevChapter,
+        KeyCode::Backspace => Back,
+        KeyCode::Tab => NextTab,
+        KeyCode::KeyT => Contents,
+        KeyCode::KeyB if shift => Bookmarks,
+        KeyCode::KeyB => Bookmark,
+        KeyCode::KeyA => Highlights,
+        KeyCode::KeyH => Highlight,
+        KeyCode::KeyM => Note,
+        KeyCode::Delete => Delete,
+        KeyCode::Enter | KeyCode::NumpadEnter => Confirm,
+        KeyCode::Escape => Cancel,
+        KeyCode::Equal | KeyCode::NumpadAdd => FontLarger,
+        KeyCode::Minus | KeyCode::NumpadSubtract => FontSmaller,
+        KeyCode::Digit0 | KeyCode::Numpad0 => FontReset,
+        KeyCode::KeyC => NextTheme,
+        KeyCode::KeyD if shift => Cover,
+        KeyCode::KeyD => PageMode,
+        KeyCode::KeyX => Trim,
+        KeyCode::KeyV => ViewMenu,
+        KeyCode::KeyW => Fit,
+        KeyCode::KeyG => GoToPage,
+        KeyCode::F1 => Help,
+        KeyCode::KeyF | KeyCode::F11 => Fullscreen,
+        KeyCode::KeyQ => Quit,
+        _ => return None,
+    })
+}

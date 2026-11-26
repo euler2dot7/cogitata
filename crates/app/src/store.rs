@@ -1,0 +1,272 @@
+//! Remembers preferences and where each book was left.
+//!
+//! One small tab-separated text file under the XDG state directory. A text
+//! format keeps the file inspectable and fixable by hand and needs no
+//! serialisation dependency.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use cogitata_model::{Locator, Position};
+
+/// Everything that is persisted between runs.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct State {
+    /// Font size in logical pixels.
+    pub font_px: Option<f32>,
+    pub theme: Option<String>,
+    /// Page mode: `auto`, `1` or `2`.
+    pub pages: Option<String>,
+    /// How PDF pages are sized: `fit-page`, `fit-width`, `fit-text` or
+    /// a percentage.
+    pub zoom: Option<String>,
+    /// PDF pages without their margins; pairs after a cover page.
+    pub trim: Option<bool>,
+    pub cover: Option<bool>,
+    /// Text across the whole window rather than in a column.
+    pub wide: Option<bool>,
+    /// The side panel: its width in logical pixels, and whether it is
+    /// kept open beside the page.
+    pub sidebar_width: Option<f32>,
+    pub sidebar_pinned: Option<bool>,
+    /// The pinned panel was open when the reader was last closed.
+    pub sidebar_open: bool,
+    /// How the terminal reader was left; it keeps its own look.
+    pub terminal: Option<TerminalState>,
+    /// Reading position by book (canonical file path).
+    pub books: BTreeMap<String, Locator>,
+}
+
+/// The terminal reader's own settings.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct TerminalState {
+    /// `terminal`, `light`, `sepia` or `dark`.
+    pub theme: String,
+    /// Page mode: `auto`, `1` or `2`.
+    pub pages: String,
+    pub wide: bool,
+    /// The widest a column of text gets, in letters.
+    pub column: u16,
+}
+
+impl State {
+    fn parse(text: &str) -> Self {
+        let mut state = Self::default();
+        for line in text.lines() {
+            let fields: Vec<&str> = line.split('\t').collect();
+            match fields[..] {
+                ["font_px", value] => state.font_px = value.parse().ok().filter(|px: &f32| px.is_finite()),
+                ["theme", value] => state.theme = Some(value.to_owned()),
+                ["pages", value] => state.pages = Some(value.to_owned()),
+                ["zoom", value] => state.zoom = Some(value.to_owned()),
+                ["trim", value] => state.trim = Some(value == "1"),
+                ["cover", value] => state.cover = Some(value == "1"),
+                ["wide", value] => state.wide = Some(value == "1"),
+                ["sidebar", width, pinned, open] => {
+                    state.sidebar_width = width.parse().ok().filter(|width: &f32| width.is_finite());
+                    state.sidebar_pinned = Some(pinned == "1");
+                    state.sidebar_open = open == "1";
+                }
+                ["terminal", theme, pages, wide, column] => {
+                    if let Ok(column) = column.parse() {
+                        let (theme, pages) = (theme.to_owned(), pages.to_owned());
+                        state.terminal = Some(TerminalState { theme, pages, wide: wide == "1", column });
+                    }
+                }
+                ["book", path, chapter, block, inline, byte] => {
+                    let numbers = (chapter.parse(), block.parse(), inline.parse(), byte.parse());
+                    if let (Ok(chapter), Ok(block), Ok(inline), Ok(byte)) = numbers {
+                        let locator = Locator { chapter, position: Position { block, inline, byte } };
+                        state.books.insert(path.to_owned(), locator);
+                    }
+                }
+                // Unknown lines (from a newer version) are ignored.
+                _ => {}
+            }
+        }
+        state
+    }
+
+    fn serialize(&self) -> String {
+        let mut out = String::new();
+        if let Some(px) = self.font_px {
+            out.push_str(&format!("font_px\t{px}\n"));
+        }
+        if let Some(theme) = &self.theme {
+            out.push_str(&format!("theme\t{theme}\n"));
+        }
+        if let Some(pages) = &self.pages {
+            out.push_str(&format!("pages\t{pages}\n"));
+        }
+        if let Some(zoom) = &self.zoom {
+            out.push_str(&format!("zoom\t{zoom}\n"));
+        }
+        for (name, value) in [("trim", self.trim), ("cover", self.cover), ("wide", self.wide)] {
+            if let Some(value) = value {
+                out.push_str(&format!("{name}\t{}\n", u8::from(value)));
+            }
+        }
+        if let Some(width) = self.sidebar_width {
+            let pinned = u8::from(self.sidebar_pinned.unwrap_or(false));
+            out.push_str(&format!("sidebar\t{width}\t{pinned}\t{}\n", u8::from(self.sidebar_open)));
+        }
+        if let Some(t) = &self.terminal {
+            out.push_str(&format!(
+                "terminal\t{}\t{}\t{}\t{}\n",
+                t.theme,
+                t.pages,
+                u8::from(t.wide),
+                t.column
+            ));
+        }
+        for (path, at) in &self.books {
+            // A path containing our separators cannot be stored faithfully.
+            if !path.contains(['\t', '\n']) {
+                let p = at.position;
+                out.push_str(&format!(
+                    "book\t{path}\t{}\t{}\t{}\t{}\n",
+                    at.chapter, p.block, p.inline, p.byte
+                ));
+            }
+        }
+        out
+    }
+}
+
+/// Loads and saves a [`State`] file.
+#[derive(Debug)]
+pub struct Store {
+    path: PathBuf,
+}
+
+impl Store {
+    /// The store at its standard location:
+    /// `$XDG_STATE_HOME/cogitata/state` or `~/.local/state/cogitata/state`.
+    pub fn standard() -> Option<Self> {
+        let base = std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))?;
+        Some(Self::at(base.join("cogitata/state")))
+    }
+
+    pub fn at(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    /// A missing or unreadable file is simply an empty state.
+    pub fn load(&self) -> State {
+        fs::read_to_string(&self.path).map(|text| State::parse(&text)).unwrap_or_default()
+    }
+
+    /// Write atomically: a crash mid-save never leaves a truncated file.
+    pub fn save(&self, state: &State) -> io::Result<()> {
+        if let Some(dir) = self.path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let temporary = self.path.with_extension("tmp");
+        fs::write(&temporary, state.serialize())?;
+        fs::rename(&temporary, &self.path)
+    }
+}
+
+/// The file holding a book's highlights and notes:
+/// `$XDG_DATA_HOME/cogitata/annotations/<name>-<hash>.tsv` (default
+/// `~/.local/share/...`). They are the user's own writing, so they live
+/// with user data rather than with disposable state.
+pub fn annotations_path(key: &str) -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))?;
+    // A readable name for humans plus a hash of the full key for uniqueness.
+    let stem = Path::new(key).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let name: String = stem.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).take(40).collect();
+    // FNV-1a, 64 bit.
+    let hash =
+        key.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    Some(base.join(format!("cogitata/annotations/{name}-{hash:016x}.tsv")))
+}
+
+/// Where the font lookup cache is kept, and the paths whose modification
+/// invalidates it (font directories and fontconfig settings).
+#[cfg(feature = "gui")]
+pub fn font_cache() -> Option<(PathBuf, Vec<PathBuf>)> {
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join(".cache"));
+    let watched = vec![
+        PathBuf::from("/etc/fonts"),
+        PathBuf::from("/etc/fonts/conf.d"),
+        PathBuf::from("/usr/share/fonts"),
+        PathBuf::from("/usr/local/share/fonts"),
+        home.join(".config/fontconfig"),
+        home.join(".config/fontconfig/fonts.conf"),
+        home.join(".local/share/fonts"),
+        home.join(".fonts"),
+    ];
+    Some((cache.join("cogitata/fonts.tsv"), watched))
+}
+
+/// The key under which a book's position is stored.
+pub fn book_key(path: &Path) -> String {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()).to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_and_tolerates_junk() {
+        let mut state = State {
+            font_px: Some(18.5),
+            theme: Some("dark".into()),
+            pages: Some("2".into()),
+            zoom: Some("fit-width".into()),
+            trim: Some(true),
+            cover: Some(false),
+            wide: Some(true),
+            sidebar_width: Some(380.0),
+            sidebar_pinned: Some(true),
+            sidebar_open: true,
+            terminal: Some(TerminalState {
+                theme: "sepia".into(),
+                pages: "auto".into(),
+                wide: true,
+                column: 80,
+            }),
+            books: BTreeMap::new(),
+        };
+        let at = Locator { chapter: 3, position: Position { block: 14, inline: 2, byte: 77 } };
+        state.books.insert("/books/Война и мир.epub".into(), at);
+        state.books.insert("/books/bad\tname.epub".into(), at);
+
+        let text = state.serialize();
+        let junk = format!("future_setting\t1\t2\n\nbook\t/x\tnot\ta\tnumber\t!\n{text}font_px\tNaN\n");
+        let parsed = State::parse(&junk);
+        assert_eq!(parsed.theme.as_deref(), Some("dark"));
+        assert_eq!(parsed.pages.as_deref(), Some("2"));
+        assert_eq!(parsed.zoom.as_deref(), Some("fit-width"));
+        assert_eq!(parsed.terminal, state.terminal);
+        assert_eq!(parsed.font_px, None, "the later, invalid value wins and is rejected");
+        assert_eq!(parsed.books.len(), 1);
+        assert_eq!(parsed.books["/books/Война и мир.epub"], at);
+        assert_eq!(State::parse(&text).font_px, Some(18.5));
+    }
+
+    #[test]
+    fn saves_and_loads_a_file() {
+        let dir = std::env::temp_dir().join(format!("cogitata-store-test-{}", std::process::id()));
+        let store = Store::at(dir.join("nested/state"));
+        assert_eq!(store.load(), State::default());
+        let state = State { font_px: Some(20.0), ..State::default() };
+        store.save(&state).unwrap();
+        assert_eq!(store.load(), state);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

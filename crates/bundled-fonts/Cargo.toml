@@ -1,0 +1,17 @@
+[package]
+name = "cogitata-bundled-fonts"
+description = "The typeface that ships inside cogitata, as a font locator"
+version.workspace = true
+edition.workspace = true
+# The code is under the workspace's licence; the font files in `fonts/` are
+# under the SIL Open Font License 1.1, see `fonts/OFL.txt`.
+license.workspace = true
+
+[dependencies]
+cogitata-fonts.workspace = true
+
+[dev-dependencies]
+cogitata-fonts = { workspace = true, features = ["truetype"] }
+
+[lints]
+workspace = true

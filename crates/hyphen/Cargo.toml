@@ -1,0 +1,12 @@
+[package]
+name = "cogitata-hyphen"
+description = "Rule-based syllable hyphenation for languages with regular syllables"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cogitata-layout.workspace = true
+
+[lints]
+workspace = true

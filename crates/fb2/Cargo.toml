@@ -1,0 +1,14 @@
+[package]
+name = "cogitata-fb2"
+description = "FictionBook 2 (FB2) backend for the cogitata book model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cogitata-model.workspace = true
+cogitata-zip.workspace = true
+cogitata-markup.workspace = true
+
+[lints]
+workspace = true

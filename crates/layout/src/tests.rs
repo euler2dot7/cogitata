@@ -1,0 +1,356 @@
+use cogitata_fonts::{FontKey, FontMetrics, VMetrics};
+use cogitata_model::{
+    Align, Block, BlockStyle, Chapter, Inline, LinkId, Paragraph, Position, TextRun, TextStyle,
+};
+
+use crate::{layout_chapter, ChapterLayout, Hyphenator, ImageSizes, LayoutConfig, NoHyphenation, Page};
+
+/// Every character is half an em wide: with a 10px font, 5px per character.
+struct Fixed;
+
+impl FontMetrics for Fixed {
+    fn v_metrics(&self, _: FontKey, px: f32) -> VMetrics {
+        VMetrics { ascent: px * 0.8, descent: px * 0.2 }
+    }
+    fn advance(&self, _: FontKey, px: f32, ch: char) -> f32 {
+        if ch == '\u{ad}' {
+            0.0
+        } else {
+            px * 0.5
+        }
+    }
+    fn kerning(&self, _: FontKey, _: f32, _: char, _: char) -> f32 {
+        0.0
+    }
+}
+
+struct Images;
+
+impl ImageSizes for Images {
+    fn size(&self, src: &str) -> Option<(u32, u32)> {
+        (src == "wide.png").then_some((800, 400))
+    }
+}
+
+/// 20 characters per line, 5 lines per page.
+const CONFIG: LayoutConfig =
+    LayoutConfig { width: 100.0, height: 50.0, base_px: 10.0, line_height: 1.0, break_at: None };
+
+fn text(s: &str) -> Inline {
+    Inline::Text(TextRun { text: s.into(), style: TextStyle::default(), link: None })
+}
+
+fn paragraph(inlines: Vec<Inline>, style: BlockStyle) -> Block {
+    Block::Paragraph(Paragraph { style, inlines })
+}
+
+fn chapter(blocks: Vec<Block>) -> Chapter {
+    Chapter { blocks, links: Vec::new() }
+}
+
+fn layout(chapter: &Chapter) -> ChapterLayout {
+    layout_chapter(chapter, &CONFIG, &Fixed, &Images, &NoHyphenation)
+}
+
+/// The text of every item on a page, with its x and baseline.
+fn items(chapter: &Chapter, page: &Page) -> Vec<(String, f32, f32)> {
+    page.texts
+        .iter()
+        .map(|item| {
+            let Block::Paragraph(p) = &chapter.blocks[item.block as usize] else { panic!() };
+            let Inline::Text(run) = &p.inlines[item.inline as usize] else { panic!() };
+            let mut s = run.text[item.start as usize..item.end as usize].to_owned();
+            if item.hyphen {
+                s.push('-');
+            }
+            (s, item.x, item.baseline)
+        })
+        .collect()
+}
+
+fn strings(chapter: &Chapter, page: &Page) -> Vec<String> {
+    items(chapter, page).into_iter().map(|(s, ..)| s).collect()
+}
+
+#[test]
+fn wraps_words_greedily() {
+    let c = chapter(vec![paragraph(vec![text("aaaa bbbb cccc dddd eeee ffff")], BlockStyle::default())]);
+    let l = layout(&c);
+    assert_eq!(l.pages.len(), 1);
+    // Left-aligned lines collapse into one item each.
+    assert_eq!(
+        items(&c, &l.pages[0]),
+        [("aaaa bbbb cccc dddd".into(), 0.0, 8.0), ("eeee ffff".into(), 0.0, 18.0)]
+    );
+}
+
+#[test]
+fn justifies_all_but_the_last_line() {
+    let style = BlockStyle { align: Align::Justify, ..BlockStyle::default() };
+    let c = chapter(vec![paragraph(vec![text("aaaa bbbb cccc ddd eeee")], style)]);
+    let l = layout(&c);
+    let got = items(&c, &l.pages[0]);
+    // First line: 15 letters + 3 spaces = 90px, so 10px spread over 3 gaps.
+    assert_eq!(got.len(), 5);
+    let last_word = &got[3];
+    assert_eq!(last_word.0, "ddd");
+    assert!((last_word.1 + 15.0 - 100.0).abs() < 0.01, "line should end flush right");
+    assert_eq!(got[4], ("eeee".into(), 0.0, 18.0));
+}
+
+#[test]
+fn alignment_indent_and_margins() {
+    let centered = BlockStyle { align: Align::Center, ..BlockStyle::default() };
+    let indented =
+        BlockStyle { text_indent: 2.0, margin_left: 1.0, margin_top: 1.5, ..BlockStyle::default() };
+    let right =
+        BlockStyle { align: Align::Right, margin_top: 0.5, margin_right: 1.0, ..BlockStyle::default() };
+    let c = chapter(vec![
+        paragraph(vec![text("abcd")], centered),
+        paragraph(vec![text("aaaa bbbb cccc dddd")], indented),
+        paragraph(vec![text("ab")], right),
+    ]);
+    let l = layout(&c);
+    assert_eq!(
+        items(&c, &l.pages[0]),
+        [
+            ("abcd".into(), 40.0, 8.0),
+            // Margin 15px above; first line starts at margin + indent and
+            // has only 70px, so the fourth word wraps.
+            ("aaaa bbbb cccc".into(), 30.0, 33.0),
+            ("dddd".into(), 10.0, 43.0),
+        ]
+    );
+    // The third paragraph's line did not fit (45 + 5 + 10 > 50).
+    assert_eq!(items(&c, &l.pages[1]), [("ab".into(), 80.0, 8.0)]);
+}
+
+#[test]
+fn paginates_and_maps_positions_to_pages() {
+    let blocks = (0..12).map(|i| paragraph(vec![text(&format!("line{i}"))], BlockStyle::default())).collect();
+    let c = chapter(blocks);
+    let l = layout(&c);
+    assert_eq!(l.pages.iter().map(|p| p.texts.len()).collect::<Vec<_>>(), [5, 5, 2]);
+    assert_eq!(l.pages[1].start, Position { block: 5, inline: 0, byte: 0 });
+    let at = |block| l.page_at(Position { block, inline: 0, byte: 0 });
+    assert_eq!((at(0), at(4), at(5), at(9), at(10), at(99)), (0, 0, 1, 1, 2, 2));
+}
+
+#[test]
+fn position_survives_a_font_size_change() {
+    let long = "word ".repeat(200);
+    let c = chapter(vec![paragraph(vec![text(long.trim_end())], BlockStyle::default())]);
+    let small = layout(&c);
+    let reading = small.pages[3].start;
+    let big = layout_chapter(&c, &LayoutConfig { base_px: 20.0, ..CONFIG }, &Fixed, &Images, &NoHyphenation);
+    assert!(big.pages.len() > small.pages.len());
+    let page = &big.pages[big.page_at(reading)];
+    // The page we land on contains the position we were reading.
+    assert!(page.start <= reading);
+    let last = page.texts.last().unwrap();
+    assert!(last.end > reading.byte);
+}
+
+#[test]
+fn forced_breaks_blank_lines_and_long_words() {
+    let c = chapter(vec![paragraph(
+        vec![
+            text("ab"),
+            Inline::LineBreak,
+            Inline::LineBreak,
+            text("cd"),
+            Inline::LineBreak,
+            text(&"x".repeat(45)),
+        ],
+        BlockStyle::default(),
+    )]);
+    let l = layout(&c);
+    let got = items(&c, &l.pages[0]);
+    assert_eq!(
+        got.iter().map(|(s, _, y)| (s.len(), *y)).collect::<Vec<_>>(),
+        // "ab", blank line, "cd", then 45 x's split 20 + 20 + 5 (over two pages).
+        [(2, 8.0), (2, 28.0), (20, 38.0), (20, 48.0)]
+    );
+    assert_eq!(strings(&c, &l.pages[1]), ["xxxxx"]);
+}
+
+#[test]
+fn hyphens_and_soft_hyphens() {
+    let c = chapter(vec![paragraph(
+        vec![text("aaaaaaaa well-known-thing bbbbbbbbbbbbbb hyphen\u{ad}ation")],
+        BlockStyle::default(),
+    )]);
+    let l = layout(&c);
+    assert_eq!(
+        strings(&c, &l.pages[0]),
+        ["aaaaaaaa well-known-", "thing bbbbbbbbbbbbbb", "hyphen\u{ad}ation"],
+        "a soft hyphen that is not needed stays invisible inside one item"
+    );
+    let narrow =
+        chapter(vec![paragraph(vec![text("aaaaaaaaaaaaa hyphen\u{ad}ation")], BlockStyle::default())]);
+    let l = layout(&narrow);
+    assert_eq!(strings(&narrow, &l.pages[0]), ["aaaaaaaaaaaaa hyphen-", "ation"]);
+}
+
+#[test]
+fn anchors_links_and_styled_runs() {
+    let link =
+        Inline::Text(TextRun { text: "note".into(), style: TextStyle::default(), link: Some(LinkId(7)) });
+    let bold = Inline::Text(TextRun {
+        text: "BOLD".into(),
+        style: TextStyle { bold: true, size: 2.0, ..TextStyle::default() },
+        link: None,
+    });
+    let mut blocks: Vec<Block> =
+        (0..6).map(|i| paragraph(vec![text(&format!("p{i}"))], BlockStyle::default())).collect();
+    blocks.push(paragraph(
+        vec![Inline::Anchor("a1".into()), text("see "), link, text("mid"), bold],
+        BlockStyle::default(),
+    ));
+    blocks.push(paragraph(vec![Inline::Anchor("end".into())], BlockStyle::default()));
+    let c = chapter(blocks);
+    let l = layout(&c);
+    assert_eq!(l.page_of_anchor("a1"), Some(1));
+    assert_eq!(l.page_of_anchor("end"), Some(1));
+    assert_eq!(l.page_of_anchor("nope"), None);
+
+    let page = &l.pages[1];
+    // Line 1 of page 2 is "p5"; the mixed line follows and is 20px tall
+    // because of the double-size run.
+    let mixed: Vec<_> = items(&c, page).into_iter().skip(1).collect();
+    assert_eq!(mixed.iter().map(|(s, ..)| s.as_str()).collect::<Vec<_>>(), ["see", "note", "mid", "BOLD"]);
+    // "see" 15px, space 5px, "note" 20px glued to "mid" 15px, then "BOLD".
+    assert_eq!(mixed.iter().map(|(_, x, _)| *x).collect::<Vec<_>>(), [0.0, 20.0, 40.0, 55.0]);
+    // All share one baseline: 10 (line above) + 16 (ascent of the big run).
+    assert!(mixed.iter().all(|(_, _, y)| *y == 26.0));
+    assert_eq!(page.link_at(25.0, 15.0), Some(LinkId(7)));
+    assert_eq!(page.link_at(5.0, 15.0), None);
+    assert_eq!(page.link_at(25.0, 5.0), None);
+}
+
+#[test]
+fn images_scale_to_fit_and_rules_take_space() {
+    let image = |src: &str| Inline::Image(cogitata_model::ImageRef { src: src.into(), link: None });
+    let c = chapter(vec![
+        paragraph(vec![image("missing.png"), text("cap")], BlockStyle::default()),
+        Block::Rule,
+        paragraph(vec![image("wide.png")], BlockStyle { align: Align::Center, ..BlockStyle::default() }),
+    ]);
+    let l = layout(&c);
+    assert_eq!(strings(&c, &l.pages[0]), ["cap"]);
+    assert_eq!(l.pages[0].rules.len(), 1);
+    assert_eq!(l.pages[0].rules[0].y, 18.0);
+    // 800x400 at zoom 10/16 is 500x250: shrunk to the 100px page width,
+    // 50px tall, which needs a page of its own.
+    assert_eq!(l.pages.len(), 2);
+    let rect = l.pages[1].images[0].rect;
+    assert_eq!((rect.x, rect.y, rect.w, rect.h), (0.0, 0.0, 100.0, 50.0));
+}
+
+#[test]
+fn empty_chapter_has_one_empty_page() {
+    let l = layout(&chapter(Vec::new()));
+    assert_eq!(l.pages.len(), 1);
+    assert!(l.pages[0].texts.is_empty());
+    assert_eq!(l.page_at(Position::default()), 0);
+}
+
+#[test]
+fn page_breaks_and_keep_with_next() {
+    let heading = BlockStyle { keep_with_next: true, ..BlockStyle::default() };
+    let breaking = BlockStyle { break_before: true, ..BlockStyle::default() };
+    let c = chapter(vec![
+        paragraph(vec![text("one")], BlockStyle::default()),
+        paragraph(vec![text("two")], BlockStyle::default()),
+        // Only 3 lines left on a 5-line page: the heading moves on.
+        paragraph(vec![text("Heading")], heading),
+        paragraph(vec![text("body")], BlockStyle::default()),
+        paragraph(vec![text("new")], breaking),
+    ]);
+    let l = layout(&c);
+    let pages: Vec<_> = l.pages.iter().map(|p| strings(&c, p)).collect();
+    assert_eq!(pages, [vec!["one", "two"], vec!["Heading", "body"], vec!["new"]]);
+}
+
+#[test]
+fn points_map_to_positions_and_ranges_to_rectangles() {
+    let justified = BlockStyle { align: Align::Justify, ..BlockStyle::default() };
+    let c = chapter(vec![
+        // Line 1 (justified, three items): "aaaa", "bbbb", "cccccccc";
+        // line 2: "dd".
+        paragraph(vec![text("aaaa bbbb cccccccc dd")], justified),
+        paragraph(vec![text("second")], BlockStyle::default()),
+    ]);
+    let l = layout(&c);
+    let page = &l.pages[0];
+    let at = |x, y| page.position_at(x, y, &c, &Fixed).map(|p| (p.block, p.byte));
+
+    // Characters are 5px wide; the boundary nearest to the point wins.
+    assert_eq!(at(0.0, 5.0), Some((0, 0)));
+    assert_eq!(at(7.0, 5.0), Some((0, 1)));
+    assert_eq!(at(8.0, 5.0), Some((0, 2)));
+    assert_eq!(at(-50.0, 5.0), Some((0, 0)), "left of the line");
+    assert_eq!(at(500.0, 5.0), Some((0, 18)), "right of the line: its end");
+    assert_eq!(at(22.0, 5.0), Some((0, 4)), "in a gap: end of the word before");
+    assert_eq!(at(2.0, 15.0), Some((0, 19)), "second line");
+    assert_eq!(at(11.0, 25.0), Some((1, 2)), "second paragraph");
+    assert_eq!(at(11.0, 400.0), Some((1, 2)), "below everything: nearest line");
+
+    let pos = |block, byte| Position { block, inline: 0, byte };
+    let rects = |from, to| page.range_rects(from, to, &c, &Fixed);
+    // Inside one word.
+    assert_eq!(rects(pos(0, 1), pos(0, 3)), [crate::Rect { x: 5.0, y: 0.0, w: 10.0, h: 10.0 }]);
+    // Across justified words: one rectangle that includes the gaps.
+    let line = rects(pos(0, 2), pos(0, 18));
+    assert_eq!(line.len(), 1);
+    assert_eq!((line[0].x, line[0].x + line[0].w), (10.0, 100.0));
+    // Across lines and paragraphs: one rectangle per line.
+    let multi = rects(pos(0, 5), pos(1, 3));
+    assert_eq!(multi.iter().map(|r| (r.y, r.w)).collect::<Vec<_>>().len(), 3);
+    assert_eq!((multi[1].y, multi[1].w), (10.0, 10.0));
+    assert_eq!((multi[2].y, multi[2].w), (20.0, 15.0));
+    // Empty and off-page ranges.
+    assert!(rects(pos(0, 3), pos(0, 3)).is_empty());
+    assert!(rects(pos(5, 0), pos(6, 0)).is_empty());
+}
+
+/// Allows a break after every second letter.
+struct EveryTwo;
+
+impl Hyphenator for EveryTwo {
+    fn hyphenate(&self, word: &str, breaks: &mut Vec<usize>) {
+        breaks.extend((2..word.len()).step_by(2));
+    }
+}
+
+#[test]
+fn hyphenates_words_that_do_not_fit() {
+    // 20 characters per line. "aaaaaaaaaaaa" leaves 7 columns: room for
+    // "(bbbb" plus the hyphen.
+    let c = chapter(vec![paragraph(vec![text("aaaaaaaaaaaa (bbbbbbbbbb), cc dddd")], BlockStyle::default())]);
+    let l = layout_chapter(&c, &CONFIG, &Fixed, &Images, &EveryTwo);
+    assert_eq!(strings(&c, &l.pages[0]), ["aaaaaaaaaaaa (bbbb-", "bbbbbb), cc dddd"]);
+    // Without a hyphenator the whole word moves down.
+    assert_eq!(strings(&c, &layout(&c).pages[0]), ["aaaaaaaaaaaa", "(bbbbbbbbbb), cc", "dddd"]);
+    // Short words and words with digits are left alone.
+    let c = chapter(vec![paragraph(vec![text("aaaaaaaaaaaaaaaa bbbb x86abcdef")], BlockStyle::default())]);
+    let l = layout_chapter(&c, &CONFIG, &Fixed, &Images, &EveryTwo);
+    assert_eq!(strings(&c, &l.pages[0]), ["aaaaaaaaaaaaaaaa", "bbbb x86abcdef"]);
+}
+
+#[test]
+fn a_requested_break_puts_any_line_at_the_top_of_a_page() {
+    let words = "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll ".repeat(6);
+    let c = chapter(vec![paragraph(vec![text(words.trim())], BlockStyle::default())]);
+    let natural = layout(&c);
+    let per_page = natural.pages[0].line_starts.len();
+    assert!(per_page >= 3 && natural.pages.len() >= 3);
+    let third_line = natural.pages[0].line_starts[2];
+    let config = LayoutConfig { break_at: Some(third_line), ..CONFIG };
+    let l = layout_chapter(&c, &config, &Fixed, &Images, &NoHyphenation);
+    assert_eq!(l.pages[0].line_starts.len(), 2, "the page before is cut short");
+    assert_eq!(l.pages[1].start, third_line);
+    assert_eq!(l.pages[1].line_starts.len(), per_page, "and full pages follow from the new top");
+    assert_eq!(l.pages[2].start, natural.pages[1].line_starts[2]);
+    assert_eq!(l.page_at(third_line), 1);
+}

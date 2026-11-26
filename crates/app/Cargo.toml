@@ -1,0 +1,52 @@
+[package]
+name = "cogitata"
+description = "A fast, small reader for EPUB, FB2, PDF and DjVu books, in a window or a terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "cogitata"
+path = "src/main.rs"
+
+[features]
+# Which front ends are built in. With both, a book opens in a window, or
+# in the terminal when asked (--tui) or when there is no display.
+#
+#   cargo build --release                                       both
+#   cargo build --release --no-default-features --features gui  the window only
+#   cargo build --release --no-default-features --features tui  the terminal only
+default = ["gui", "tui"]
+# The window: EPUB, FB2, PDF and DjVu, drawn by the program itself.
+gui = [
+    "dep:winit",
+    "dep:softbuffer",
+    "dep:cogitata-pdf",
+    "dep:cogitata-djvu",
+    "dep:cogitata-fonts",
+    "dep:cogitata-bundled-fonts",
+    "dep:cogitata-render",
+    "cogitata-engine/images",
+]
+# The terminal: EPUB and FB2 as text. Needs no font, picture or window
+# code, and builds without any of it.
+tui = ["dep:cogitata-tui"]
+
+[dependencies]
+cogitata-model.workspace = true
+cogitata-epub.workspace = true
+cogitata-fb2.workspace = true
+cogitata-annotations.workspace = true
+cogitata-hyphen.workspace = true
+cogitata-engine.workspace = true
+cogitata-pdf = { workspace = true, optional = true }
+cogitata-djvu = { workspace = true, optional = true }
+cogitata-fonts = { workspace = true, optional = true, features = ["truetype"] }
+cogitata-bundled-fonts = { workspace = true, optional = true }
+cogitata-render = { workspace = true, optional = true, features = ["images"] }
+cogitata-tui = { workspace = true, optional = true }
+winit = { workspace = true, optional = true }
+softbuffer = { workspace = true, optional = true }
+
+[lints]
+workspace = true

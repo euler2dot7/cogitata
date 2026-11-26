@@ -1,0 +1,18 @@
+[package]
+name = "cogitata-tui"
+description = "A terminal front end for the cogitata reading session: pages as characters"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cogitata-model.workspace = true
+cogitata-annotations.workspace = true
+cogitata-fonts.workspace = true
+cogitata-layout.workspace = true
+cogitata-render.workspace = true
+cogitata-engine.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true

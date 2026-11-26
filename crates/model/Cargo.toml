@@ -1,0 +1,9 @@
+[package]
+name = "cogitata-model"
+description = "Format-independent book model and the BookSource trait every format backend implements"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

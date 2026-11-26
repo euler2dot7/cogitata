@@ -1,0 +1,15 @@
+[package]
+name = "cogitata-epub"
+description = "EPUB 2/3 backend for the cogitata book model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cogitata-model.workspace = true
+cogitata-zip.workspace = true
+cogitata-markup.workspace = true
+cogitata-css.workspace = true
+
+[lints]
+workspace = true

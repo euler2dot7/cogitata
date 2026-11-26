@@ -1,0 +1,1925 @@
+//! The application's behaviour, independent of the window system.
+//!
+//! [`Reader`] combines a reading [`Session`] with the interface state
+//! (sidebar, top bar, note editor, status line, preferences). It consumes
+//! [`Command`]s, pointer events and typed text, and paints into a
+//! [`Canvas`]; it never talks to the window system, so it also drives the
+//! headless `--render` mode and can be tested without a display.
+
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use cogitata_annotations::{AnnotationId, HighlightColor};
+use cogitata_engine::{Activation, PageMode, Session, ViewSettings};
+use cogitata_fonts::FontBackend;
+use cogitata_model::{Locator, PageAim, Position, Target, TocEntry};
+use cogitata_render::{draw_text, Canvas, Color, Theme};
+
+use crate::chrome::{draw_help, draw_sheet, draw_status, Sheet};
+use crate::chrome::{surface, UI_FONT};
+use crate::clipboard;
+use crate::command::{Command, HELP};
+use crate::icons::{fill_shape, in_ribbon, in_rounded_rect};
+use crate::menu::{Menu, MenuHit, MenuItem};
+use crate::paged::{Paged, Stretch};
+use crate::pageview::{Arrangement, PageView, Zoom};
+use crate::progress::{Mark, ProgressLine};
+use crate::sidebar::{self, Hit, Row, Sidebar, Tab};
+use crate::topbar::TopBar;
+use crate::topbar::{BarButton, BarState};
+
+pub const THEMES: [(&str, Theme); 3] =
+    [("light", Theme::LIGHT), ("sepia", Theme::SEPIA), ("dark", Theme::DARK)];
+pub const DEFAULT_FONT_PX: f32 = 19.0;
+const FONT_STEP: f32 = 1.1;
+/// One step of zooming fixed pages.
+const ZOOM_STEP: f32 = 1.2;
+/// How long the page number stays in the corner after a page turn.
+const INDICATOR_TIME: Duration = Duration::from_millis(1600);
+/// Two clicks this close in time and place are a double click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// Marks on the text of fixed pages are kept as positions with this
+/// number for their inline (0 and 1 are the page's anchor and picture).
+const PAGE_TEXT: u32 = 2;
+/// Pointer travel, in pixels, before a press becomes a drag (selection)
+/// rather than a click.
+const DRAG_THRESHOLD: f32 = 4.0;
+/// The wheel turns at most one page in this time, however fast it spins.
+const WHEEL_PAGE_INTERVAL: Duration = Duration::from_millis(250);
+/// Wheel movement after a pause this long belongs to a new gesture.
+const WHEEL_GESTURE_GAP: Duration = Duration::from_millis(300);
+/// Lines of text one wheel notch scrolls.
+const WHEEL_LINES: f32 = 3.0;
+/// Rows a list moves for one wheel event at most.
+const WHEEL_MAX_ROWS: f32 = 8.0;
+
+/// Wheel movement that has not yet amounted to a step.
+#[derive(Debug, Default)]
+struct Wheel {
+    /// Notches collected, positive towards the end of the book.
+    pending: f32,
+    last_event: Option<Instant>,
+    last_turn: Option<Instant>,
+}
+
+/// What the window should do after an input was handled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    None,
+    Redraw,
+    ToggleFullscreen,
+    Quit,
+}
+
+/// User preferences, in logical (scale-independent) pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Preferences {
+    pub font_px: f32,
+    pub theme: usize,
+    /// One page, two side by side, or whichever suits the window.
+    pub pages: PageMode,
+    /// How large fixed pages (a PDF's) are shown.
+    pub zoom: Zoom,
+    /// Fixed pages are shown without their empty margins.
+    pub trim: bool,
+    /// Pairs of fixed pages start after a cover that stands alone.
+    pub cover: bool,
+    /// Text runs across the whole window instead of a column of
+    /// comfortable width.
+    pub wide: bool,
+    /// The side panel: how wide it is (logical pixels), and whether
+    /// it is kept open beside the page rather than laid over it.
+    pub sidebar_width: f32,
+    pub sidebar_pinned: bool,
+}
+
+impl Preferences {
+    pub fn theme_name(&self) -> &'static str {
+        THEMES[self.theme % THEMES.len()].0
+    }
+
+    pub fn theme_index(name: &str) -> Option<usize> {
+        THEMES.iter().position(|(known, _)| *known == name)
+    }
+
+    /// View settings in physical pixels for a display scale factor.
+    fn view(&self, scale: f32) -> ViewSettings {
+        let base = ViewSettings::default();
+        ViewSettings {
+            font_px: self.font_px * scale,
+            margin_x: base.margin_x * scale,
+            margin_top: base.margin_top * scale,
+            margin_bottom: base.margin_bottom * scale,
+            theme: THEMES[self.theme % THEMES.len()].1,
+            pages: self.pages,
+            max_line_em: if self.wide { 10_000.0 } else { base.max_line_em },
+            ..base
+        }
+    }
+}
+
+/// Where a sidebar row leads.
+enum Entry {
+    Section(Target),
+    Annotation(AnnotationId),
+}
+
+/// The open sidebar together with what its rows stand for.
+struct Drawer {
+    sidebar: Sidebar,
+    entries: Vec<Entry>,
+}
+
+/// What a line being typed at the bottom is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntryKind {
+    /// A page number to go to.
+    Page,
+    /// Words to look for.
+    Search,
+}
+
+/// A note being typed.
+struct NoteEditor {
+    id: AnnotationId,
+    text: String,
+}
+
+pub struct Reader {
+    session: Session,
+    fonts: Rc<dyn FontBackend>,
+    preferences: Preferences,
+    scale: f32,
+    drawer: Option<Drawer>,
+    /// The tab the sidebar opens on: the one last used.
+    last_tab: Tab,
+    bar: TopBar,
+    editor: Option<NoteEditor>,
+    /// The help screen, when open: the first row shown.
+    help: Option<usize>,
+    /// The highlight whose note card is shown.
+    focused: Option<AnnotationId>,
+    /// Colour given to new highlights: the last one the user chose.
+    color: HighlightColor,
+    /// Where the pointer went down, while the button is held.
+    press: Option<(f32, f32)>,
+    dragging: bool,
+    wheel: Wheel,
+    /// A one-off message shown in the status line until the next input.
+    notice: Option<String>,
+    /// For a book of fixed pages: the view of them, which then takes
+    /// the place of the laid-out text.
+    pages: Option<Paged>,
+    /// A page number or search words being typed, while asked for.
+    entry: Option<(EntryKind, String)>,
+    /// The drag in progress selects text (rather than moving the page).
+    selecting: bool,
+    /// The last click, for telling a double click.
+    last_click: Option<(Instant, f32, f32)>,
+    /// The pages last seen in view, and until when their number is
+    /// shown in the corner.
+    indicator: (Option<(usize, usize)>, Option<Instant>),
+    /// The words of a search through a book of text, while it goes on.
+    text_search: Option<String>,
+    /// What the status line says for as long as a search is in hand.
+    search_status: Option<String>,
+    /// The menu, while it is open.
+    menu: Option<Menu>,
+    /// The side panel when it stands beside the page (pinned): the
+    /// page then has the rest of the window. `drawer` is the same
+    /// panel when it lies over the page.
+    docked: Option<Drawer>,
+    /// The contents entry the docked panel marks as "you are here".
+    docked_at: Option<usize>,
+    /// The whole window's size in pixels (the session and the page view
+    /// know only the part the page has).
+    window: (u32, u32),
+    /// The panel's edge is being dragged.
+    resizing: bool,
+    /// The button went down on the docked panel.
+    press_in_dock: bool,
+    /// Where the pointer last was.
+    pointer: (f32, f32),
+    /// A buffer the page is drawn into when it does not start at the
+    /// window's left edge.
+    scratch: Vec<u32>,
+    /// What to call the book if it does not say itself: its file's name.
+    fallback_title: String,
+    progress: ProgressLine,
+    /// The session's position the page view was last brought in line
+    /// with (either may move; the other then follows).
+    synced: Locator,
+}
+
+impl Reader {
+    /// `session` must have been opened with `preferences.view(scale)`;
+    /// use [`Reader::view_settings`] to obtain them.
+    pub fn new(session: Session, fonts: Rc<dyn FontBackend>, preferences: Preferences, scale: f32) -> Self {
+        let synced = session.locator();
+        let pages = session.book().pages().map(|source| {
+            let arrangement = Arrangement {
+                zoom: preferences.zoom,
+                mode: preferences.pages,
+                trim: false,
+                cover: preferences.cover,
+            };
+            let mut view = PageView::new(source, arrangement, session.size(), scale);
+            view.go_to_page(source.page_at(&synced));
+            if preferences.trim {
+                view.set_trim(true, source);
+            }
+            Paged::new(view)
+        });
+        let progress = ProgressLine::new(chapter_marks(&session));
+        Self {
+            text_search: None,
+            search_status: None,
+            menu: None,
+            docked: None,
+            docked_at: None,
+            window: session.size(),
+            resizing: false,
+            press_in_dock: false,
+            pointer: (-1.0, -1.0),
+            scratch: Vec::new(),
+            fallback_title: String::new(),
+            progress,
+            pages,
+            entry: None,
+            selecting: false,
+            last_click: None,
+            indicator: (None, None),
+            synced,
+            session,
+            fonts,
+            preferences,
+            scale,
+            drawer: None,
+            last_tab: Tab::default(),
+            bar: TopBar::default(),
+            editor: None,
+            help: None,
+            focused: None,
+            color: HighlightColor::default(),
+            press: None,
+            dragging: false,
+            wheel: Wheel::default(),
+            notice: None,
+        }
+    }
+
+    /// The session settings matching some preferences.
+    pub fn view_settings(preferences: &Preferences, scale: f32) -> ViewSettings {
+        preferences.view(scale)
+    }
+
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
+    pub fn session_mut(&mut self) -> &mut Session {
+        &mut self.session
+    }
+
+    pub fn preferences(&self) -> &Preferences {
+        &self.preferences
+    }
+
+    /// Text for the window's title bar.
+    /// The name to use for a book that carries none (a PDF without a
+    /// title): its file's name, tidied.
+    pub fn set_fallback_title(&mut self, title: String) {
+        self.fallback_title = title;
+    }
+
+    /// What the book is called.
+    fn title(&self) -> String {
+        let own = self.session.metadata().title.trim();
+        match (own.is_empty(), self.fallback_title.is_empty()) {
+            (false, _) => own.to_owned(),
+            (true, false) => self.fallback_title.clone(),
+            (true, true) => "Untitled".to_owned(),
+        }
+    }
+
+    pub fn window_title(&self) -> String {
+        let meta = self.session.metadata();
+        let mut title = self.title();
+        if let Some(author) = meta.authors.first() {
+            title = format!("{title} — {author}");
+        }
+        title
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) {
+        self.window = (width, height);
+        // A window too narrow to share: the panel goes back over the page.
+        if self.docked.is_some() && !self.can_dock() {
+            self.drawer = self.docked.take();
+        }
+        self.apply_dock();
+    }
+
+    /// The side panel's width in pixels.
+    fn sidebar_px(&self) -> f32 {
+        let least = sidebar::MIN_WIDTH * self.scale;
+        (self.preferences.sidebar_width * self.scale)
+            .clamp(least, (self.window.0 as f32 * 0.6).max(least))
+            .round()
+    }
+
+    /// Whether the window is wide enough for the panel and a page.
+    fn can_dock(&self) -> bool {
+        self.window.0 as f32 - self.sidebar_px() >= 320.0 * self.scale
+    }
+
+    /// How much of the window's left the docked panel takes.
+    fn dock(&self) -> f32 {
+        if self.docked.is_some() {
+            self.sidebar_px()
+        } else {
+            0.0
+        }
+    }
+
+    /// Give the page the part of the window the docked panel leaves.
+    fn apply_dock(&mut self) {
+        let width = (self.window.0 as f32 - self.dock()).max(1.0) as u32;
+        let size = (width, self.window.1);
+        if self.session.size() != size {
+            self.session.resize(size.0, size.1);
+            if let Some(paged) = &mut self.pages {
+                paged.view.resize(size.0, size.1);
+            }
+        }
+    }
+
+    /// Whether the side panel stands open beside the page.
+    pub fn sidebar_docked(&self) -> bool {
+        self.docked.is_some()
+    }
+
+    /// Close the side panel, wherever it is.
+    fn close_sidebar(&mut self) {
+        (self.drawer, self.docked) = (None, None);
+        self.apply_dock();
+    }
+
+    /// Pin the side panel beside the page, or let it lie over it again.
+    fn toggle_pin(&mut self) {
+        self.preferences.sidebar_pinned = !self.preferences.sidebar_pinned;
+        let open = self.drawer.as_ref().or(self.docked.as_ref()).map(|drawer| drawer.sidebar.tab());
+        if let Some(tab) = open {
+            self.open_drawer(tab, None);
+        }
+        if self.preferences.sidebar_pinned && self.docked.is_none() {
+            self.notice = Some("The window is too narrow to keep the panel beside the page".into());
+        }
+    }
+
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = scale;
+        self.apply_preferences();
+        if let Some(paged) = &mut self.pages {
+            paged.view.set_scale(scale);
+        }
+    }
+
+    fn apply_preferences(&mut self) {
+        self.session.set_settings(self.preferences.view(self.scale));
+    }
+
+    fn set_font(&mut self, px: f32) {
+        // Round to half pixels so repeated steps return to the same sizes.
+        self.preferences.font_px = ((px * 2.0).round() / 2.0).clamp(8.0, 72.0);
+        self.apply_preferences();
+    }
+
+    fn next_theme(&mut self) {
+        self.preferences.theme = (self.preferences.theme + 1) % THEMES.len();
+        self.apply_preferences();
+    }
+
+    fn next_page_mode(&mut self) {
+        self.set_page_mode(self.preferences.pages.next());
+    }
+
+    /// Text across the whole window, or in a column of comfortable width.
+    fn set_text_width(&mut self, wide: bool) {
+        self.preferences.wide = wide;
+        self.apply_preferences();
+        self.notice = Some(
+            match (wide, self.session.pages_shown()) {
+                (true, 1) => "Text across the whole window",
+                (true, _) => "Text across the whole window, when one page is shown (D)",
+                (false, _) => "Text in a column of comfortable width",
+            }
+            .into(),
+        );
+    }
+
+    /// Open the menu of how the book is laid out, under its button.
+    fn open_view_menu(&mut self) {
+        let item = |label, keys, on, command, new_group| MenuItem { label, keys, on, command, new_group };
+        let mode = self.preferences.pages;
+        let paged = self.pages.as_ref().map(|paged| paged.view.arrangement());
+        let mut items = vec![item("Search", "/", false, Command::Search, false)];
+        match paged {
+            Some(shown) => items.extend([
+                item("Go to page", "G", false, Command::GoToPage, false),
+                item("Fit whole page", "W", shown.zoom == Zoom::FitPage, Command::FitPage, true),
+                item("Fit width", "W", shown.zoom == Zoom::FitWidth, Command::FitWidth, false),
+                item("Trim margins", "X", shown.trim, Command::Trim, false),
+                item("Zoom in", "+", false, Command::FontLarger, false),
+                item("Zoom out", "\u{2212}", false, Command::FontSmaller, false),
+            ]),
+            None => items.extend([
+                item("Text in a column", "W", !self.preferences.wide, Command::TextWidth(false), true),
+                item("Text across the window", "W", self.preferences.wide, Command::TextWidth(true), false),
+                item("Larger text", "+", false, Command::FontLarger, false),
+                item("Smaller text", "\u{2212}", false, Command::FontSmaller, false),
+            ]),
+        }
+        items.extend([
+            item("Pages: automatic", "D", mode == PageMode::Auto, Command::Pages(PageMode::Auto), true),
+            item("One page", "D", mode == PageMode::One, Command::Pages(PageMode::One), false),
+            item("Two pages", "D", mode == PageMode::Two, Command::Pages(PageMode::Two), false),
+        ]);
+        if paged.is_some() {
+            items.push(item("Cover page alone", "Shift+D", self.preferences.cover, Command::Cover, false));
+        }
+        let theme = self.preferences.theme % THEMES.len();
+        items.extend([
+            item("Light", "C", theme == 0, Command::SetTheme(0), true),
+            item("Sepia", "C", theme == 1, Command::SetTheme(1), false),
+            item("Dark", "C", theme == 2, Command::SetTheme(2), false),
+            item("Full screen", "F", false, Command::Fullscreen, true),
+            item("Keys and mouse", "?", false, Command::Help, false),
+        ]);
+        // The bar is shown and stays while its menu is open.
+        self.bar.show();
+        let (x, width) = self.bar.place_of(BarButton::Menu);
+        let mut menu = Menu::new(items, x + width, self.bar.height() + 1.0);
+        // Nothing is "the choice in force" of the whole menu: begin at the top.
+        menu.move_by(isize::MIN / 2);
+        self.menu = Some(menu);
+    }
+
+    fn set_page_mode(&mut self, mode: PageMode) {
+        self.preferences.pages = mode;
+        self.apply_preferences();
+        if let Some(view) = self.pages.as_mut().map(|paged| &mut paged.view) {
+            view.set_mode(self.preferences.pages);
+            self.notice = Some(
+                match (self.preferences.pages, view.pages_per_row()) {
+                    (PageMode::Auto, 2) => "Pages: automatic - two, as the window is wide",
+                    (PageMode::Auto, _) => "Pages: automatic - one, as the window is tall",
+                    (PageMode::One, _) => "Pages: one",
+                    (PageMode::Two, _) => "Pages: two side by side",
+                }
+                .into(),
+            );
+            return;
+        }
+        let message = match (self.preferences.pages, self.session.pages_shown()) {
+            (PageMode::Auto, _) => "Pages: automatic, two when the window is wide enough",
+            (PageMode::One, _) => "Pages: always one",
+            (PageMode::Two, 2) => "Pages: always two",
+            (PageMode::Two, _) => "Pages: two, once the window is wider or the text smaller",
+        };
+        self.notice = Some(message.into());
+    }
+
+    /// Report a failed save in the status line instead of losing it.
+    fn check<T: Default>(&mut self, result: std::io::Result<T>) -> T {
+        result.unwrap_or_else(|error| {
+            self.notice = Some(format!("Could not save: {error}"));
+            T::default()
+        })
+    }
+
+    // ----- Commands --------------------------------------------------------
+
+    /// Carry out a command that came from the keyboard or the wheel.
+    pub fn execute(&mut self, command: Command) -> Effect {
+        // Reading with the keyboard: the bar steps aside - unless its
+        // menu is open, or is being opened.
+        let keep = self.menu.is_some() || command == Command::ViewMenu;
+        let hidden = !keep && self.bar.hide();
+        match self.run(command) {
+            Effect::None if hidden => Effect::Redraw,
+            effect => effect,
+        }
+    }
+
+    fn run(&mut self, command: Command) -> Effect {
+        let effect = self.run_command(command);
+        // Wherever the command took the session, the pages follow.
+        self.follow_session();
+        self.follow_reading();
+        effect
+    }
+
+    /// The docked panel's "you are here" follows the reading.
+    fn follow_reading(&mut self) {
+        let Some(drawer) = &self.docked else { return };
+        let here = self.session.current_toc_index();
+        if drawer.sidebar.tab() == Tab::Contents && here != self.docked_at {
+            self.open_drawer(Tab::Contents, None);
+        }
+    }
+
+    /// The page view goes to where the session has gone (by the table
+    /// of contents, a bookmark, "back").
+    pub fn follow_session(&mut self) {
+        let now = self.session.locator();
+        if now == self.synced {
+            return;
+        }
+        self.synced = now;
+        if let (Some(paged), Some(source)) = (&mut self.pages, self.session.book().pages()) {
+            paged.view.go_to_page(source.page_at(&now));
+        }
+    }
+
+    /// The session goes to where the page view has been scrolled, so
+    /// that bookmarks, the contents and the saved place know of it.
+    fn lead_session(&mut self) {
+        let page = match (&self.pages, self.session.book().pages()) {
+            (Some(paged), Some(source)) => source.locator(paged.view.current_page()),
+            _ => return,
+        };
+        if page != self.synced {
+            self.session.restore(page);
+            self.synced = self.session.locator();
+        }
+    }
+
+    /// Commands that mean something else for fixed pages than for
+    /// text. `None`: not one of them.
+    fn run_in_pages(&mut self, command: Command) -> Option<Effect> {
+        let source = self.session.book().pages()?;
+        let paged = self.pages.as_mut()?;
+        let zoomed = |view: &PageView| Some(format!("Zoom {:.0}%", view.zoom_factor() * 100.0));
+        // While a search is in hand, some keys step through what it found.
+        let stepping = match command {
+            Command::Confirm | Command::NextChapter => Some(true),
+            Command::PrevChapter => Some(false),
+            _ => None,
+        };
+        match (command, stepping.filter(|_| paged.searching())) {
+            (_, Some(forward)) => {
+                let status = paged.search_next(source, forward);
+                self.search_status = paged.searching().then(|| status.clone());
+                self.notice = Some(status);
+            }
+            (Command::Cancel, _) if paged.searching() => {
+                paged.end_search();
+                self.search_status = None;
+            }
+            (Command::Cancel, _) if paged.clear_selection() => {}
+            (Command::PageDown, _) => drop(paged.view.step(true, true)),
+            (Command::PageUp, _) => drop(paged.view.step(false, true)),
+            (Command::LineDown, _) => drop(paged.view.step(true, false)),
+            (Command::LineUp, _) => drop(paged.view.step(false, false)),
+            (Command::First, _) => paged.view.go_to_page(0),
+            (Command::Last, _) => paged.view.go_to_end(),
+            (Command::FontLarger, _) => {
+                paged.view.zoom_by(ZOOM_STEP);
+                self.notice = zoomed(&paged.view);
+            }
+            (Command::FontSmaller, _) => {
+                paged.view.zoom_by(1.0 / ZOOM_STEP);
+                self.notice = zoomed(&paged.view);
+            }
+            (Command::FontReset, _) => {
+                paged.view.set_zoom(Zoom::FitPage);
+                self.notice = Some("Fit page".into());
+            }
+            (Command::Fit, _) => self.notice = Some(paged.view.next_fit().into()),
+            (Command::FitPage, _) => {
+                paged.view.set_zoom(Zoom::FitPage);
+                self.notice = Some("Fit page".into());
+            }
+            (Command::FitWidth, _) => {
+                paged.view.set_zoom(Zoom::FitWidth);
+                self.notice = Some("Fit width".into());
+            }
+            (Command::Trim, _) => {
+                let on = !paged.view.arrangement().trim;
+                self.notice = Some(paged.view.set_trim(on, source).into());
+            }
+            (Command::Cover, _) => {
+                let cover = !paged.view.arrangement().cover;
+                self.notice = Some(paged.view.set_cover(cover).into());
+            }
+            (Command::GoToPage, _) => {
+                self.entry = Some((EntryKind::Page, String::new()));
+                return Some(Effect::Redraw);
+            }
+            (Command::Search, _) => {
+                self.entry = Some((EntryKind::Search, String::new()));
+                return Some(Effect::Redraw);
+            }
+            (Command::Copy, _) => {
+                let focused = self.focused.and_then(|id| self.session.annotations().get(id));
+                let text = paged.selected_text(source).or_else(|| focused.map(|a| a.quote.clone()));
+                self.notice = Some(match text {
+                    Some(text) if clipboard::copy(&text, clipboard::Selection::Clipboard) => "Copied".into(),
+                    Some(_) => "Could not copy: install wl-clipboard or xclip".into(),
+                    None => "Select text with the mouse first".into(),
+                });
+                return Some(Effect::Redraw);
+            }
+            _ => return None,
+        }
+        let arrangement = paged.view.arrangement();
+        (self.preferences.zoom, self.preferences.trim, self.preferences.cover) =
+            (arrangement.zoom, arrangement.trim, arrangement.cover);
+        self.focused = None;
+        self.lead_session();
+        Some(Effect::Redraw)
+    }
+
+    /// While a page number or a search is being typed: Enter acts on
+    /// it, Esc gives up.
+    fn execute_in_entry(&mut self, command: Command) -> Effect {
+        let Some((kind, typed)) = self.entry.take() else {
+            return Effect::None;
+        };
+        if command != Command::Confirm {
+            return Effect::Redraw;
+        }
+        let (Some(paged), Some(source)) = (self.pages.as_mut(), self.session.book().pages()) else {
+            if kind == EntryKind::Search {
+                self.search_text(typed, true);
+            }
+            return Effect::Redraw;
+        };
+        match kind {
+            EntryKind::Search => {
+                let status = paged.search(source, &typed);
+                self.search_status = paged.searching().then(|| status.clone());
+                self.notice = Some(status);
+                self.lead_session();
+            }
+            EntryKind::Page => match typed.parse::<usize>() {
+                Ok(number) if (1..=paged.view.page_count()).contains(&number) => {
+                    // "Back" returns to where the jump was made from.
+                    let target = source.locator(number - 1);
+                    self.session.go_to_locator(target);
+                }
+                _ if typed.is_empty() => {}
+                _ => self.notice = Some(format!("There are pages 1 to {}", paged.view.page_count())),
+            },
+        }
+        Effect::Redraw
+    }
+
+    /// What the status line says while something is typed into it.
+    fn prompt(&self) -> Option<String> {
+        let (kind, typed) = self.entry.as_ref()?;
+        Some(match kind {
+            EntryKind::Page => {
+                let count = self.pages.as_ref().map_or(0, |paged| paged.view.page_count());
+                format!("Go to page: {typed}|   (1–{count})   Enter go  ·  Esc cancel")
+            }
+            EntryKind::Search => format!("Search: {typed}|   Enter find  ·  Esc cancel"),
+        })
+    }
+
+    /// Look for words in a book of text, onwards or back from where
+    /// the last were found.
+    fn search_text(&mut self, query: String, forward: bool) {
+        let found = self.session.find(&query, forward);
+        self.focused = None;
+        self.notice = Some(match found {
+            true => format!("\u{201c}{query}\u{201d}   Enter or N next  ·  P previous  ·  Esc done"),
+            false => format!("\u{201c}{query}\u{201d} not found"),
+        });
+        self.search_status = if found { self.notice.clone() } else { None };
+        self.text_search = found.then_some(query);
+    }
+
+    /// The highlights on the pages in view, as stretches of their text.
+    fn page_highlights(&self, theme: &Theme) -> Vec<(AnnotationId, Stretch, Color)> {
+        let (Some(paged), Some(source)) = (&self.pages, self.session.book().pages()) else {
+            return Vec::new();
+        };
+        let (first, last) = paged.view.pages_in_view();
+        let on_page = |annotation: &cogitata_annotations::Annotation| {
+            if annotation.is_bookmark() || annotation.start.inline != PAGE_TEXT {
+                return None;
+            }
+            let page = source.page_at(&Locator { chapter: annotation.chapter, position: annotation.start });
+            let stretch =
+                Stretch { page, from: annotation.start.byte as usize, to: annotation.end.byte as usize };
+            let color = theme.highlights[annotation.color.index()];
+            (first..=last).contains(&page).then_some((annotation.id, stretch, color))
+        };
+        self.session.annotations().iter().filter_map(on_page).collect()
+    }
+
+    /// Highlight what is selected on a fixed page. `None`: nothing is.
+    fn highlight_page_selection(&mut self) -> Option<Option<AnnotationId>> {
+        let source = self.session.book().pages()?;
+        let paged = self.pages.as_mut()?;
+        let stretch = paged.selection()?;
+        let quote = paged.selected_text(source)?;
+        let at = source.locator(stretch.page);
+        paged.clear_selection();
+        let position =
+            |byte: usize| Position { block: at.position.block, inline: PAGE_TEXT, byte: byte as u32 };
+        let (start, end) = (position(stretch.from), position(stretch.to));
+        let created = self.session.add_highlight(at.chapter, start, end, self.color, quote);
+        Some(self.check(created))
+    }
+
+    fn run_command(&mut self, command: Command) -> Effect {
+        self.notice = None;
+        if self.entry.is_some() {
+            return self.execute_in_entry(command);
+        }
+        if self.editor.is_some() {
+            return self.execute_in_editor(command);
+        }
+        if self.help.is_some() {
+            return self.execute_in_help(command);
+        }
+        if self.drawer.is_some() {
+            return self.execute_in_drawer(command);
+        }
+        // The menu, while open, takes the keys that move in it.
+        if let Some(menu) = &mut self.menu {
+            match command {
+                Command::LineDown => menu.move_by(1),
+                Command::LineUp => menu.move_by(-1),
+                Command::Confirm => {
+                    let chosen = menu.command(menu.selected());
+                    self.menu = None;
+                    return chosen.map_or(Effect::Redraw, |command| self.run_command(command));
+                }
+                // Any other key closes it; a command key then acts.
+                Command::Cancel | Command::ViewMenu => {
+                    self.menu = None;
+                    return Effect::Redraw;
+                }
+                _ => self.menu = None,
+            }
+            if self.menu.is_some() {
+                return Effect::Redraw;
+            }
+        }
+        // Choices that mean the same for every kind of book.
+        match command {
+            Command::ViewMenu => {
+                self.open_view_menu();
+                return Effect::Redraw;
+            }
+            Command::SetTheme(index) => {
+                self.preferences.theme = usize::from(index) % THEMES.len();
+                self.apply_preferences();
+                return Effect::Redraw;
+            }
+            Command::Pages(mode) => {
+                self.set_page_mode(mode);
+                return Effect::Redraw;
+            }
+            _ => {}
+        }
+        if let Some(effect) = self.run_in_pages(command) {
+            return effect;
+        }
+        // While a search through text is in hand, some keys step
+        // through what it finds.
+        if let Some(query) = self.text_search.clone() {
+            match command {
+                Command::Confirm | Command::NextChapter => {
+                    self.search_text(query, true);
+                    return Effect::Redraw;
+                }
+                Command::PrevChapter => {
+                    self.search_text(query, false);
+                    return Effect::Redraw;
+                }
+                Command::Cancel => {
+                    self.text_search = None;
+                    self.search_status = None;
+                }
+                _ => {}
+            }
+        }
+        match command {
+            Command::PageDown => self.turn(|session| session.next_page()),
+            Command::PageUp => self.turn(|session| session.prev_page()),
+            Command::LineDown => self.turn(|session| session.scroll_lines(1)),
+            Command::LineUp => self.turn(|session| session.scroll_lines(-1)),
+            // The start and the end of the book; Backspace returns.
+            Command::First => self.turn(|session| session.go_to_fraction(0.0)),
+            Command::Last => self.turn(|session| session.go_to_fraction(1.0)),
+            Command::PrevChapter => self.turn(|session| session.prev_chapter()),
+            Command::NextChapter => self.turn(|session| session.next_chapter()),
+            Command::Back => {
+                if !self.session.back() {
+                    self.notice = Some("Nothing to go back to".into());
+                }
+                self.focused = None;
+            }
+            // (A panel lying over the page takes these keys itself; here
+            // it is closed, or docked beside the page.)
+            Command::Sidebar if self.docked.is_some() => self.close_sidebar(),
+            Command::Sidebar => self.open_drawer(self.last_tab, None),
+            Command::NextTab => {
+                let tab = self.docked.as_ref().map_or(self.last_tab, |drawer| drawer.sidebar.tab().next());
+                self.open_drawer(tab, None);
+            }
+            Command::Contents => self.toggle_tab(Tab::Contents),
+            Command::Bookmarks => self.toggle_tab(Tab::Bookmarks),
+            Command::Highlights => self.toggle_tab(Tab::Highlights),
+            Command::Bookmark => {
+                let toggled = self.session.toggle_bookmark();
+                let message = if self.check(toggled) { "Page bookmarked" } else { "Bookmark removed" };
+                // A failed save has already left its own message.
+                self.notice.get_or_insert_with(|| message.into());
+            }
+            Command::Highlight => self.highlight(),
+            Command::Note => self.note(),
+            Command::Delete => match self.focused.take() {
+                Some(id) => {
+                    let removed = self.session.remove_annotation(id);
+                    if self.check(removed) {
+                        self.notice = Some("Highlight removed".into());
+                    }
+                }
+                None => self.notice = Some("Click a highlight first".into()),
+            },
+            Command::FontLarger => self.set_font(self.preferences.font_px * FONT_STEP),
+            Command::FontSmaller => self.set_font(self.preferences.font_px / FONT_STEP),
+            Command::FontReset => self.set_font(DEFAULT_FONT_PX),
+            Command::NextTheme => self.next_theme(),
+            Command::PageMode => self.next_page_mode(),
+            Command::Fit => self.set_text_width(!self.preferences.wide),
+            Command::TextWidth(wide) => self.set_text_width(wide),
+            Command::FitPage | Command::FitWidth => {
+                self.notice = Some("Fitting the page is for PDF and DjVu; text fits by itself".into())
+            }
+            // Handled before this point.
+            Command::ViewMenu | Command::SetTheme(_) | Command::Pages(_) => {}
+            Command::GoToPage => {
+                self.notice = Some("Page numbers are for PDF pages; use the contents (T)".into())
+            }
+            Command::Trim | Command::Cover => self.notice = Some("That is for PDF pages".into()),
+            Command::Search => self.entry = Some((EntryKind::Search, String::new())),
+            Command::Copy => self.notice = Some("Copying works in PDF pages for now".into()),
+            Command::Help => self.help = Some(0),
+            Command::Fullscreen => return Effect::ToggleFullscreen,
+            Command::Quit => return Effect::Quit,
+            Command::Cancel => {
+                self.session.clear_selection();
+                self.focused = None;
+            }
+            Command::Confirm => return Effect::None,
+        }
+        Effect::Redraw
+    }
+
+    /// Page turning dismisses whatever was attached to the old page.
+    fn turn(&mut self, movement: impl FnOnce(&mut Session) -> bool) {
+        self.focused = None;
+        movement(&mut self.session);
+    }
+
+    /// Open the sidebar on a tab, with `selected` or the entry nearest
+    /// to the reading position selected.
+    fn open_drawer(&mut self, tab: Tab, selected: Option<usize>) {
+        self.menu = None;
+        let theme = self.session.settings().theme;
+        // Where a place in the book is, as rows say it: the page of a
+        // book of pages, or how far into a book of text.
+        let pages = self.session.book().pages();
+        let session = &self.session;
+        let place = |chapter: usize, position: Position, anchor: Option<&str>| -> String {
+            match pages {
+                Some(source) => {
+                    let named = anchor
+                        .and_then(|anchor| cogitata_model::paged::page_of_key(anchor, source.page_count()));
+                    let page = named.unwrap_or_else(|| source.page_at(&Locator { chapter, position }));
+                    (page + 1).to_string()
+                }
+                None => format!("{:.0}%", session.chapter_fraction(chapter) * 100.0),
+            }
+        };
+        let here = self.session.locator();
+        let mut rows = Vec::new();
+        let mut entries = Vec::new();
+        let mut nearest = None;
+        match tab {
+            Tab::Contents => {
+                TocEntry::walk(self.session.toc(), &mut |depth, entry| {
+                    let detail =
+                        place(entry.target.chapter, Position::default(), entry.target.anchor.as_deref());
+                    rows.push(Row { depth, title: entry.title.clone(), swatch: None, detail: Some(detail) });
+                    entries.push(Entry::Section(entry.target.clone()));
+                });
+                nearest = self.session.current_toc_index();
+            }
+            Tab::Bookmarks | Tab::Highlights => {
+                let bookmarks = tab == Tab::Bookmarks;
+                for annotation in self.session.annotations().iter().filter(|a| a.is_bookmark() == bookmarks) {
+                    // The last one at or before the page being read.
+                    if (annotation.chapter, annotation.start) <= (here.chapter, here.position) {
+                        nearest = Some(rows.len());
+                    }
+                    let quote = annotation.quote.replace('\n', " ");
+                    let title = if annotation.has_note() {
+                        format!("{}  —  {}", annotation.note.replace('\n', " "), quote)
+                    } else if quote.is_empty() && pages.is_some() {
+                        format!("Page {}", place(annotation.chapter, annotation.start, None))
+                    } else if quote.is_empty() {
+                        format!("Section {}", annotation.chapter + 1)
+                    } else {
+                        quote
+                    };
+                    let swatch = (!bookmarks).then(|| theme.highlights[annotation.color.index()]);
+                    let detail = place(annotation.chapter, annotation.start, None);
+                    rows.push(Row { depth: 0, title, swatch, detail: Some(detail) });
+                    entries.push(Entry::Annotation(annotation.id));
+                }
+            }
+        }
+        // Only the contents have a "you are here" entry.
+        let mut sidebar = Sidebar::new(tab, rows, nearest.filter(|_| tab == Tab::Contents));
+        sidebar.select(selected.or(nearest).unwrap_or(0));
+        self.last_tab = tab;
+        let drawer = Drawer { sidebar, entries };
+        if self.preferences.sidebar_pinned && self.can_dock() {
+            // Beside the page, which gets the rest of the window.
+            self.docked_at = self.session.current_toc_index();
+            (self.docked, self.drawer) = (Some(drawer), None);
+        } else {
+            self.bar.hide();
+            (self.drawer, self.docked) = (Some(drawer), None);
+        }
+        self.apply_dock();
+    }
+
+    /// The key of a tab: opens it, or closes the sidebar if it is the
+    /// tab already showing.
+    fn toggle_tab(&mut self, tab: Tab) {
+        let showing = self.drawer.as_ref().or(self.docked.as_ref()).map(|drawer| drawer.sidebar.tab());
+        if showing == Some(tab) {
+            self.close_sidebar();
+        } else {
+            self.open_drawer(tab, None);
+        }
+    }
+
+    /// Rebuild the sidebar's rows after something they show has changed.
+    fn refresh_drawer(&mut self) {
+        if let Some(drawer) = self.drawer.as_ref().or(self.docked.as_ref()) {
+            self.open_drawer(drawer.sidebar.tab(), Some(drawer.sidebar.selected()));
+        }
+    }
+
+    /// `H`: highlight the selection, or recolour the focused highlight.
+    fn highlight(&mut self) {
+        if let Some(created) = self.highlight_page_selection() {
+            self.focused = created;
+        } else if self.session.selection().is_some() {
+            let created = self.session.highlight_selection(self.color);
+            self.focused = self.check(created);
+        } else if let Some(id) = self.focused {
+            if let Some(color) = self.session.annotations().get(id).map(|a| a.color.next()) {
+                self.color = color;
+                let changed = self.session.set_highlight_color(id, color);
+                self.check(changed);
+            }
+        } else {
+            self.notice = Some("Select text with the mouse first".into());
+        }
+    }
+
+    /// `M`: write a note on the selection (highlighting it) or on the
+    /// focused highlight.
+    fn note(&mut self) {
+        let on_page = self.pages.as_ref().is_some_and(|paged| paged.selection().is_some());
+        if on_page || self.session.selection().is_some() {
+            self.highlight();
+        }
+        match self.focused.and_then(|id| self.session.annotations().get(id)) {
+            Some(annotation) => {
+                self.editor = Some(NoteEditor { id: annotation.id, text: annotation.note.clone() })
+            }
+            None if self.notice.is_none() => {
+                self.notice = Some("Select text or click a highlight first".into())
+            }
+            None => {}
+        }
+    }
+
+    fn execute_in_editor(&mut self, command: Command) -> Effect {
+        match command {
+            Command::Confirm => {
+                if let Some(editor) = self.editor.take() {
+                    let saved = self.session.set_note(editor.id, &editor.text);
+                    self.check(saved);
+                }
+            }
+            Command::Cancel => self.editor = None,
+            _ => return Effect::None,
+        }
+        Effect::Redraw
+    }
+
+    /// The help screen scrolls; any other key closes it.
+    fn execute_in_help(&mut self, command: Command) -> Effect {
+        let Some(scroll) = &mut self.help else {
+            return Effect::None;
+        };
+        // `draw_help` limits the scroll position to the rows there are.
+        match command {
+            Command::LineDown => *scroll += 1,
+            Command::LineUp => *scroll = scroll.saturating_sub(1),
+            Command::PageDown => *scroll += 10,
+            Command::PageUp => *scroll = scroll.saturating_sub(10),
+            Command::First => *scroll = 0,
+            Command::Last => *scroll = usize::MAX / 2,
+            Command::NextTheme => self.next_theme(),
+            Command::Fullscreen => return Effect::ToggleFullscreen,
+            Command::Quit => return Effect::Quit,
+            _ => self.help = None,
+        }
+        Effect::Redraw
+    }
+
+    fn execute_in_drawer(&mut self, command: Command) -> Effect {
+        let Some(drawer) = &mut self.drawer else {
+            return Effect::None;
+        };
+        let list = &mut drawer.sidebar;
+        let page = list.page_len() as isize;
+        let tab = list.tab();
+        match command {
+            Command::LineDown => list.move_by(1),
+            Command::LineUp => list.move_by(-1),
+            Command::PageDown => list.move_by(page),
+            Command::PageUp => list.move_by(-page),
+            Command::First => list.select(0),
+            Command::Last => list.select_last(),
+            Command::Confirm => self.open_selected(),
+            Command::Delete => self.delete_selected(),
+            // The page being read can be bookmarked from here too.
+            Command::Bookmark => {
+                let toggled = self.session.toggle_bookmark();
+                let message = if self.check(toggled) { "Page bookmarked" } else { "Bookmark removed" };
+                self.notice.get_or_insert_with(|| message.into());
+                self.open_drawer(tab, None);
+            }
+            Command::NextTab => self.open_drawer(tab.next(), None),
+            Command::Contents => self.toggle_tab(Tab::Contents),
+            Command::Bookmarks => self.toggle_tab(Tab::Bookmarks),
+            Command::Highlights => self.toggle_tab(Tab::Highlights),
+            Command::Sidebar | Command::Cancel | Command::Back => self.close_sidebar(),
+            Command::NextTheme => {
+                self.next_theme();
+                self.refresh_drawer();
+            }
+            Command::Help => self.help = Some(0),
+            Command::Fullscreen => return Effect::ToggleFullscreen,
+            Command::Quit => return Effect::Quit,
+            _ => return Effect::None,
+        }
+        Effect::Redraw
+    }
+
+    /// Close the sidebar and go where its selected row points.
+    fn open_selected(&mut self) {
+        let Some(drawer) = self.drawer.take() else {
+            return;
+        };
+        self.focused = None;
+        match drawer.entries.get(drawer.sidebar.selected()) {
+            Some(Entry::Section(target)) => {
+                self.session.go_to(target);
+            }
+            Some(&Entry::Annotation(id)) => {
+                self.session.go_to_annotation(id);
+                // Arriving at a highlight shows its note.
+                let highlight = self.session.annotations().get(id).is_some_and(|a| !a.is_bookmark());
+                self.focused = highlight.then_some(id);
+            }
+            None => {}
+        }
+    }
+
+    /// Remove the bookmark or highlight selected in the sidebar.
+    fn delete_selected(&mut self) {
+        let Some(drawer) = &self.drawer else {
+            return;
+        };
+        if let Some(&Entry::Annotation(id)) = drawer.entries.get(drawer.sidebar.selected()) {
+            let removed = self.session.remove_annotation(id);
+            self.check(removed);
+            if self.focused == Some(id) {
+                self.focused = None;
+            }
+            self.refresh_drawer();
+        }
+    }
+
+    // ----- Text input ------------------------------------------------------
+
+    /// Whether typed characters should go to [`Reader::insert_text`]
+    /// instead of being treated as shortcuts.
+    pub fn wants_text(&self) -> bool {
+        self.editor.is_some() || self.entry.is_some()
+    }
+
+    pub fn insert_text(&mut self, text: &str) -> Effect {
+        if let Some((kind, typed)) = &mut self.entry {
+            match kind {
+                EntryKind::Page => {
+                    let room = 7usize.saturating_sub(typed.len());
+                    typed.extend(text.chars().filter(char::is_ascii_digit).take(room));
+                }
+                EntryKind::Search => typed.extend(text.chars().filter(|ch| !ch.is_control())),
+            }
+            return Effect::Redraw;
+        }
+        let Some(editor) = &mut self.editor else {
+            return Effect::None;
+        };
+        editor.text.extend(text.chars().filter(|ch| !ch.is_control()));
+        Effect::Redraw
+    }
+
+    /// Insert a line break into the note.
+    pub fn insert_newline(&mut self) -> Effect {
+        let Some(editor) = &mut self.editor else {
+            return Effect::None;
+        };
+        editor.text.push('\n');
+        Effect::Redraw
+    }
+
+    pub fn backspace(&mut self) -> Effect {
+        if let Some((_, typed)) = &mut self.entry {
+            typed.pop();
+            return Effect::Redraw;
+        }
+        let Some(editor) = &mut self.editor else {
+            return Effect::None;
+        };
+        editor.text.pop();
+        Effect::Redraw
+    }
+
+    // ----- Pointer ---------------------------------------------------------
+    //
+    // The window is the page and, when the side panel is docked, the
+    // panel to its left. These entry points take what belongs to the
+    // panel (and to its edge, which can be dragged) and hand the rest to
+    // the page, in the page's own coordinates.
+
+    /// The x of the side panel's right edge, if the panel is open.
+    fn sidebar_edge(&self) -> Option<f32> {
+        if self.help.is_some() || self.editor.is_some() {
+            return None;
+        }
+        let open = self.drawer.as_ref().or(self.docked.as_ref())?;
+        Some(open.sidebar.width())
+    }
+
+    /// Whether a point is on the edge of the side panel (the pointer
+    /// then shows that the edge can be dragged).
+    pub fn on_sidebar_edge(&self, x: f32) -> bool {
+        self.resizing || self.sidebar_edge().is_some_and(|edge| (x - edge).abs() <= 5.0 * self.scale)
+    }
+
+    /// Primary button pressed.
+    pub fn press(&mut self, x: f32, y: f32) -> Effect {
+        if self.on_sidebar_edge(x) {
+            self.resizing = true;
+            return Effect::None;
+        }
+        let dock = self.dock();
+        self.press_in_dock = dock > 0.0 && x < dock;
+        if self.press_in_dock {
+            return Effect::None;
+        }
+        self.press_page(x - dock, y)
+    }
+
+    /// Pointer moved with the button held.
+    pub fn pointer_moved(&mut self, x: f32, y: f32) -> Effect {
+        if self.resizing {
+            // The panel is as wide as the pointer is far from the left.
+            let most = (self.window.0 as f32 * 0.6 / self.scale).max(sidebar::MIN_WIDTH);
+            self.preferences.sidebar_width = (x / self.scale).clamp(sidebar::MIN_WIDTH, most);
+            self.apply_dock();
+            return Effect::Redraw;
+        }
+        if self.press_in_dock {
+            return Effect::None;
+        }
+        self.drag_page(x - self.dock(), y)
+    }
+
+    /// Primary button released.
+    pub fn release(&mut self, x: f32, y: f32) -> Effect {
+        if std::mem::take(&mut self.resizing) {
+            return Effect::Redraw;
+        }
+        if std::mem::take(&mut self.press_in_dock) {
+            return self.click_in_dock(x, y);
+        }
+        self.release_page(x - self.dock(), y)
+    }
+
+    /// A click on the docked panel: a tab, a row to go to, the pin.
+    fn click_in_dock(&mut self, x: f32, y: f32) -> Effect {
+        let Some(drawer) = &mut self.docked else {
+            return Effect::None;
+        };
+        match drawer.sidebar.hit(x, y) {
+            Hit::Tab(tab) => self.open_drawer(tab, None),
+            Hit::Row(row) => {
+                drawer.sidebar.select(row);
+                let tab = drawer.sidebar.tab();
+                // Go there; the panel stays.
+                self.drawer = self.docked.take();
+                self.open_selected();
+                self.follow_session();
+                self.open_drawer(tab, None);
+            }
+            Hit::Pin => self.toggle_pin(),
+            _ => return Effect::None,
+        }
+        Effect::Redraw
+    }
+
+    /// Pointer moved, no button held.
+    pub fn hover(&mut self, x: f32, y: f32) -> Effect {
+        self.pointer = (x, y);
+        let dock = self.dock();
+        let over_panel = dock > 0.0 && x < dock;
+        let panel = self
+            .docked
+            .as_mut()
+            .is_some_and(|drawer| drawer.sidebar.hover(if over_panel { x } else { f32::MAX }, y));
+        // Over the panel, the page is told the pointer has left it.
+        let page = if over_panel { self.hover_page(-1.0, -1.0) } else { self.hover_page(x - dock, y) };
+        if panel {
+            Effect::Redraw
+        } else {
+            page
+        }
+    }
+
+    /// Whether the pointer is over something clickable.
+    pub fn is_clickable(&self, x: f32, y: f32) -> bool {
+        let dock = self.dock();
+        match &self.docked {
+            Some(drawer) if x < dock => {
+                matches!(drawer.sidebar.hit(x, y), Hit::Tab(_) | Hit::Row(_) | Hit::Pin)
+            }
+            _ => self.clickable_page(x - dock, y),
+        }
+    }
+
+    /// Primary button pressed.
+    fn press_page(&mut self, x: f32, y: f32) -> Effect {
+        self.press = Some((x, y));
+        self.dragging = false;
+        // A press on the page dismisses the bar shown at start-up.
+        let dismissed = !self.bar.contains(y) && self.drawer.is_none() && self.bar.hide();
+        self.selecting = false;
+        let aside = self.covered() || self.bar.contains(y);
+        if let (Some(paged), Some(source), false) = (self.pages.as_mut(), self.session.book().pages(), aside)
+        {
+            // On text, a drag selects; beside it, it moves the page.
+            let had_selection = paged.clear_selection();
+            self.selecting = paged.begin_selection(source, x, y);
+            if had_selection {
+                return Effect::Redraw;
+            }
+        } else if !aside && self.pages.is_none() {
+            let had_selection = self.session.selection().is_some();
+            self.session.begin_selection(x, y);
+            if had_selection {
+                return Effect::Redraw;
+            }
+        }
+        if dismissed {
+            Effect::Redraw
+        } else {
+            Effect::None
+        }
+    }
+
+    /// Pointer moved. Extends the selection while the button is held.
+    fn drag_page(&mut self, x: f32, y: f32) -> Effect {
+        let Some((x0, y0)) = self.press else {
+            return Effect::None;
+        };
+        if self.covered() {
+            return Effect::None;
+        }
+        self.dragging |= (x - x0).abs().max((y - y0).abs()) >= DRAG_THRESHOLD;
+        if let (Some(paged), Some(source), true) =
+            (self.pages.as_mut(), self.session.book().pages(), self.dragging)
+        {
+            if self.selecting {
+                self.focused = None;
+                return if paged.extend_selection(source, x, y) { Effect::Redraw } else { Effect::None };
+            }
+            // Fixed pages are moved by dragging, like paper under a hand.
+            let moved = !self.bar.contains(y0) && paged.view.scroll_by(x0 - x, y0 - y);
+            self.press = Some((x, y));
+            if moved {
+                self.lead_session();
+                return Effect::Redraw;
+            }
+            return Effect::None;
+        }
+        if self.dragging && self.session.extend_selection(x, y) {
+            self.focused = None;
+            return Effect::Redraw;
+        }
+        Effect::None
+    }
+
+    /// Primary button released: ends a selection drag, or is a click.
+    fn release_page(&mut self, x: f32, y: f32) -> Effect {
+        let pressed = self.press.take().is_some();
+        if !std::mem::take(&mut self.dragging) {
+            return if pressed { self.click(x, y) } else { Effect::None };
+        }
+        if self.pages.is_some() {
+            return self.selection_made();
+        }
+        self.notice =
+            self.session.selection().map(|_| "H highlight  ·  M highlight with a note  ·  Esc cancel".into());
+        Effect::Redraw
+    }
+
+    /// Text on a fixed page has just been selected: offer what can be
+    /// done with it, and let the middle mouse button paste it elsewhere.
+    fn selection_made(&mut self) -> Effect {
+        let text = match (self.pages.as_mut(), self.session.book().pages()) {
+            (Some(paged), Some(source)) => paged.selected_text(source),
+            _ => None,
+        };
+        let Some(text) = text else {
+            return Effect::None;
+        };
+        clipboard::copy(&text, clipboard::Selection::Primary);
+        self.notice = Some("H highlight  ·  M highlight with a note  ·  Ctrl+C copy  ·  Esc cancel".into());
+        Effect::Redraw
+    }
+
+    /// A click on a fixed page: a link, a highlight, a word (clicked
+    /// twice), or an edge of the view to turn the page.
+    fn click_on_page(&mut self, x: f32, y: f32) -> Effect {
+        let now = Instant::now();
+        let double = self.last_click.is_some_and(|(at, x0, y0)| {
+            now.duration_since(at) < DOUBLE_CLICK && (x - x0).abs().max((y - y0).abs()) < DRAG_THRESHOLD
+        });
+        self.last_click = Some((now, x, y));
+        let highlights = self.page_highlights(&Theme::LIGHT);
+        let (Some(paged), Some(source)) = (self.pages.as_mut(), self.session.book().pages()) else {
+            return Effect::None;
+        };
+        let had_selection = paged.clear_selection();
+        match paged.link_at(source, x, y) {
+            Some(PageAim::Page(page)) => {
+                let target = source.locator(page);
+                self.session.go_to_locator(target);
+                return Effect::Redraw;
+            }
+            // Never opened automatically: the reader stays offline.
+            Some(PageAim::Url(url)) => {
+                self.notice = Some(format!("External link: {url}"));
+                return Effect::Redraw;
+            }
+            None => {}
+        }
+        if double && paged.select_word(source, x, y) {
+            return self.selection_made();
+        }
+        let was_focused = self.focused.take().is_some();
+        let hit = paged.char_at(source, x, y).and_then(|(page, at)| {
+            let on =
+                |(_, s, _): &&(AnnotationId, Stretch, Color)| s.page == page && (s.from..s.to).contains(&at);
+            highlights.iter().find(on).map(|(id, ..)| *id)
+        });
+        if hit.is_some() || was_focused || had_selection {
+            self.focused = hit;
+            return Effect::Redraw;
+        }
+        // Tap zones: the outer thirds of the view turn the page.
+        let third = canvas_third(&paged.view, x);
+        if third == 0 {
+            return Effect::None;
+        }
+        paged.view.step(third > 0, true);
+        self.lead_session();
+        Effect::Redraw
+    }
+
+    fn click(&mut self, x: f32, y: f32) -> Effect {
+        let effect = self.click_at(x, y);
+        self.follow_session();
+        effect
+    }
+
+    fn click_at(&mut self, x: f32, y: f32) -> Effect {
+        self.notice = None;
+        if self.editor.is_some() {
+            return Effect::None;
+        }
+        if self.help.take().is_some() {
+            return Effect::Redraw;
+        }
+        if let Some(drawer) = &mut self.drawer {
+            match drawer.sidebar.hit(x, y) {
+                Hit::Tab(tab) => self.open_drawer(tab, None),
+                Hit::Row(row) => {
+                    drawer.sidebar.select(row);
+                    self.open_selected();
+                }
+                Hit::Pin => self.toggle_pin(),
+                Hit::Background | Hit::Edge => return Effect::None,
+                Hit::Outside => self.close_sidebar(),
+            }
+            return Effect::Redraw;
+        }
+        if let Some(menu) = self.menu.take() {
+            // A click on a choice makes it; anywhere else closes the menu.
+            return match menu.hit(x, y) {
+                MenuHit::Item(item) => menu.command(item).map_or(Effect::Redraw, |command| self.run(command)),
+                MenuHit::Inside => {
+                    self.menu = Some(menu);
+                    Effect::None
+                }
+                MenuHit::Outside => Effect::Redraw,
+            };
+        }
+        if let Some(at) = self.progress.pointed() {
+            // A click on the progress line goes to that place; "back"
+            // returns from it.
+            match (&self.pages, self.session.book().pages()) {
+                (Some(paged), Some(source)) => {
+                    let count = paged.view.page_count();
+                    let page = ((at * count as f32) as usize).min(count.saturating_sub(1));
+                    let target = source.locator(page);
+                    self.session.go_to_locator(target);
+                }
+                _ => drop(self.session.go_to_fraction(at)),
+            }
+            self.focused = None;
+            return Effect::Redraw;
+        }
+        if self.bar.contains(y) {
+            return match self.bar.button_at(x, y) {
+                Some(button) => self.run(button.command()),
+                None => Effect::None,
+            };
+        }
+        if self.pages.is_some() {
+            return self.click_on_page(x, y);
+        }
+        self.session.clear_selection();
+        let was_focused = self.focused.take().is_some();
+        match self.session.activate(x, y) {
+            Activation::Navigated => {}
+            // Never opened automatically: the reader stays offline.
+            Activation::External(url) => self.notice = Some(format!("External link: {url}")),
+            Activation::Nothing => {
+                if let Some(annotation) = self.session.annotation_at(x, y) {
+                    self.focused = Some(annotation.id);
+                } else if !was_focused {
+                    // Tap zones: outer thirds of the view turn the page.
+                    let third = self.view_width() / 3.0;
+                    if x < third {
+                        self.session.prev_page();
+                    } else if x > 2.0 * third {
+                        self.session.next_page();
+                    } else {
+                        return Effect::None;
+                    }
+                }
+            }
+        }
+        Effect::Redraw
+    }
+
+    /// The wheel (or a two-finger swipe) moved by `notches`, positive
+    /// towards the end of the book; fractions come from touchpads and
+    /// high-resolution wheels.
+    ///
+    /// One page in view scrolls by lines, a few per notch, and lists move
+    /// a row per notch. With two pages in view a full notch turns the
+    /// page, and what is left of a faster spin or swipe is dropped: a
+    /// spread is too big a step to follow the wheel one-to-one.
+    pub fn wheel(&mut self, notches: f32, now: Instant) -> Effect {
+        let wheel = &mut self.wheel;
+        // A new gesture starts after a pause or a change of direction.
+        let stale = wheel.last_event.is_some_and(|last| now.duration_since(last) > WHEEL_GESTURE_GAP);
+        if stale || wheel.pending * notches < 0.0 {
+            wheel.pending = 0.0;
+        }
+        wheel.last_event = Some(now);
+        wheel.pending += notches;
+        let dock = if self.docked.is_some() { self.preferences.sidebar_width * self.scale } else { 0.0 };
+        if let Some(drawer) = self.docked.as_mut().filter(|_| self.pointer.0 < dock) {
+            let rows = wheel.pending.trunc();
+            wheel.pending -= rows;
+            drawer.sidebar.scroll_by((rows * WHEEL_LINES) as isize);
+            return if rows != 0.0 { Effect::Redraw } else { Effect::None };
+        }
+
+        let forward = wheel.pending > 0.0;
+        let (down, up) = (Command::LineDown, Command::LineUp);
+        if self.drawer.is_some() || self.help.is_some() {
+            let rows = wheel.pending.abs().floor();
+            wheel.pending -= rows.copysign(wheel.pending);
+            let mut effect = Effect::None;
+            for _ in 0..rows.min(WHEEL_MAX_ROWS) as usize {
+                effect = self.execute(if forward { down } else { up });
+            }
+            return effect;
+        }
+        let scrolling = |paged: &&mut Paged| paged.view.arrangement().zoom != Zoom::FitPage;
+        if let Some(view) = self.pages.as_mut().filter(scrolling).map(|paged| &mut paged.view) {
+            // Fixed pages follow the wheel smoothly.
+            let distance = wheel.pending * WHEEL_LINES * 48.0 * self.scale;
+            wheel.pending = 0.0;
+            let moved = view.scroll_by(0.0, distance);
+            let hidden = self.bar.hide();
+            self.notice = None;
+            self.lead_session();
+            return if moved || hidden { Effect::Redraw } else { Effect::None };
+        }
+        if self.pages.is_none() && self.session.pages_shown() == 1 {
+            let notches = wheel.pending.abs().floor();
+            if notches < 1.0 {
+                return Effect::None;
+            }
+            wheel.pending -= notches.copysign(wheel.pending);
+            let lines = (notches.min(WHEEL_MAX_ROWS) * WHEEL_LINES) as i32;
+            self.bar.hide();
+            self.notice = None;
+            self.turn(|session| session.scroll_lines(if forward { lines } else { -lines }));
+            return Effect::Redraw;
+        }
+        let rested = wheel.last_turn.is_none_or(|last| now.duration_since(last) >= WHEEL_PAGE_INTERVAL);
+        if wheel.pending.abs() < 1.0 || !rested {
+            // Movement during the rest after a turn does not add up to
+            // the next one.
+            if !rested {
+                wheel.pending = 0.0;
+            }
+            return Effect::None;
+        }
+        wheel.pending = 0.0;
+        wheel.last_turn = Some(now);
+        self.execute(if forward { down } else { up })
+    }
+
+    /// The wheel moved with Ctrl held: zoom fixed pages.
+    pub fn zoom_wheel(&mut self, notches: f32) -> Effect {
+        let Some(view) = self.pages.as_mut().filter(|_| notches != 0.0).map(|paged| &mut paged.view) else {
+            return Effect::None;
+        };
+        view.zoom_by(1.1f32.powf(-notches.clamp(-4.0, 4.0)));
+        self.preferences.zoom = view.arrangement().zoom;
+        self.notice = Some(format!("Zoom {:.0}%", view.zoom_factor() * 100.0));
+        self.lead_session();
+        Effect::Redraw
+    }
+
+    /// Whether the pointer is over something clickable.
+    fn clickable_page(&self, x: f32, y: f32) -> bool {
+        if self.editor.is_some() || self.help.is_some() {
+            return false;
+        }
+        match &self.drawer {
+            Some(drawer) => matches!(drawer.sidebar.hit(x, y), Hit::Tab(_) | Hit::Row(_) | Hit::Pin),
+            None if self.menu.as_ref().is_some_and(|menu| matches!(menu.hit(x, y), MenuHit::Item(_))) => true,
+            None if self.progress.pointed().is_some() => true,
+            None if self.bar.contains(y) => self.bar.button_at(x, y).is_some(),
+            None => match (&self.pages, self.session.book().pages()) {
+                (Some(paged), Some(source)) => paged.link_at(source, x, y).is_some(),
+                _ => self.session.link_at(x, y).is_some() || self.session.annotation_at(x, y).is_some(),
+            },
+        }
+    }
+
+    /// The pointer moved with no button held: the top bar comes and goes,
+    /// and what is under the pointer lights up. Asks for a redraw only
+    /// when something visibly changed, so moving the mouse over the page
+    /// costs nothing.
+    fn hover_page(&mut self, x: f32, y: f32) -> Effect {
+        if self.editor.is_some() || self.help.is_some() {
+            return Effect::None;
+        }
+        let changed = match &mut self.drawer {
+            Some(drawer) => drawer.sidebar.hover(x, y),
+            // Both are told, so that each can step back for the other.
+            None => {
+                let over_menu = self.menu.as_mut().is_some_and(|menu| menu.hover(x, y));
+                over_menu | self.bar.pointer(x, y, Instant::now()) | self.progress.pointer(x, y)
+            }
+        };
+        if changed {
+            Effect::Redraw
+        } else {
+            Effect::None
+        }
+    }
+
+    /// The pointer left the window.
+    pub fn pointer_left(&mut self) -> Effect {
+        let hovering = self.drawer.as_mut().is_some_and(|drawer| drawer.sidebar.hover(f32::MAX, 0.0));
+        if self.bar.hide() | self.progress.leave() || hovering {
+            Effect::Redraw
+        } else {
+            Effect::None
+        }
+    }
+
+    /// When the view will next change by itself (the page number in
+    /// the corner going away), if it will.
+    pub fn next_wake(&self) -> Option<Instant> {
+        // The page number in the corner going away; a button's name
+        // coming up.
+        match (self.indicator.1, self.bar.tooltip_due()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// Use a quiet moment: draw the page that will be wanted next.
+    /// `true` if something was done (and more may be left to do).
+    pub fn idle(&mut self) -> bool {
+        if self.covered() {
+            return false;
+        }
+        let theme = self.session.settings().theme;
+        match (&mut self.pages, self.session.book().pages()) {
+            (Some(paged), Some(source)) => paged.view.draw_ahead(source, &theme),
+            _ => false,
+        }
+    }
+
+    /// Show the top bar until the pointer or a key dismisses it.
+    pub fn show_bar(&mut self) {
+        self.bar.show();
+    }
+
+    /// Whether the sidebar, the help screen or the note editor is over the page.
+    fn covered(&self) -> bool {
+        self.drawer.is_some() || self.editor.is_some() || self.help.is_some()
+    }
+
+    fn view_width(&self) -> f32 {
+        let area = self.session.text_area();
+        area.x * 2.0 + area.w
+    }
+
+    // ----- Painting --------------------------------------------------------
+
+    pub fn paint(&mut self, canvas: &mut Canvas<'_>) {
+        let dock = self.dock();
+        if dock <= 0.0 || self.help.is_some() {
+            return self.paint_page(canvas);
+        }
+        // The page is drawn into a buffer of its own size and set to
+        // the right of the panel.
+        let (width, height) = self.session.size();
+        let mut scratch = std::mem::take(&mut self.scratch);
+        scratch.resize(width as usize * height as usize, 0);
+        if let Some(mut page) = Canvas::new(&mut scratch, width, height) {
+            self.paint_page(&mut page);
+        }
+        canvas.blit(&scratch, width, dock as i32, 0);
+        self.scratch = scratch;
+        let theme = self.session.settings().theme;
+        let fonts = Rc::clone(&self.fonts);
+        if let Some(drawer) = &mut self.docked {
+            drawer.sidebar.draw(canvas, &*fonts, &theme, self.scale, dock, true);
+        }
+    }
+
+    fn paint_page(&mut self, canvas: &mut Canvas<'_>) {
+        let theme = self.session.settings().theme;
+        let fonts = Rc::clone(&self.fonts);
+        if let Some(scroll) = &mut self.help {
+            draw_help(canvas, &*fonts, &theme, self.scale, HELP, scroll);
+            return;
+        }
+        let (width, height) = (canvas.width() as f32, canvas.height() as f32);
+        let prompt = self.prompt();
+        let highlights: Vec<(Stretch, Color)> =
+            self.page_highlights(&theme).into_iter().map(|(_, stretch, color)| (stretch, color)).collect();
+        // What the bar's worded buttons say, and how far the reader is.
+        let mut page_words: Option<(String,)> = None;
+        let progress;
+        let pointed = self.progress.pointed();
+        let pointed_title = pointed.and_then(|at| self.progress.title_at(at)).map(str::to_owned);
+        let column = match (&mut self.pages, self.session.book().pages()) {
+            (Some(paged), Some(source)) => {
+                paged.view.paint(canvas, source, &theme);
+                paged.paint_marks(canvas, source, &theme, &highlights);
+                let view = &paged.view;
+                let in_view = view.pages_in_view();
+                let pages = if in_view.0 == in_view.1 {
+                    format!("{} / {}", in_view.0 + 1, view.page_count())
+                } else {
+                    format!("{}–{} / {}", in_view.0 + 1, in_view.1 + 1, view.page_count())
+                };
+                // After a page turn its number shows in the corner for
+                // a moment; it is always on the bar.
+                let now = Instant::now();
+                if self.indicator.0 != Some(in_view) {
+                    let first_look = self.indicator.0.is_none();
+                    self.indicator = (Some(in_view), (!first_look).then(|| now + INDICATOR_TIME));
+                }
+                if self.indicator.1.is_some_and(|until| now >= until) {
+                    self.indicator.1 = None;
+                }
+                page_words = Some((pages.clone(),));
+                progress = (in_view.1 + 1) as f32 / view.page_count().max(1) as f32;
+                // Pointing at the progress line says what is there.
+                let pointing = pointed.map(|at| {
+                    let page = ((at * view.page_count() as f32) as usize).min(view.page_count() - 1) + 1;
+                    format!("{}   page {page}", pointed_title.clone().unwrap_or_default())
+                });
+                // The pages have the whole window. A status line is laid
+                // over them only when there is something to say.
+                let searching = self.search_status.clone();
+                if self.notice.is_some() || prompt.is_some() || pointing.is_some() || searching.is_some() {
+                    let right = format!("{pages}  ·  {:.0}%", view.zoom_factor() * 100.0);
+                    let left = prompt
+                        .clone()
+                        .or(pointing)
+                        .or_else(|| self.notice.clone())
+                        .or(searching)
+                        .unwrap_or_default();
+                    // Above the progress line, raised or not.
+                    let strip = (26.0 * self.scale).round();
+                    let lift = if pointed.is_some() { 14.0 * self.scale } else { 4.0 * self.scale };
+                    let height = height - lift.round();
+                    canvas.fill_rect(0, (height - strip) as i32, width as u32, strip as u32, surface(&theme));
+                    let column = (12.0 * self.scale, width - 24.0 * self.scale);
+                    let baseline = height - strip * 0.32;
+                    draw_status(canvas, &*fonts, &theme, self.scale, column, baseline, &left, &right);
+                } else if self.indicator.1.is_some() && !self.bar.is_shown() {
+                    let px = 12.5 * self.scale;
+                    let (w, h) =
+                        (fonts.text_width(UI_FONT, px, &pages) + 16.0 * self.scale, 22.0 * self.scale);
+                    let (x, y) = (width - w - 10.0 * self.scale, height - h - 10.0 * self.scale);
+                    let round = 6.0 * self.scale;
+                    fill_shape(canvas, (x, y), (w, h), surface(&theme), |px, py| {
+                        in_rounded_rect(px, py, (0.0, 0.0, w, h), round)
+                    });
+                    let baseline = y + h * 0.7;
+                    draw_text(
+                        canvas,
+                        &*fonts,
+                        UI_FONT,
+                        px,
+                        x + 8.0 * self.scale,
+                        baseline,
+                        &pages,
+                        theme.muted,
+                    );
+                }
+                // Sheets over the pages keep a little off the window's edge.
+                (12.0 * self.scale, width - 24.0 * self.scale)
+            }
+            _ => {
+                self.session.paint(canvas);
+                let area = self.session.text_area();
+                let info = self.session.page_info();
+                let pages = match info.shown {
+                    2 => format!("{}–{}", info.page + 1, info.page + 2),
+                    _ => (info.page + 1).to_string(),
+                };
+                let right = format!("{pages} / {}  ·  {:.0}%", info.page_count, info.progress * 100.0);
+                progress = info.progress;
+                let pointing = pointed
+                    .map(|at| format!("{}   {:.0}%", pointed_title.clone().unwrap_or_default(), at * 100.0));
+                let left = prompt
+                    .clone()
+                    .or(pointing)
+                    .or_else(|| self.notice.clone())
+                    .or_else(|| self.search_status.clone())
+                    .unwrap_or_else(|| self.section_title());
+                let baseline = height - self.session.settings().margin_bottom * 0.42;
+                draw_status(canvas, &*fonts, &theme, self.scale, (area.x, area.w), baseline, &left, &right);
+                (area.x, area.w)
+            }
+        };
+        // A ribbon at the top of the page marks a bookmarked page.
+        let bookmarked = self.session.bookmark_in_view().is_some();
+        if bookmarked {
+            let (w, h) = (11.0 * self.scale, 24.0 * self.scale);
+            let corner = ((column.0 + column.1 - w - 4.0 * self.scale).round(), 0.0);
+            fill_shape(canvas, corner, (w, h), theme.link, |x, y| {
+                in_ribbon(x, y, (0.0, -1.0, w, h), 5.0 * self.scale)
+            });
+        }
+
+        // The note card: being edited, or shown for the focused highlight.
+        let shown = self.editor.as_ref().map(|editor| editor.id).or(self.focused);
+        if let Some(annotation) = shown.and_then(|id| self.session.annotations().get(id)) {
+            let editing = self.editor.as_ref().map(|editor| editor.text.as_str());
+            let sheet = Sheet {
+                accent: theme.highlights[annotation.color.index()],
+                quote: &annotation.quote,
+                body: editing.unwrap_or(&annotation.note),
+                editing: editing.is_some(),
+                hint: match editing {
+                    Some(_) => "Enter save  ·  Shift+Enter new line  ·  Esc cancel",
+                    None => "M note  ·  H colour  ·  Del remove  ·  Esc close",
+                },
+            };
+            draw_sheet(canvas, &*fonts, &theme, self.scale, column, &sheet);
+        }
+
+        match &mut self.drawer {
+            Some(drawer) => {
+                let width = (self.preferences.sidebar_width * self.scale).round();
+                drawer.sidebar.draw(canvas, &*fonts, &theme, self.scale, width, false);
+            }
+            None => {
+                self.progress.draw(canvas, &theme, self.scale, progress);
+                let title = self.title();
+                let place = page_words
+                    .as_ref()
+                    .map_or_else(|| format!("{:.0}%", progress * 100.0), |(pages,)| pages.clone());
+                let state = BarState { title: &title, place: &place, bookmarked };
+                if self.menu.is_some() {
+                    self.bar.hold_tooltip();
+                }
+                self.bar.draw(canvas, &*fonts, &theme, self.scale, &state, Instant::now());
+                if let Some(menu) = &mut self.menu {
+                    menu.draw(canvas, &*fonts, &theme, self.scale);
+                }
+            }
+        }
+    }
+
+    /// Title of the contents entry being read, or of the book.
+    fn section_title(&self) -> String {
+        let mut title = None;
+        if let Some(current) = self.session.current_toc_index() {
+            let mut index = 0;
+            TocEntry::walk(self.session.toc(), &mut |_, entry| {
+                if index == current {
+                    title = Some(entry.title.clone());
+                }
+                index += 1;
+            });
+        }
+        title.unwrap_or_else(|| self.title())
+    }
+}
+
+/// Which third of the view a point is in: -1 the left, 1 the right,
+/// 0 the middle.
+fn canvas_third(view: &PageView, x: f32) -> i32 {
+    let third = view.width() / 3.0;
+    if x < third {
+        -1
+    } else if x > 2.0 * third {
+        1
+    } else {
+        0
+    }
+}
+
+/// Where the book's chapters and parts begin, for the progress line:
+/// the first two levels of its table of contents.
+fn chapter_marks(session: &Session) -> Vec<Mark> {
+    let pages = session.book().pages();
+    let mut marks = Vec::new();
+    TocEntry::walk(session.toc(), &mut |depth, entry| {
+        let at = match pages {
+            // Fixed pages: the page the entry leads to ("page-12").
+            Some(source) => {
+                let named = entry.target.anchor.as_deref().and_then(|anchor| anchor.strip_prefix("page-"));
+                let page = named.and_then(|number| number.parse::<usize>().ok()).map_or_else(
+                    || source.page_at(&Locator::chapter_start(entry.target.chapter)),
+                    |n| n.saturating_sub(1),
+                );
+                page as f32 / source.page_count().max(1) as f32
+            }
+            None => session.chapter_fraction(entry.target.chapter),
+        };
+        marks.push(Mark { at, depth, title: entry.title.clone() });
+    });
+    marks
+}
