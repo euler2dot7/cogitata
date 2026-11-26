@@ -171,6 +171,16 @@ pub struct PageView {
     /// bottom - for pages on the left and on the right of a book (even
     /// and odd counted from 0), as measured for trimming.
     margins: [[f32; 4]; 2],
+    /// The emptiest each kind of page was found to be so far, and the
+    /// pages still to look at. Looking at a page means drawing it, so
+    /// only the page in view is looked at before it is shown; the rest
+    /// are looked at in quiet moments ([`PageView::measure_more`]).
+    found: [[f32; 4]; 2],
+    to_measure: Vec<usize>,
+    /// Margins decided after the pages were shown, and the page that
+    /// was in view then. They are taken up once another page is in
+    /// view: the page being read does not jump under the reader's eyes.
+    pending: Option<([[f32; 4]; 2], usize)>,
     rows: Vec<Row>,
     /// The strip's whole height and greatest width.
     extent: (f32, f32),
@@ -203,6 +213,9 @@ impl PageView {
             scale,
             view: (view.0 as f32, view.1 as f32),
             margins: [[0.0; 4]; 2],
+            found: [[1.0; 4]; 2],
+            to_measure: Vec::new(),
+            pending: None,
             rows: Vec::new(),
             extent: (0.0, 0.0),
             top: 0.0,
@@ -476,33 +489,88 @@ impl PageView {
     /// Left and right pages are measured apart (their margins mirror
     /// each other), a few of each, and all pages of a kind are then
     /// trimmed alike: the text stays put from page to page.
+    ///
+    /// Only the page in view is measured now; the others wait for
+    /// [`PageView::measure_more`], so that a book opens without first
+    /// drawing half a dozen pages nobody is looking at.
     fn measure_margins(&mut self, source: &dyn PageSource) {
         let from = self.current_page();
-        let mut margins = [[1.0f32; 4]; 2];
-        for page in (from..self.sizes.len()).take(MARGIN_SAMPLES * 2) {
-            let (width, height) = self.sizes[page];
-            let sample =
-                (MARGIN_SAMPLE_WIDTH, (MARGIN_SAMPLE_WIDTH as f32 * height / width).round().max(1.0) as u32);
-            let Some(pixels) = source.draw_page(page, sample.0, sample.1) else { continue };
-            if let Some(empty) = empty_margins(&pixels, sample.0 as usize) {
-                let kind = &mut margins[page % 2];
-                *kind = std::array::from_fn(|side| kind[side].min(empty[side]));
+        self.found = [[1.0; 4]; 2];
+        self.pending = None;
+        self.to_measure = (from..self.sizes.len()).take(MARGIN_SAMPLES * 2).rev().collect();
+        if let Some(page) = self.to_measure.pop() {
+            self.measure_page(source, page);
+        }
+        self.settle_margins();
+    }
+
+    /// Measure one more of the pages that trimming is decided on.
+    /// Returns whether the pages are to be trimmed otherwise. That is
+    /// done when another page comes into view ([`PageView::paint`]);
+    /// the place in the book is kept.
+    pub fn measure_more(&mut self, source: &dyn PageSource) -> bool {
+        if !self.arrangement.trim {
+            self.to_measure.clear();
+            self.pending = None;
+        }
+        let Some(page) = self.to_measure.pop() else { return false };
+        self.measure_page(source, page);
+        let shown = self.pending.map_or(self.margins, |(margins, _)| margins);
+        let margins = self.settled(self.found);
+        let changed = margins != shown;
+        if changed {
+            let at = self.pending.map_or_else(|| self.current_page(), |(_, at)| at);
+            self.pending = Some((margins, at));
+        }
+        changed
+    }
+
+    /// Take up margins decided in the meantime, once the page they were
+    /// decided on is no longer the one in view.
+    fn take_up_margins(&mut self) {
+        if let Some((margins, at)) = self.pending {
+            if self.current_page() != at {
+                self.pending = None;
+                self.margins = margins;
+                self.lay_out();
             }
         }
+    }
+
+    /// Whether some pages are still to be measured for trimming.
+    pub fn measuring(&self) -> bool {
+        !self.to_measure.is_empty()
+    }
+
+    fn measure_page(&mut self, source: &dyn PageSource, page: usize) {
+        let (width, height) = self.sizes[page];
+        let sample =
+            (MARGIN_SAMPLE_WIDTH, (MARGIN_SAMPLE_WIDTH as f32 * height / width).round().max(1.0) as u32);
+        let Some(pixels) = source.draw_page(page, sample.0, sample.1) else { return };
+        if let Some(empty) = empty_margins(&pixels, sample.0 as usize) {
+            let kind = &mut self.found[page % 2];
+            *kind = std::array::from_fn(|side| kind[side].min(empty[side]));
+        }
+    }
+
+    /// The margins to trim, from what was found so far.
+    fn settle_margins(&mut self) {
+        self.margins = self.settled(self.found);
+    }
+
+    fn settled(&self, margins: [[f32; 4]; 2]) -> [[f32; 4]; 2] {
         // A kind of page with nothing found on it borrows the other's
         // (mirrored); with nothing found at all there is nothing to trim.
         let found = |kind: &[f32; 4]| kind[0] < 1.0;
         let mirrored = |kind: [f32; 4]| [kind[2], kind[1], kind[0], kind[3]];
-        self.margins = match (found(&margins[0]), found(&margins[1])) {
+        let margins = match (found(&margins[0]), found(&margins[1])) {
             (true, true) => margins,
             (true, false) => [margins[0], mirrored(margins[0])],
             (false, true) => [mirrored(margins[1]), margins[1]],
-            (false, false) => [[0.0; 4]; 2],
+            (false, false) => return [[0.0; 4]; 2],
         };
-        if self.margins != [[0.0; 4]; 2] {
-            // Keep a sliver, so that text does not touch the edge.
-            self.margins = self.margins.map(|kind| kind.map(|share| (share - KEPT_MARGIN).max(0.0)));
-        }
+        // Keep a sliver, so that text does not touch the edge.
+        margins.map(|kind| kind.map(|share| (share - KEPT_MARGIN).max(0.0)))
     }
 
     // ----- Moving ----------------------------------------------------------
@@ -596,6 +664,7 @@ impl PageView {
     }
 
     pub fn paint(&mut self, canvas: &mut Canvas<'_>, source: &dyn PageSource, theme: &Theme) {
+        self.take_up_margins();
         canvas.clear(theme.background);
         self.paints += 1;
         for frame in self.visible() {
@@ -846,6 +915,78 @@ mod tests {
         assert_eq!(pages.visible()[0].origin, (pages.visible()[0].x, pages.visible()[0].y));
         // Nothing printed: nothing to trim.
         assert_eq!(empty_margins(&[255; 8 * 4 * 3], 8), None);
+    }
+
+    /// Pages whose print is narrower on every other page.
+    struct Uneven;
+
+    impl PageSource for Uneven {
+        fn page_count(&self) -> usize {
+            10
+        }
+        fn page_size(&self, _: usize) -> Option<(f32, f32)> {
+            Some((600.0, 800.0))
+        }
+        fn draw_page(&self, page: usize, width: u32, height: u32) -> Option<Vec<u8>> {
+            let (width, height) = (width as usize, height as usize);
+            let inset = if page == 2 { 8 } else { 4 };
+            let mut pixels = vec![255u8; width * height * 3];
+            for row in height / 4..height * 3 / 4 {
+                for column in width / inset..width - width / inset {
+                    pixels[(row * width + column) * 3..][..3].fill(0);
+                }
+            }
+            Some(pixels)
+        }
+        fn locator(&self, page: usize) -> Locator {
+            Locator::chapter_start(page)
+        }
+        fn page_at(&self, locator: &Locator) -> usize {
+            locator.chapter
+        }
+    }
+
+    #[test]
+    fn only_the_page_in_view_is_measured_before_it_is_shown() {
+        let (book, mut pages) = view(Zoom::FitPage, PageMode::One, (600, 400));
+        pages.set_trim(true, &book);
+        assert_eq!(book.draws.get(), 1, "one page drawn to open the book");
+        assert!(pages.measuring());
+        // The rest, one at a time, in quiet moments: the same pages, so
+        // the same margins, and nothing to show again.
+        let mut more = 0;
+        while pages.measuring() {
+            assert!(!pages.measure_more(&book));
+            more += 1;
+        }
+        assert_eq!(more, MARGIN_SAMPLES * 2 - 1);
+        assert!(!pages.measure_more(&book), "nothing left");
+
+        // A page with wider print found later: the trim gives way to it,
+        // and the reader stays where they were.
+        // Fitted to the width, so that wider print shows as a smaller scale.
+        let arrangement =
+            Arrangement { zoom: Zoom::FitWidth, mode: PageMode::One, trim: false, cover: false };
+        let mut pages = PageView::new(&Uneven, arrangement, (600, 400), 1.0);
+        pages.go_to_page(0);
+        pages.set_trim(true, &Uneven);
+        let narrow = pages.visible()[0].scale;
+        assert!(!pages.measure_more(&Uneven), "page 1: as page 0");
+        assert!(pages.measure_more(&Uneven), "page 2 is wider");
+        // Not while page 0 is in view: it does not jump.
+        let mut pixels = vec![0u32; 600 * 400];
+        let mut canvas = Canvas::new(&mut pixels, 600, 400).unwrap();
+        pages.paint(&mut canvas, &Uneven, &Theme::LIGHT);
+        assert_eq!(pages.visible()[0].scale, narrow);
+        // Another page comes with the new margins: the next left page
+        // is trimmed less.
+        pages.go_to_page(2);
+        pages.paint(&mut canvas, &Uneven, &Theme::LIGHT);
+        assert!(pages.visible()[0].scale < narrow);
+        assert_eq!(pages.current_page(), 2);
+        // Trimming switched off: nothing more is measured.
+        pages.set_trim(false, &Uneven);
+        assert!(!pages.measure_more(&Uneven) && !pages.measuring());
     }
 
     #[test]

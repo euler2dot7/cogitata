@@ -163,6 +163,11 @@ impl<F: FnMut(&Reader)> ApplicationHandler for App<F> {
         // A quiet moment is used to draw the next page ahead; while
         // there is such work, do not sleep.
         if self.graphics.is_some() && self.reader.idle() {
+            if self.reader.take_repaint() {
+                if let Some(graphics) = &self.graphics {
+                    graphics.window.request_redraw();
+                }
+            }
             event_loop.set_control_flow(ControlFlow::Poll);
             return;
         }

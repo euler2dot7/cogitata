@@ -146,6 +146,8 @@ struct NoteEditor {
 }
 
 pub struct Reader {
+    /// Quiet-moment work changed the screen: it is to be painted again.
+    repaint: bool,
     session: Session,
     fonts: Rc<dyn FontBackend>,
     preferences: Preferences,
@@ -232,6 +234,7 @@ impl Reader {
         });
         let progress = ProgressLine::new(chapter_marks(&session));
         Self {
+            repaint: false,
             text_search: None,
             search_status: None,
             menu: None,
@@ -1667,10 +1670,23 @@ impl Reader {
             return false;
         }
         let theme = self.session.settings().theme;
-        match (&mut self.pages, self.session.book().pages()) {
-            (Some(paged), Some(source)) => paged.view.draw_ahead(source, &theme),
-            _ => false,
+        let (Some(paged), Some(source)) = (&mut self.pages, self.session.book().pages()) else {
+            return false;
+        };
+        // First finish deciding how the pages are trimmed: a page drawn
+        // ahead before that might have to be drawn again.
+        if paged.view.measuring() {
+            if paged.view.measure_more(source) {
+                self.repaint = true;
+            }
+            return true;
         }
+        paged.view.draw_ahead(source, &theme)
+    }
+
+    /// Whether quiet-moment work changed what is on screen, once.
+    pub fn take_repaint(&mut self) -> bool {
+        std::mem::take(&mut self.repaint)
     }
 
     /// Show the top bar until the pointer or a key dismisses it.
