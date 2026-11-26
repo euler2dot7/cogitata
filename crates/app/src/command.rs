@@ -76,11 +76,15 @@ pub enum Command {
 
 /// The command for a typed character, for the bindings that are about the
 /// character rather than the key: `?` sits on different keys in different
-/// layouts (Shift+/ in the US, Shift+' in Italy, Shift+7 in Russia).
+/// layouts (Shift+/ in the US, Shift+' in Italy, Shift+7 in Russia), and
+/// so do `+` and `-` (in Italy and Germany `+` is the key that is `]` in
+/// the US, and `-` the one that is `/`).
 pub fn command_for_text(text: &str) -> Option<Command> {
     match text {
         "?" => Some(Command::Help),
         "/" => Some(Command::Search),
+        "+" => Some(Command::FontLarger),
+        "-" => Some(Command::FontSmaller),
         _ => None,
     }
 }
@@ -220,4 +224,34 @@ pub fn command_for(key: KeyCode, shift: bool) -> Option<Command> {
         KeyCode::KeyQ => Quit,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a key press does: the character it types decides before the
+    /// key that typed it, as the window has it.
+    fn pressed(key: KeyCode, shift: bool, text: &str) -> Option<Command> {
+        command_for_text(text).or_else(|| command_for(key, shift))
+    }
+
+    #[test]
+    fn plus_and_minus_are_the_characters_wherever_their_keys_are() {
+        // A US keyboard: `-`, and `+` with Shift on the key of `=`.
+        assert_eq!(pressed(KeyCode::Minus, false, "-"), Some(Command::FontSmaller));
+        assert_eq!(pressed(KeyCode::Equal, true, "+"), Some(Command::FontLarger));
+        assert_eq!(pressed(KeyCode::Equal, false, "="), Some(Command::FontLarger));
+        assert_eq!(pressed(KeyCode::BracketRight, false, "]"), Some(Command::NextChapter));
+        assert_eq!(pressed(KeyCode::Slash, false, "/"), Some(Command::Search));
+        // An Italian or German one: `+` is where `]` is in the US, `-`
+        // where `/` is.
+        assert_eq!(pressed(KeyCode::BracketRight, false, "+"), Some(Command::FontLarger));
+        assert_eq!(pressed(KeyCode::Slash, false, "-"), Some(Command::FontSmaller));
+        // A Russian one types other letters on the same keys: the keys
+        // still count.
+        assert_eq!(pressed(KeyCode::KeyQ, false, "\u{439}"), Some(Command::Quit));
+        assert_eq!(pressed(KeyCode::Minus, false, "-"), Some(Command::FontSmaller));
+        assert_eq!(pressed(KeyCode::NumpadAdd, false, "+"), Some(Command::FontLarger));
+    }
 }
