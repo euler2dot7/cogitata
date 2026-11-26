@@ -149,7 +149,6 @@ impl Document {
     /// The layers of a page, the pictures put together only as finely as
     /// a page `width` pixels wide needs (`usize::MAX`: in full).
     pub fn layers(&self, page: usize, width: usize) -> Option<Layers> {
-        let full = self.info(page).map_or(1, |info| info.width as usize).max(1);
         let chunks = self.chunks(page)?;
         let named = |name: &'static [u8; 4]| chunks.iter().filter(move |chunk| &chunk.name == name);
         let mask =
@@ -159,10 +158,10 @@ impl Document {
             let mut parts = named(name);
             let mut picture = Wavelet::new(&parts.next()?.data)?;
             parts.for_each(|chunk| picture.add(&chunk.data));
-            // The picture covers the page at its own resolution: as many
-            // of its pixels are needed as the page will have across.
-            let needed = (width.min(full) as u64 * picture.width() as u64).div_ceil(full as u64);
-            Some(picture.pixmap_reduced(picture.reduction_for(needed as usize)))
+            // The picture covers the page, whatever its own resolution:
+            // as many of its pixels are needed across as the page will
+            // have, if it has that many.
+            Some(picture.pixmap_reduced(picture.reduction_for(width)))
         };
         let foreground = match (picture(b"FG44"), named(b"FGbz").next()) {
             (Some(picture), _) => Foreground::Picture(picture),
@@ -267,5 +266,32 @@ mod tests {
         let layers = document.layers(0, usize::MAX).unwrap();
         assert!(layers.mask.is_none() && layers.background.is_none());
         assert!(Document::new(Source::Memory(b"not a djvu file at all".to_vec())).is_none());
+    }
+
+    #[test]
+    fn a_picture_is_put_together_as_finely_as_the_page_is_shown() {
+        // A page 3000 pixels wide whose background picture is, as usual,
+        // coarser than the page: 1024 across.
+        let chunks: [(&[u8; 4], &[u8]); 2] = [
+            (b"INFO", &[0x0b, 0xb8, 0x08, 0xca, 26, 0, 0x2c, 0x01, 22, 1]),
+            (b"BG44", &[0, 0, 0x81, 2, 0x04, 0, 0x03, 0, 0]),
+        ];
+        let mut body = b"DJVU".to_vec();
+        for (name, data) in chunks {
+            body.extend(name);
+            body.extend((data.len() as u32).to_be_bytes());
+            body.extend(data);
+            body.extend(&[0][..data.len() % 2]);
+        }
+        let mut file = b"AT&TFORM".to_vec();
+        file.extend((body.len() as u32).to_be_bytes());
+        file.extend(body);
+        let document = Document::new(Source::Memory(file)).unwrap();
+        let across = |width| document.layers(0, width).unwrap().background.unwrap().width;
+        // Shown 900 wide, all 1024 of it are needed: half would be 512,
+        // stretched. It is the width shown that counts, not that width
+        // scaled down once more by how coarse the picture is.
+        assert_eq!((across(usize::MAX), across(3000), across(900)), (1024, 1024, 1024));
+        assert_eq!((across(512), across(400), across(256), across(10)), (512, 512, 256, 64));
     }
 }
