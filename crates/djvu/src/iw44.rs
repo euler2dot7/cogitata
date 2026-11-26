@@ -396,11 +396,6 @@ impl Wavelet {
         self.pixmap_reduced(1)
     }
 
-    /// Width in pixels, in full.
-    pub fn width(&self) -> usize {
-        self.width
-    }
-
     /// How many times smaller the picture can be made each way (a power
     /// of two) and still be at least `width` pixels wide: no more of it
     /// is put together than a page shown that wide needs.
