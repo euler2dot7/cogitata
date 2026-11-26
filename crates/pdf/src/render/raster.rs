@@ -425,13 +425,24 @@ impl Canvas {
 
     /// Paint through a coverage and the clip.
     pub fn paint(&mut self, coverage: &Coverage, paint: Paint, clip: &Clip) {
+        self.paint_at(coverage, (coverage.left as i64, coverage.top as i64), paint, clip);
+    }
+
+    /// Paint through a coverage laid with its top left corner at `at`,
+    /// which may be off the page (a glyph from the cache at the edge).
+    pub fn paint_at(&mut self, coverage: &Coverage, (at_x, at_y): (i64, i64), paint: Paint, clip: &Clip) {
         let opacity = (paint.opacity.clamp(0.0, 1.0) * 256.0) as u32;
-        let [left, top, right, bottom] = clip.bounds;
-        let (x0, x1) = (coverage.left.max(left), (coverage.left + coverage.width).min(right));
-        for y in coverage.top.max(top)..(coverage.top + coverage.height).min(bottom) {
-            let line = &coverage.alpha[(y - coverage.top) * coverage.width..][..coverage.width];
+        let [left, top, right, bottom] = clip.bounds.map(|edge| edge as i64);
+        let (x0, x1) = (at_x.max(left), (at_x + coverage.width as i64).min(right));
+        let (y0, y1) = (at_y.max(top), (at_y + coverage.height as i64).min(bottom));
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let (x0, x1) = (x0 as usize, x1 as usize);
+        for y in y0 as usize..y1 as usize {
+            let line = &coverage.alpha[(y as i64 - at_y) as usize * coverage.width..][..coverage.width];
             for x in x0..x1 {
-                let alpha = line[x - coverage.left];
+                let alpha = line[(x as i64 - at_x) as usize];
                 if alpha == 0 {
                     continue;
                 }

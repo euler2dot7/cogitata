@@ -10,6 +10,7 @@
 mod ccitt;
 mod cff;
 mod face;
+mod glyphs;
 mod outline;
 mod page;
 mod picture;
@@ -29,6 +30,8 @@ use crate::pages::PageRenderer;
 #[derive(Default)]
 pub struct Native {
     faces: face::Faces,
+    /// Glyphs drawn, kept from page to page.
+    glyphs: glyphs::Glyphs,
     jpeg: Option<Box<dyn JpegDecoder>>,
 }
 
@@ -88,6 +91,7 @@ impl PageRenderer for Native {
             file: job.file,
             fonts: job.fonts,
             faces: &self.faces,
+            glyphs: &self.glyphs,
             jpeg: self.jpeg.as_deref(),
             canvas: raster::Canvas::new(width, height),
         };

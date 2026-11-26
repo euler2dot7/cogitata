@@ -19,6 +19,7 @@ use crate::matrix::{self, apply, scale_of, then, Matrix, IDENTITY};
 use crate::object::{Dict, Lexer, Object, Token};
 
 use super::face::{Face, Faces};
+use super::glyphs::Glyphs;
 use super::picture::{JpegDecoder, Reader};
 use super::raster::{Blend, Canvas, Clip, Paint, Path};
 
@@ -109,6 +110,7 @@ pub(crate) struct Painter<'a> {
     pub file: &'a File,
     pub fonts: &'a Fonts,
     pub faces: &'a Faces,
+    pub glyphs: &'a Glyphs,
     pub jpeg: Option<&'a dyn JpegDecoder>,
     pub canvas: Canvas,
 }
@@ -368,6 +370,11 @@ impl Painter<'_> {
             then(&then(&glyph, text), &state.ctm)
         };
         let visible = !matches!(state.mode, 3 | 7);
+        // Text that is only filled - nearly all text - is laid down glyph
+        // by glyph from the cache; outlined or clipping text is drawn
+        // as one path, as before.
+        let cached = state.mode == 0 && state.fill.visible;
+        let paint = fill_paint(state);
         let mut outlines = Path::default();
         let mut decoded = String::new();
         let mut codes: Vec<(u32, f32, usize)> = Vec::new();
@@ -406,13 +413,21 @@ impl Painter<'_> {
                                 && *own > 0.0
                                 && (room / own - 1.0).abs() > 0.02
                         };
-                        match room.filter(misfit) {
+                        let m = match room.filter(misfit) {
                             Some((room, own)) => {
                                 let fitted =
                                     [f64::from((room / own).clamp(0.75, 1.3)), 0.0, 0.0, 1.0, 0.0, 0.0];
-                                outline.add_to(&mut outlines, &then(&fitted, &placed(text)));
+                                then(&fitted, &placed(text))
                             }
-                            None => outline.add_to(&mut outlines, &placed(text)),
+                            None => placed(text),
+                        };
+                        match self.glyphs.get(&outline, &m).filter(|_| cached) {
+                            Some((Some(drawn), (x, y))) => {
+                                let at = (x + drawn.left, y + drawn.top);
+                                self.canvas.paint_at(&drawn.coverage, at, paint, &state.clip);
+                            }
+                            Some((None, _)) => {}
+                            None => outline.add_to(&mut outlines, &m),
                         }
                     }
                 }
