@@ -239,7 +239,7 @@ pub struct Reader {
     /// What to call the book if it does not say itself: its file's name.
     fallback_title: String,
     progress: ProgressLine,
-    /// The arrows at the side edges that turn the page.
+    /// The bands at the side edges that turn the page.
     turner: PageTurner,
     /// The session's position the page view was last brought in line
     /// with (either may move; the other then follows).
@@ -1595,7 +1595,7 @@ impl Reader {
         Effect::None
     }
 
-    /// A click on one of the arrows at the side edges: the next page (or
+    /// A click on one of the bands at the side edges: the next page (or
     /// pair of pages), or the one before.
     fn turn_page(&mut self, forward: bool) -> Effect {
         self.focused = None;
@@ -2455,12 +2455,12 @@ mod tests {
         let mut reader = reader(sidebar::DEFAULT_WIDTH, false);
         paint(&mut reader);
         let (width, middle) = (WINDOW.0 as f32, WINDOW.1 as f32 / 2.0);
-        // A click near the edge, but not on the arrow it brings up,
-        // leaves the page where it is; so does one in the middle.
-        click_at(&mut reader, width - 30.0, 120.0);
+        // A click on the page, even near its edge, leaves the page where
+        // it is.
+        click_at(&mut reader, width - 90.0, 120.0);
         click_at(&mut reader, width / 2.0, middle);
         assert_eq!(page(&reader), 0);
-        assert!(!reader.is_clickable(width - 30.0, 120.0));
+        assert!(!reader.is_clickable(width - 90.0, 120.0));
         // On the arrow: forward, and again; the left one goes back.
         assert_eq!(reader.hover(width - 34.0, middle), Effect::Redraw);
         assert!(reader.is_clickable(width - 34.0, middle));
@@ -2479,7 +2479,7 @@ mod tests {
         paint(&mut reader);
         let dock = reader.dock();
         assert!(dock > 100.0);
-        assert!(!reader.is_clickable(dock + 34.0, middle), "no arrow until the pointer comes");
+        assert!(!reader.is_clickable(dock + 34.0, middle), "no band until the pointer comes");
         click_at(&mut reader, dock + 34.0, middle);
         assert_eq!(page(&reader), 0);
         click_at(&mut reader, width - 34.0, middle);
@@ -2493,7 +2493,7 @@ mod tests {
         paint(&mut reader);
         let (width, middle) = (WINDOW.0 as f32, WINDOW.1 as f32 / 2.0);
         let block = |reader: &Reader| reader.session.locator().position.block;
-        click_at(&mut reader, width - 30.0, 120.0);
+        click_at(&mut reader, width - 90.0, 120.0);
         click_at(&mut reader, 200.0, middle);
         assert_eq!(block(&reader), 0, "a click in the margin or on the text turns nothing");
         click_at(&mut reader, width - 34.0, middle);

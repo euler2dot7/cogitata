@@ -1,94 +1,99 @@
-//! The arrows at the left and right edges of the view, which turn the
+//! The bands at the left and right edges of the view, which turn the
 //! page.
 //!
-//! They are not there until the pointer comes near an edge: then that
-//! edge's arrow appears, and a click on it turns the page. A click
-//! anywhere else on the page turns nothing, so text can be clicked and
-//! selected right up to the margins without the page going away.
+//! They are not there until the pointer comes to an edge: then that
+//! edge shows a band the page can be seen through, with an arrow on it,
+//! and a click on the band turns the page. A click anywhere else on the
+//! page turns nothing, so text can be clicked and selected without the
+//! page going away.
 
 use cogitata_render::{Canvas, Theme};
 
 use crate::icons::fill_shape;
 
-/// The pointer brings an arrow up this close to a side edge (logical
-/// pixels, as all the sizes here).
-const REACH: f32 = 72.0;
-/// The arrow's round button: its radius, and how far its centre is from
-/// the edge.
-const RADIUS: f32 = 22.0;
-const INSET: f32 = 34.0;
-/// A click this far outside the button still counts as on it.
-const SLACK: f32 = 5.0;
+/// How wide a band is (logical pixels, as all the sizes here).
+const BAND: f32 = 56.0;
+/// How much of the page a band hides: most at the window's edge, fading
+/// to nothing at its inner side (out of 255).
+const SHADE: f32 = 70.0;
+/// The arrow's strength on the band, and its box.
+const ARROW: u8 = 170;
+const ARROW_BOX: f32 = 28.0;
 
 #[derive(Debug, Default)]
 pub struct PageTurner {
-    /// The arrow in view (`true`: the one that goes forward), and
-    /// whether the pointer is on it.
-    shown: Option<(bool, bool)>,
+    /// The band the pointer is on (`true`: the one that goes forward).
+    shown: Option<bool>,
     /// The view's size and scale at the last draw, for the pointer.
     view: (f32, f32),
     scale: f32,
 }
 
 impl PageTurner {
-    /// The pointer moved; `true` if the arrows look different now.
+    /// The pointer moved; `true` if the bands look different now.
     pub fn pointer(&mut self, x: f32, y: f32) -> bool {
         let (width, height) = self.view;
-        let reach = (REACH * self.scale).min(width / 4.0);
+        let band = self.band();
         let inside = width > 0.0 && (0.0..=width).contains(&x) && (0.0..=height).contains(&y);
-        let forward = match () {
+        let shown = match () {
             () if !inside => None,
-            () if x < reach => Some(false),
-            () if x > width - reach => Some(true),
+            () if x < band => Some(false),
+            () if x >= width - band => Some(true),
             () => None,
         };
-        let shown = forward.map(|forward| {
-            let (cx, cy) = self.centre(forward);
-            (forward, (x - cx).hypot(y - cy) <= (RADIUS + SLACK) * self.scale)
-        });
         std::mem::replace(&mut self.shown, shown) != shown
     }
 
     /// The pointer is elsewhere (off the page, or on something drawn
-    /// over it); `true` if an arrow went away.
+    /// over it); `true` if a band went away.
     pub fn leave(&mut self) -> bool {
         self.shown.take().is_some()
     }
 
     /// Which way a click would turn the page (`true`: forward), while
-    /// the pointer is on an arrow.
+    /// the pointer is on a band.
     pub fn aimed(&self) -> Option<bool> {
-        self.shown.filter(|(_, on)| *on).map(|(forward, _)| forward)
+        self.shown
     }
 
-    fn centre(&self, forward: bool) -> (f32, f32) {
-        let inset = INSET * self.scale;
-        (if forward { self.view.0 - inset } else { inset }, (self.view.1 / 2.0).round())
+    /// The width of a band in pixels: never so wide that the two leave
+    /// little of a narrow window between them.
+    fn band(&self) -> f32 {
+        (BAND * self.scale).min(self.view.0 / 5.0).round()
     }
 
-    /// Draw the arrow the pointer has brought up, if any.
+    /// Draw the band the pointer is on, if any.
     pub fn draw(&mut self, canvas: &mut Canvas<'_>, theme: &Theme, scale: f32) {
         (self.view, self.scale) = ((canvas.width() as f32, canvas.height() as f32), scale);
-        let Some((forward, on)) = self.shown else {
+        let Some(forward) = self.shown else {
             return;
         };
-        let (cx, cy) = self.centre(forward);
-        let radius = RADIUS * scale;
-        // A disc that stands out from the page whatever is under it,
-        // stronger under the pointer; on it, a chevron in the page's
-        // own colour.
-        let disc = theme.background.mix(theme.text, if on { 150 } else { 80 });
-        let corner = (cx - radius, cy - radius);
-        fill_shape(canvas, corner, (2.0 * radius, 2.0 * radius), disc, |x, y| {
-            (x - radius).hypot(y - radius) <= radius
-        });
+        let (width, height) = self.view;
+        let band = self.band();
+        let (columns, rows) = (band as usize, height as usize);
+        if columns == 0 || rows == 0 {
+            return;
+        }
+        // A shade in the colour of the text, through which the page
+        // shows: every row the same, strongest at the window's edge.
+        let row: Vec<u8> = (0..columns)
+            .map(|column| {
+                let inwards = if forward { columns - 1 - column } else { column };
+                (SHADE * (1.0 - inwards as f32 / columns as f32)) as u8
+            })
+            .collect();
+        let left = if forward { width - band } else { 0.0 };
+        let shade = row.repeat(rows);
+        canvas.blend_mask(left as i32, 0, columns as u32, rows as u32, &shade, theme.text);
+        // The arrow, half-way down: two strokes that meet at the point -
+        // mirrored in y, so one is enough, and in x to point back.
+        let size = ARROW_BOX * scale;
+        let corner = ((left + (band - size) / 2.0).round(), ((height - size) / 2.0).round());
         let direction = if forward { 1.0 } else { -1.0 };
-        fill_shape(canvas, corner, (2.0 * radius, 2.0 * radius), theme.background, |x, y| {
-            // Two strokes that meet at the point: mirrored in y, so one
-            // is enough, and in x for the arrow that goes back.
-            let (x, y) = ((x - radius) / scale * direction, ((y - radius) / scale).abs());
-            let (from, to) = ((4.0, 0.0), (-3.5, 8.0));
-            near_segment((x, y), from, to) <= 1.5
+        let arrow = theme.background.mix(theme.text, ARROW);
+        fill_shape(canvas, corner, (size, size), arrow, |x, y| {
+            let (x, y) = ((x - size / 2.0) / scale * direction, ((y - size / 2.0) / scale).abs());
+            near_segment((x, y), (4.5, 0.0), (-4.0, 10.0)) <= 1.4
         });
     }
 }
@@ -112,32 +117,33 @@ mod tests {
     }
 
     #[test]
-    fn an_arrow_comes_up_near_an_edge_and_only_a_click_on_it_turns() {
+    fn a_band_comes_up_at_an_edge_and_only_a_click_on_it_turns() {
         let mut turner = PageTurner::default();
         let background = Theme::LIGHT.background.to_pixel();
         // Nothing until the view's size is known, and nothing at rest.
         assert!(!turner.pointer(5.0, 150.0));
         assert!(drawn(&mut turner).iter().all(|pixel| *pixel == background));
-        // Near the right edge the arrow appears - but the pointer is
-        // not on it yet, so a click turns nothing.
+        // At the right edge, at any height: the band, and forward.
         assert!(turner.pointer(390.0, 20.0));
-        assert_eq!(turner.aimed(), None);
-        let pixels = drawn(&mut turner);
-        assert_ne!(pixels[140 * 400 + 366], background, "the disc, right of the middle");
-        assert_eq!(pixels[150 * 400 + 34], background, "no arrow on the other side");
-        // On the arrow: forward, and it looks different.
-        assert!(turner.pointer(366.0, 150.0));
         assert_eq!(turner.aimed(), Some(true));
-        assert_ne!(drawn(&mut turner)[140 * 400 + 366], pixels[140 * 400 + 366]);
-        assert!(!turner.pointer(367.0, 151.0), "nothing changed: nothing to redraw");
-        // The left edge goes back; the middle of the page has no arrow.
-        assert!(turner.pointer(34.0, 150.0));
+        let pixels = drawn(&mut turner);
+        let at = |x: usize, y: usize| pixels[y * 400 + x];
+        assert_ne!(at(398, 10), background, "shaded from top...");
+        assert_ne!(at(398, 295), background, "...to bottom");
+        assert_eq!((at(340, 10), at(5, 150)), (background, background), "and nowhere else");
+        // The page shows through: the shade is light, and fades inwards.
+        let red = |pixel: u32| (pixel >> 16) & 0xff;
+        assert!(red(background) - red(at(398, 10)) < 80);
+        assert!(red(at(398, 10)) < red(at(350, 10)));
+        assert!(!turner.pointer(380.0, 200.0), "nothing changed: nothing to redraw");
+        // The left edge goes back; the middle of the page has no band.
+        assert!(turner.pointer(20.0, 150.0));
         assert_eq!(turner.aimed(), Some(false));
         assert!(turner.pointer(200.0, 150.0));
         assert_eq!(turner.aimed(), None);
         assert!(drawn(&mut turner).iter().all(|pixel| *pixel == background));
-        // Leaving takes the arrow away, once.
-        turner.pointer(34.0, 150.0);
+        // Leaving takes the band away, once.
+        turner.pointer(20.0, 150.0);
         assert!(turner.leave() && !turner.leave());
     }
 
@@ -145,15 +151,15 @@ mod tests {
     fn the_arrows_point_away_from_each_other() {
         let mut turner = PageTurner::default();
         drawn(&mut turner);
-        let background = Theme::LIGHT.background.to_pixel();
-        // The chevron's point is in the page's colour, on the disc.
-        turner.pointer(366.0, 150.0);
-        let forward = drawn(&mut turner);
-        assert_eq!(forward[150 * 400 + 370], background, "the point, to the right");
-        assert_ne!(forward[150 * 400 + 362], background);
-        turner.pointer(34.0, 150.0);
-        let back = drawn(&mut turner);
-        assert_eq!(back[150 * 400 + 30], background, "the point, to the left");
-        assert_ne!(back[150 * 400 + 38], background);
+        // Darkest in the middle row of a band is the arrow's point.
+        let point = |pixels: &[u32], columns: std::ops::Range<usize>| {
+            columns.min_by_key(|x| pixels[150 * 400 + x] & 0xff).unwrap()
+        };
+        turner.pointer(380.0, 150.0);
+        let forward = point(&drawn(&mut turner), 344..400);
+        assert!((375..=378).contains(&forward), "{forward}: right of the band's middle");
+        turner.pointer(20.0, 150.0);
+        let back = point(&drawn(&mut turner), 0..56);
+        assert!((21..=25).contains(&back), "{back}: left of the band's middle");
     }
 }
