@@ -57,7 +57,9 @@ cargo build --release -p cogitata --no-default-features --features tui   # the t
 
 Mouse: move to the top edge for the bar (sidebar, bookmark, text size, theme, help); click links; click the left or right third of the page to turn pages; drag over text
 to select it - held at the top or bottom edge of the window, the text moves on and the
-selection with it, to the end of the chapter; click a highlight to see its note.
+selection with it, to the end of the chapter. What is selected can be pasted elsewhere
+with the middle mouse button, and Ctrl+C copies it (through `xclip`, `xsel` or, under
+Wayland, `wl-copy`). Click a highlight to see its note.
 
 Footnotes: click a reference to jump to its note; the note's number is then a link back to
 where you were (in any format, whether or not the book has back-links), and Backspace

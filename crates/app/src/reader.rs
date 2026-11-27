@@ -17,7 +17,7 @@ use cogitata_render::{draw_text, Canvas, Color, Theme};
 
 use crate::chrome::{draw_help, draw_sheet, draw_status, Sheet};
 use crate::chrome::{surface, UI_FONT};
-use crate::clipboard;
+use crate::clipboard::{self, Clipboard, SystemClipboard};
 use crate::command::{Command, HELP};
 use crate::icons::{fill_shape, in_ribbon, in_rounded_rect};
 use crate::menu::{Menu, MenuHit, MenuItem};
@@ -200,6 +200,8 @@ pub struct Reader {
     entry: Option<(EntryKind, String)>,
     /// The drag in progress selects text (rather than moving the page).
     selecting: bool,
+    /// Where copied text goes.
+    clipboard: Box<dyn Clipboard>,
     /// Where the pointer is while a selection is dragged, in the page's
     /// own coordinates, and whether that is past an edge of the view.
     drag_at: (f32, f32),
@@ -278,6 +280,7 @@ impl Reader {
             pages,
             entry: None,
             selecting: false,
+            clipboard: Box::new(SystemClipboard),
             drag_at: (0.0, 0.0),
             edge: None,
             last_click: None,
@@ -317,6 +320,22 @@ impl Reader {
     /// Text for the window's title bar.
     /// The name to use for a book that carries none (a PDF without a
     /// title): its file's name, tidied.
+    /// Copy to somewhere other than the system's clipboards.
+    #[cfg(test)]
+    fn set_clipboard(&mut self, clipboard: Box<dyn Clipboard>) {
+        self.clipboard = clipboard;
+    }
+
+    /// Copy text for pasting with Ctrl+V, and say how that went; with
+    /// no text, say what to do first.
+    fn copy(&mut self, text: Option<String>) {
+        self.notice = Some(match text {
+            Some(text) if self.clipboard.copy(&text, clipboard::Selection::Clipboard) => "Copied".into(),
+            Some(_) => "Could not copy: install wl-clipboard or xclip".into(),
+            None => "Select text with the mouse first".into(),
+        });
+    }
+
     pub fn set_fallback_title(&mut self, title: String) {
         self.fallback_title = title;
     }
@@ -665,11 +684,7 @@ impl Reader {
             (Command::Copy, _) => {
                 let focused = self.focused.and_then(|id| self.session.annotations().get(id));
                 let text = paged.selected_text(source).or_else(|| focused.map(|a| a.quote.clone()));
-                self.notice = Some(match text {
-                    Some(text) if clipboard::copy(&text, clipboard::Selection::Clipboard) => "Copied".into(),
-                    Some(_) => "Could not copy: install wl-clipboard or xclip".into(),
-                    None => "Select text with the mouse first".into(),
-                });
+                self.copy(text);
                 return Some(Effect::Redraw);
             }
             _ => return None,
@@ -927,7 +942,12 @@ impl Reader {
             }
             Command::Trim | Command::Cover => self.notice = Some("That is for PDF pages".into()),
             Command::Search => self.entry = Some((EntryKind::Search, String::new())),
-            Command::Copy => self.notice = Some("Copying works in PDF pages for now".into()),
+            Command::Copy => {
+                // What is selected, or the highlight in focus.
+                let focused = self.focused.and_then(|id| self.session.annotations().get(id));
+                let text = self.session.selected_text().or_else(|| focused.map(|a| a.quote.clone()));
+                self.copy(text);
+            }
             Command::Help => self.help = Some(0),
             Command::Fullscreen => return Effect::ToggleFullscreen,
             Command::Quit => return Effect::Quit,
@@ -1504,8 +1524,13 @@ impl Reader {
         if self.pages.is_some() {
             return self.selection_made();
         }
+        // What was selected is what the middle mouse button pastes.
+        let selected = self.session.selected_text();
+        if let Some(text) = &selected {
+            self.clipboard.copy(text, clipboard::Selection::Primary);
+        }
         self.notice =
-            self.session.selection().map(|_| "H highlight  ·  M highlight with a note  ·  Esc cancel".into());
+            selected.map(|_| "H highlight  ·  M highlight with a note  ·  Ctrl+C copy  ·  Esc cancel".into());
         Effect::Redraw
     }
 
@@ -1519,7 +1544,7 @@ impl Reader {
         let Some(text) = text else {
             return Effect::None;
         };
-        clipboard::copy(&text, clipboard::Selection::Primary);
+        self.clipboard.copy(&text, clipboard::Selection::Primary);
         self.notice = Some("H highlight  ·  M highlight with a note  ·  Ctrl+C copy  ·  Esc cancel".into());
         Effect::Redraw
     }
@@ -2414,5 +2439,56 @@ mod tests {
         hold(&mut reader, &mut now, area.x + 60.0, WINDOW.1 as f32 - 2.0, 400);
         assert_eq!(reader.next_wake(), None, "nothing more to move to");
         assert!(reader.session.selected_text().unwrap().ends_with("Paragraph 299."));
+    }
+
+    /// Remembers what was copied, and where to.
+    #[derive(Default)]
+    struct Copies(Rc<std::cell::RefCell<Vec<(clipboard::Selection, String)>>>);
+
+    impl Clipboard for Copies {
+        fn copy(&self, text: &str, selection: clipboard::Selection) -> bool {
+            self.0.borrow_mut().push((selection, text.to_owned()));
+            true
+        }
+    }
+
+    #[test]
+    fn selected_text_can_be_pasted_elsewhere() {
+        use clipboard::Selection::{Clipboard as ForPasting, Primary};
+        // A book of text, and one of fixed pages: in both, what is
+        // selected with the mouse is what the middle button pastes, and
+        // Ctrl+C copies it.
+        let prose =
+            reader_of(Box::new(Prose(Metadata::default())), Zoom::FitPage, PageMode::One, 320.0, false);
+        let sheets = reader_of(Box::new(Sheets::new(40)), Zoom::FitPage, PageMode::One, 320.0, false);
+        for (mut reader, expected) in [(prose, "Paragraph 0."), (sheets, "page 1 line 0")] {
+            let copies = Copies::default();
+            let copied = Rc::clone(&copies.0);
+            reader.set_clipboard(Box::new(copies));
+            paint(&mut reader);
+            // Nothing selected: nothing to copy, and that is said.
+            reader.execute(Command::Copy);
+            assert!(copied.borrow().is_empty());
+            assert_eq!(reader.notice.as_deref(), Some("Select text with the mouse first"));
+            // Drag over the first line, wherever it is in this book.
+            let (x, y) = match reader.pages.as_ref() {
+                Some(paged) => {
+                    let frame = paged.view.visible()[0];
+                    (frame.origin.0 + 51.0 * frame.scale, frame.origin.1 + 110.0 * frame.scale)
+                }
+                None => (reader.session.text_area().x + 2.0, reader.session.text_area().y + 12.0),
+            };
+            reader.press(x, y);
+            reader.pointer_moved(x + 60.0, y);
+            reader.pointer_moved(x + 500.0, y);
+            reader.release(x + 500.0, y);
+            let primary: Vec<String> =
+                copied.borrow().iter().filter(|copy| copy.0 == Primary).map(|copy| copy.1.clone()).collect();
+            assert_eq!(primary, [expected], "what the middle button pastes");
+            assert!(reader.notice.as_deref().is_some_and(|notice| notice.contains("Ctrl+C copy")));
+            reader.execute(Command::Copy);
+            assert_eq!(copied.borrow().last(), Some(&(ForPasting, expected.to_owned())));
+            assert_eq!(reader.notice.as_deref(), Some("Copied"));
+        }
     }
 }
