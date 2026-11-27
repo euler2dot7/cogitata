@@ -405,6 +405,31 @@ fn scrolls_by_lines_and_pages_follow_from_there() {
 }
 
 #[test]
+fn a_page_turned_after_scrolling_turns_back_to_the_same_text() {
+    // Five one-line paragraphs per page, twelve in the chapter.
+    let mut s = open(None);
+    assert!(s.scroll_lines(1));
+    assert_eq!(top(&s), 1);
+    // On a page and back: the line scrolled to is at the top again,
+    // not the start of one of the chapter's own pages.
+    assert!(s.next_page());
+    assert_eq!(top(&s), 6);
+    assert!(s.prev_page());
+    assert_eq!(top(&s), 1);
+    // The same over two pages.
+    assert!(s.next_page() && s.next_page());
+    assert_eq!(top(&s), 11);
+    assert!(s.prev_page() && s.prev_page());
+    assert_eq!(top(&s), 1);
+    // Back from the scrolled line itself there is only what was left
+    // above it: the chapter's own first page.
+    assert!(s.prev_page());
+    assert_eq!((at(&s), top(&s)), ((0, 0), 0));
+    assert!(s.next_page());
+    assert_eq!(top(&s), 5, "and its own pages go on from there");
+}
+
+#[test]
 fn line_scrolling_crosses_chapters_and_stops_at_the_ends() {
     let mut s = open(None);
     assert!(!s.scroll_lines(-1), "the start of the book");

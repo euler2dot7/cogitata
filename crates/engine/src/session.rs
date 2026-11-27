@@ -359,6 +359,18 @@ impl Session {
         // whatever was left over. Go back to the chapter's own pages
         // first: if that puts the current line in the middle of a page,
         // that page is the one to show - it has the text above the line.
+        //
+        // Further down, though, the pages are counted from that line,
+        // and each has the one before it right above: turning back
+        // from there returns to exactly what was shown, up to the line
+        // that was scrolled to.
+        let below_the_line = self
+            .break_at
+            .is_some_and(|line| self.layout.pages.get(self.page).is_some_and(|page| page.start > line));
+        if below_the_line {
+            self.show_page(self.page.saturating_sub(self.pages_shown()));
+            return true;
+        }
         if self.break_at.take().is_some() {
             self.layout();
             let page = self.layout.page_at(self.anchor);
