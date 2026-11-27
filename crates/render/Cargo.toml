@@ -12,12 +12,13 @@ cogitata-layout.workspace = true
 image = { workspace = true, optional = true }
 zune-jpeg = { workspace = true, optional = true }
 jpeg-decoder = { workspace = true, optional = true }
+cogitata-jpeg = { workspace = true, optional = true }
 
 [features]
 # Decoding the pictures of a book (JPEG, PNG, GIF, WebP) and writing
 # compressed PNG files. A program that only draws text can do without.
 default = ["images"]
-images = ["dep:image", "dep:zune-jpeg", "dep:jpeg-decoder"]
+images = ["dep:image", "dep:zune-jpeg", "dep:jpeg-decoder", "dep:cogitata-jpeg"]
 
 [lints]
 workspace = true

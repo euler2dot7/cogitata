@@ -294,6 +294,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cogitata-jpeg"
+version = "0.1.0"
+dependencies = [
+ "image",
+]
+
+[[package]]
 name = "cogitata-layout"
 version = "0.1.0"
 dependencies = [
@@ -323,6 +330,7 @@ name = "cogitata-render"
 version = "0.1.0"
 dependencies = [
  "cogitata-fonts",
+ "cogitata-jpeg",
  "cogitata-layout",
  "cogitata-model",
  "image",

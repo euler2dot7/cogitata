@@ -169,7 +169,8 @@ others through a few traits, so any part can be replaced or reused on its own.
 | `fonts` | `FontMetrics` and `GlyphSource` traits; system fonts with caches and fallback | `ab_glyph` |
 | `layout` | Line breaking, justification, pagination, hit testing | model, fonts (traits only) |
 | `hyphen` | Syllable-rule hyphenation | layout (trait only) |
-| `render` | Painting pages, text and images into a pixel buffer | model, fonts, layout, `image` |
+| `jpeg` | Baseline JPEG photographs decoded straight to a half, a quarter or an eighth of their size: headers, bits and codes, blocks, the scan, colour | nothing |
+| `render` | Painting pages, text and images into a pixel buffer | model, fonts, layout, jpeg, `image` |
 | `annotations` | Highlights and notes: data, collection, storage | model |
 | `bundled-fonts` | The typeface inside the program (Noto Serif: Latin, Greek, Cyrillic) as a `FontLocator` | fonts |
 | `fb2` | `BookSource` for FictionBook 2 (`.fb2`, `.fb2.zip`, `.fbz`), read in a stream: byte source, transcoding, cutting into pieces, sections to chapters, pictures on demand | model, zip, markup |

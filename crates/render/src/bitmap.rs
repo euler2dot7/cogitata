@@ -87,9 +87,22 @@ pub fn decode_jpeg(encoded: &[u8]) -> Option<(u32, u32, u8, Vec<u8>)> {
 /// several times faster than decoding it whole and averaging it down.
 /// Grey and colour photographs only; those of four inks, and any that
 /// would not be made smaller, are decoded whole ([`decode_jpeg`]).
+///
+/// Three decoders share the work, each doing what it does best (as
+/// measured on some 1500 photographs and scans): files of the ordinary
+/// kind (baseline) are decoded small by `cogitata-jpeg`, on one thread;
+/// progressive ones, and large ordinary ones wanted at half their size
+/// (where its helper threads pay), by `jpeg-decoder`; and whatever is
+/// decoded whole by `zune-jpeg`.
 #[cfg(feature = "images")]
 pub fn decode_jpeg_at_least(encoded: &[u8], width: u32, height: u32) -> Option<(u32, u32, u8, Vec<u8>)> {
     use jpeg_decoder::{Decoder, PixelFormat};
+
+    if !large_at_half_size(encoded, width, height) {
+        if let Some(small) = cogitata_jpeg::decode_at_least(encoded, width, height) {
+            return Some((small.width, small.height, small.channels, small.data));
+        }
+    }
 
     let mut decoder = Decoder::new(encoded);
     let whole = || decode_jpeg(encoded);
@@ -113,6 +126,20 @@ pub fn decode_jpeg_at_least(encoded: &[u8], width: u32, height: u32) -> Option<(
         channels as u8,
         pixels,
     ))
+}
+
+/// Pictures of at least this many pixels count as large.
+#[cfg(feature = "images")]
+const LARGE_JPEG_PIXELS: u64 = 1_000_000;
+
+/// Whether a JPEG file is a large picture that, to be at least `width`
+/// x `height`, can be made no smaller than half its size.
+#[cfg(feature = "images")]
+fn large_at_half_size(encoded: &[u8], width: u32, height: u32) -> bool {
+    cogitata_jpeg::size(encoded).is_some_and(|(full_width, full_height)| {
+        let quarter_will_do = full_width.div_ceil(4) >= width && full_height.div_ceil(4) >= height;
+        !quarter_will_do && u64::from(full_width) * u64::from(full_height) >= LARGE_JPEG_PIXELS
+    })
 }
 
 /// Read only the dimensions of an encoded image (cheap: header only).
@@ -249,5 +276,61 @@ mod tests {
         // Cut short, or not 8 bits per channel: not read.
         assert_eq!(decode_size(&file[..file.len() - 1]), None);
         assert_eq!(decode_size(b"P6 1 1 65535 \0\0\0\0\0\0"), None);
+    }
+}
+
+#[cfg(all(test, feature = "images"))]
+mod jpeg_tests {
+    use super::*;
+
+    /// A JPEG file of a picture of bands of colour, `width` x `height`.
+    fn jpeg(width: u32, height: u32) -> Vec<u8> {
+        let picture = image::RgbImage::from_fn(width, height, |x, y| {
+            image::Rgb([
+                (x * 255 / width) as u8,
+                (y * 255 / height) as u8,
+                ((x / 40 + y / 40) % 2 * 200) as u8,
+            ])
+        });
+        let mut file = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, 85).encode_image(&picture).unwrap();
+        file
+    }
+
+    #[test]
+    fn a_photograph_is_made_small_as_it_is_decoded_whichever_decoder_does_it() {
+        // A small picture, and one of more than a million pixels: for
+        // the second, wanted at half its size, another decoder is used
+        // than for the rest. Either way the size is the one asked for,
+        // and the picture the same as the whole one made smaller.
+        for (width, height) in [(400u32, 300u32), (1280, 900)] {
+            let file = jpeg(width, height);
+            let (full_width, full_height, channels, whole) = decode_jpeg(&file).unwrap();
+            assert_eq!((full_width, full_height, channels), (width, height, 3));
+            assert_eq!(large_at_half_size(&file, width / 2, height / 2), width * height >= 1_000_000);
+            assert!(!large_at_half_size(&file, width / 4, height / 4), "a quarter will do");
+            for by in [2u32, 4, 8] {
+                let (w, h, c, small) = decode_jpeg_at_least(&file, width / by, height / by).unwrap();
+                assert_eq!((w, h, c), (width.div_ceil(by), height.div_ceil(by), 3), "1/{by} of {width}");
+                // Against the whole picture, at the middle of each block.
+                let mut apart = 0u64;
+                for y in 0..h {
+                    for x in 0..w {
+                        let at = (((y * by + by / 2).min(height - 1) * width
+                            + (x * by + by / 2).min(width - 1))
+                            * 3) as usize;
+                        let here = ((y * w + x) * 3) as usize;
+                        apart +=
+                            (0..3).map(|i| u64::from(small[here + i].abs_diff(whole[at + i]))).sum::<u64>();
+                    }
+                }
+                let mean = apart as f64 / small.len() as f64;
+                assert!(mean < 6.0, "1/{by} of {width} x {height}: {mean} apart on average");
+            }
+            // Wanted larger than half: decoded whole.
+            assert_eq!(decode_jpeg_at_least(&file, width - 1, height - 1).unwrap().0, width);
+        }
+        assert!(decode_jpeg_at_least(b"not a jpeg", 10, 10).is_none());
+        assert!(!large_at_half_size(b"not a jpeg", 10, 10));
     }
 }

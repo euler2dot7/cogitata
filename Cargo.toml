@@ -17,6 +17,7 @@ cogitata-fb2 = { path = "crates/fb2" }
 cogitata-pdf = { path = "crates/pdf" }
 cogitata-djvu = { path = "crates/djvu" }
 cogitata-annotations = { path = "crates/annotations" }
+cogitata-jpeg = { path = "crates/jpeg" }
 # Their defaults (font files, picture decoding) are asked for by the crates
 # that need them, so that a terminal-only build goes without.
 cogitata-fonts = { path = "crates/fonts", default-features = false }
@@ -36,7 +37,10 @@ zune-jpeg = "0.5"
 # A second JPEG decoder, for one thing zune-jpeg cannot do: decode a
 # photograph at a half, a quarter or an eighth of its size (from the
 # coarse coefficients alone), which a page shown small needs and which
-# is several times faster. Without threads.
+# is several times faster. Baseline files - nearly all there are in
+# PDFs - are decoded that way by this project's own cogitata-jpeg; this
+# one is left with the progressive ones. Without its thread pool (it
+# still starts a thread for each component of each picture).
 jpeg-decoder = { version = "0.3", default-features = false }
 winit = "0.30"
 softbuffer = "0.4"
