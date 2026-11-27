@@ -463,20 +463,27 @@ fn write_row(out: &mut Vec<u8>, changes: &[usize], columns: usize, black_is_1: b
     let row = &mut out[start..];
     for pair in changes.chunks(2) {
         let (from, to) = (pair[0].min(columns), pair.get(1).copied().unwrap_or(columns).min(columns));
-        // The ends of a run bit by bit, the bytes between them whole.
-        let mut x = from;
-        while x < to {
-            if x % 8 == 0 && x + 8 <= to {
-                row[x / 8] = if black_is_1 { 0xff } else { 0x00 };
-                x += 8;
-                continue;
-            }
+        if from >= to {
+            continue;
+        }
+        // The two ends of a run are parts of bytes, set through a mask;
+        // the bytes between them are black whole.
+        let (first, last) = (from / 8, (to - 1) / 8);
+        let head = 0xffu8 >> (from % 8);
+        let tail = 0xffu8 << (7 - (to - 1) % 8);
+        let mut blacken = |byte: usize, mask: u8| {
             if black_is_1 {
-                row[x / 8] |= 0x80 >> (x % 8);
+                row[byte] |= mask;
             } else {
-                row[x / 8] &= !(0x80 >> (x % 8));
+                row[byte] &= !mask;
             }
-            x += 1;
+        };
+        if first == last {
+            blacken(first, head & tail);
+        } else {
+            blacken(first, head);
+            blacken(last, tail);
+            row[first + 1..last].fill(if black_is_1 { 0xff } else { 0x00 });
         }
     }
 }
@@ -491,6 +498,33 @@ mod tests {
         bits.chunks(8)
             .map(|byte| byte.iter().enumerate().fold(0, |value, (i, bit)| value | bit << (7 - i)))
             .collect()
+    }
+
+    #[test]
+    fn runs_are_written_the_same_whole_bytes_or_parts_of_them() {
+        // Every run in a row of 40 pixels, against setting it bit by bit.
+        for black_is_1 in [false, true] {
+            for from in 0..40 {
+                for to in from..=40 {
+                    let mut row = Vec::new();
+                    write_row(&mut row, &[from, to], 40, black_is_1);
+                    let mut expected = vec![if black_is_1 { 0x00u8 } else { 0xff }; 5];
+                    for x in from..to {
+                        if black_is_1 {
+                            expected[x / 8] |= 0x80 >> (x % 8);
+                        } else {
+                            expected[x / 8] &= !(0x80 >> (x % 8));
+                        }
+                    }
+                    assert_eq!(row, expected, "{from}..{to}");
+                }
+            }
+        }
+        // Several runs, the last open to the end of the row; changes
+        // past the end count as the end.
+        let mut row = Vec::new();
+        write_row(&mut row, &[1, 3, 9, 99, 100], 20, true);
+        assert_eq!(row, [0b0110_0000, 0b0111_1111, 0b1111_0000]);
     }
 
     #[test]

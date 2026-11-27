@@ -324,6 +324,12 @@ impl Clip {
         Self { bounds: [0, 0, width, height], page_width: width, mask: None }
     }
 
+    /// Whether the clip is no more than its bounds: every pixel within
+    /// them may be painted in full.
+    pub fn is_rectangle(&self) -> bool {
+        self.mask.is_none()
+    }
+
     /// How much of a pixel may be painted: 0 nothing, 255 all.
     pub fn at(&self, x: usize, y: usize) -> u8 {
         let [left, top, right, bottom] = self.bounds;

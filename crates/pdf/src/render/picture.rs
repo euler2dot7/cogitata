@@ -9,7 +9,7 @@ use crate::matrix::{apply, invert, Matrix};
 use crate::object::{Dict, Object};
 
 use super::ccitt;
-use super::raster::{Canvas, Clip, Paint};
+use super::raster::{Blend, Canvas, Clip, Paint};
 
 /// Refuse pictures with more pixels than this (a memory guard).
 const MAX_PIXELS: usize = 100_000_000;
@@ -338,18 +338,26 @@ fn reduction(ctm: &Matrix, width: usize, height: usize) -> (usize, usize) {
     (((width as f64 / across) as usize).max(1), ((height as f64 / down) as usize).max(1))
 }
 
-/// How many bits each byte has set. A table: the processors the program
-/// is built for need not have an instruction for it, and counting bit
-/// by bit is most of the work of [`count_bits`].
-const ONES: [u8; 256] = {
-    let mut table = [0u8; 256];
+/// Each bit of a byte as a byte of its own, 0 or 1, in the order the
+/// pixels lie (the first pixel is the byte's highest bit): eight pixels
+/// of a row can then be added to eight counts with one addition.
+const SPREAD: [u64; 256] = {
+    let mut table = [0u64; 256];
     let mut byte = 0;
     while byte < 256 {
-        table[byte] = (byte as u8).count_ones() as u8;
+        let mut lanes = [0u8; 8];
+        let mut bit = 0;
+        while bit < 8 {
+            lanes[bit] = ((byte >> (7 - bit)) & 1) as u8;
+            bit += 1;
+        }
+        table[byte] = u64::from_ne_bytes(lanes);
         byte += 1;
     }
     table
 };
+/// So many rows can be added up before a count of a byte overflows.
+const ROWS_AT_ONCE: usize = 255;
 
 /// How many pixels of the page the picture spans, across and down, when
 /// `ctm` puts it there.
@@ -361,6 +369,12 @@ fn shown_size(ctm: &Matrix) -> (u32, u32) {
 /// A one-bit picture (rows padded to whole bytes, a set bit white)
 /// averaged down by `nx` x `ny`: the shade of each block, 0 black to
 /// 255 white (`inverted`: the other way round).
+///
+/// The rows of a block are added up first, eight pixels at a time
+/// ([`SPREAD`]), into a count for every column; the columns of each
+/// block are added once for the block, not once for each of its rows.
+/// A scanned page is tens of millions of pixels, and this is most of
+/// the work of showing one.
 fn count_bits(
     rows: &[u8],
     (width, height): (usize, usize),
@@ -369,50 +383,81 @@ fn count_bits(
 ) -> Vec<u8> {
     let row_bytes = width.div_ceil(8);
     let to_width = width.div_ceil(nx);
-    // Where each block of the result starts along a row.
-    let edges: Vec<usize> = (0..=to_width).map(|x| (x * nx).min(width)).collect();
-    // How many white pixels a row has before each byte; then before any
-    // place, by adding the bits of its byte that come first. The white
-    // in a block is the difference at its two edges.
-    let mut before = vec![0u32; row_bytes + 1];
     let mut out = Vec::with_capacity(to_width * height.div_ceil(ny));
+    // How many white pixels each column has, over the rows added so
+    // far: eight columns to a word, a byte each.
+    let mut columns = vec![0u64; row_bytes];
+    // The same counts, a byte each, in a row.
+    let mut counts = vec![0u8; row_bytes * 8];
     let mut white = vec![0u32; to_width];
+    // The shade of a whole block by how many of its pixels are white:
+    // looked up, where dividing for every block would take as long as
+    // counting it.
+    let shade = |light: u32, pixels: u32| ((light * 255 + pixels / 2) / pixels) as u8;
+    let whole = (nx * ny) as u32;
+    let shades: Vec<u8> = (0..=whole).map(|light| shade(light, whole)).collect();
     for block in 0..height.div_ceil(ny) {
         white.fill(0);
         let span = (block * ny)..((block + 1) * ny).min(height);
-        for y in span.clone() {
-            // Rows the data lacks are white, as a damaged fax ends.
-            let Some(row) = rows.get(y * row_bytes..(y + 1) * row_bytes) else {
-                for (count, edge) in white.iter_mut().zip(edges.windows(2)) {
-                    *count += (edge[1] - edge[0]) as u32;
+        // Rows the data lacks are white, as a damaged fax ends.
+        let present = span.end.min(rows.len() / row_bytes.max(1)).max(span.start);
+        let lacking = (span.end - present) as u32;
+        let there = rows.get(span.start * row_bytes..present * row_bytes).unwrap_or(&[]);
+        for some in there.chunks(ROWS_AT_ONCE * row_bytes) {
+            columns.fill(0);
+            for row in some.chunks_exact(row_bytes) {
+                for (count, &bits) in columns.iter_mut().zip(row) {
+                    *count += SPREAD[usize::from(bits)];
                 }
-                continue;
-            };
-            for (at, &bits) in row.iter().enumerate() {
-                before[at + 1] = before[at] + u32::from(ONES[usize::from(bits)]);
             }
-            let upto = |x: usize| {
-                let partial = match x % 8 {
-                    0 => 0,
-                    bits => u32::from(ONES[usize::from(row[x / 8] >> (8 - bits))]),
-                };
-                before[x / 8] + partial
-            };
-            let mut left = 0;
-            for (count, &edge) in white.iter_mut().zip(&edges[1..]) {
-                let right = upto(edge);
-                *count += right - left;
-                left = right;
+            // Across: the columns of each block together.
+            for (lanes, word) in counts.as_chunks_mut::<8>().0.iter_mut().zip(&columns) {
+                *lanes = word.to_ne_bytes();
             }
+            add_blocks(&mut white, &counts[..width], nx);
         }
         for (x, &count) in white.iter().enumerate() {
-            let pixels = ((((x + 1) * nx).min(width) - x * nx) * span.len()) as u32;
+            let across = (((x + 1) * nx).min(width) - x * nx) as u32;
+            let pixels = across * span.len() as u32;
+            let count = count + across * lacking;
             // Turned round, the black pixels are the light ones.
             let light = if inverted { pixels - count } else { count };
-            out.push(((light * 255 + pixels / 2) / pixels) as u8);
+            // (Blocks at the right and bottom edges may be smaller.)
+            out.push(if pixels == whole { shades[light as usize] } else { shade(light, pixels) });
         }
     }
     out
+}
+
+/// Add to each of `sums` the next `nx` of `counts` (the last may get
+/// fewer). For the few sizes of block that nearly all scans come to,
+/// the size is known where the loop is compiled, and the loop is as
+/// fast as it can be made.
+fn add_blocks(sums: &mut [u32], counts: &[u8], nx: usize) {
+    fn sized<const N: usize>(sums: &mut [u32], counts: &[u8]) {
+        let (blocks, rest) = counts.as_chunks::<N>();
+        for (sum, block) in sums.iter_mut().zip(blocks) {
+            *sum += block.iter().map(|&count| u32::from(count)).sum::<u32>();
+        }
+        if let Some(sum) = sums.get_mut(blocks.len()) {
+            *sum += rest.iter().map(|&count| u32::from(count)).sum::<u32>();
+        }
+    }
+    match nx {
+        1 => sized::<1>(sums, counts),
+        2 => sized::<2>(sums, counts),
+        3 => sized::<3>(sums, counts),
+        4 => sized::<4>(sums, counts),
+        5 => sized::<5>(sums, counts),
+        6 => sized::<6>(sums, counts),
+        7 => sized::<7>(sums, counts),
+        8 => sized::<8>(sums, counts),
+        _ => {
+            for (sum, block) in sums.iter_mut().zip(counts.chunks(nx)) {
+                *sum += block.iter().map(|&count| u32::from(count)).sum::<u32>();
+            }
+        }
+    }
 }
 
 /// `data` (`width` x `height` pixels of `channels` bytes) with every
@@ -563,10 +608,24 @@ impl Picture {
                     between(u, u, max_x, width)
                 })
                 .collect();
+            // A picture that simply covers what is beneath it, confined
+            // by no shape - a scanned page, a photograph: nearly all the
+            // pixels there are to draw - is written row by row straight
+            // onto the page.
+            let solid = picture.channels > 0
+                && picture.alpha.is_none()
+                && opacity >= 256
+                && paint.blend == Blend::Normal
+                && clip.is_rectangle();
             for y in y0..y1 {
                 let v = inverse[3] * (y as f64 + 0.5) + inverse[5];
                 // The picture's first row is at the top of the square.
                 let Some(down) = between(1.0 - v, v, max_y, height) else { continue };
+                if solid {
+                    let row = &mut canvas.rgb[(y * canvas.width + x0) * 3..(y * canvas.width + x1) * 3];
+                    picture.solid_row(row, &columns, down);
+                    continue;
+                }
                 for (x, across) in (x0..x1).zip(&columns) {
                     if let Some(across) = *across {
                         put(canvas, x, y, across, down);
@@ -586,6 +645,33 @@ impl Picture {
                     put(canvas, x, y, across, down);
                 }
             }
+        }
+    }
+
+    /// One row of the page, `out` (three bytes a pixel), from a picture
+    /// that has colours and no opacity of its own: for each pixel the
+    /// samples it lies between across (`columns`; `None`: outside the
+    /// picture, left as it is) and, the same for the whole row, `down`.
+    /// What [`Picture::sample`] gives, pixel for pixel, without the
+    /// questions a picture of any kind needs asked of each.
+    fn solid_row(&self, out: &mut [u8], columns: &[Option<(usize, usize, u32)>], down: (usize, usize, u32)) {
+        let (y0, y1, fy) = down;
+        let channels = self.channels;
+        let stride = self.width * channels;
+        let (upper, lower) = (&self.data[y0 * stride..][..stride], &self.data[y1 * stride..][..stride]);
+        let (near, far) = (256 - fy, fy);
+        for (pixel, across) in out.as_chunks_mut::<3>().0.iter_mut().zip(columns) {
+            let Some((x0, x1, fx)) = *across else { continue };
+            let weights = [(256 - fx) * near, fx * near, (256 - fx) * far, fx * far];
+            let mix = |channel: usize| {
+                let (a, b) = (x0 * channels + channel, x1 * channels + channel);
+                let total = u32::from(upper[a]) * weights[0]
+                    + u32::from(upper[b]) * weights[1]
+                    + u32::from(lower[a]) * weights[2]
+                    + u32::from(lower[b]) * weights[3];
+                ((total + (1 << 15)) >> 16) as u8
+            };
+            *pixel = if channels == 1 { [mix(0); 3] } else { [mix(0), mix(1), mix(2)] };
         }
     }
 
@@ -716,6 +802,57 @@ mod tests {
         }
         // Rows the data lacks count as white.
         assert_eq!(count_bits(&[0, 0], (16, 2), (16, 2), false), [128]);
+        // Blocks of every width a loop is made for and wider, and
+        // taller than the rows that are added up at one go.
+        let (width, height) = (131usize, 530usize);
+        let row_bytes = width.div_ceil(8);
+        let rows: Vec<u8> = (0..row_bytes * height).map(|i| (i * 151 % 251) as u8).collect();
+        let (_, bytes) = crate::image::to_bytes(&rows, width, height, 1, &Space::Grey).unwrap();
+        for nx in 1..=17 {
+            for ny in [1, 2, 7, 255, 256, 300, 530] {
+                assert_eq!(
+                    count_bits(&rows, (width, height), (nx, ny), false),
+                    average(&bytes, (width, height), 1, (nx, ny)),
+                    "{nx} x {ny}"
+                );
+            }
+        }
+        // Cut short in the middle of a block: the rest of it is white.
+        let cut = &rows[..row_bytes * 3];
+        let mut padded = bytes[..width * 3].to_vec();
+        padded.resize(width * 8, 255);
+        assert_eq!(count_bits(cut, (width, 8), (5, 4), false), average(&padded, (width, 8), 1, (5, 4)));
+    }
+
+    #[test]
+    fn a_solid_picture_written_row_by_row_is_the_picture_drawn_pixel_by_pixel() {
+        // A clip that is a shape - one that happens to leave the whole
+        // page free - has every pixel asked about; a plain one lets the
+        // picture be written in rows. The page must come out the same.
+        let mut shape = super::super::raster::Path::default();
+        shape.move_to((-100.0, -100.0));
+        shape.line_to((300.0, -100.0));
+        shape.line_to((-100.0, 300.0));
+        shape.close();
+        let (plain, shaped) = (Clip::whole(23, 17), Clip::whole(23, 17).narrowed(&shape, false));
+        assert!(plain.is_rectangle() && !shaped.is_rectangle());
+        for channels in [1usize, 3] {
+            let data: Vec<u8> = (0..7 * 5 * channels).map(|i| (i * 37 % 256) as u8).collect();
+            let picture = Picture { width: 7, height: 5, channels, data, alpha: None, bilevel: false };
+            // Larger than the picture, smaller, and partly off the page.
+            for ctm in [
+                [23.0, 0.0, 0.0, -17.0, 0.0, 17.0],
+                [5.0, 0.0, 0.0, -3.0, 2.0, 9.0],
+                [30.0, 0.0, 0.0, -30.0, -9.5, 20.25],
+                [11.3, 0.0, 0.0, 6.7, 3.2, 1.1],
+            ] {
+                let (mut rows, mut pixels) = (Canvas::new(23, 17), Canvas::new(23, 17));
+                picture.draw(&mut rows, &ctm, SOLID, &plain);
+                picture.draw(&mut pixels, &ctm, SOLID, &shaped);
+                assert!(rows.rgb.iter().any(|&value| value != 255), "something was drawn");
+                assert_eq!(rows.rgb, pixels.rgb, "{channels} channels at {ctm:?}");
+            }
+        }
     }
 
     #[test]
