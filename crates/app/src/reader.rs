@@ -1888,6 +1888,28 @@ impl Reader {
         self.drawer.is_some() || self.editor.is_some() || self.help.is_some()
     }
 
+    /// How much of a view `width` pixels wide is empty to the left and
+    /// to the right of what is read: the margins of the text, or what
+    /// the pages in view leave free.
+    fn side_margins(&self, width: f32) -> (f32, f32) {
+        let (left, right) = match &self.pages {
+            Some(paged) => {
+                let frames = paged.view.visible();
+                let left = frames.iter().map(|frame| frame.x).fold(f32::MAX, f32::min);
+                let right = frames.iter().map(|frame| frame.x + frame.width).fold(f32::MIN, f32::max);
+                (left, right)
+            }
+            None => {
+                let area = self.session.text_area();
+                (area.x, area.x + area.w)
+            }
+        };
+        if left > right {
+            return (0.0, 0.0);
+        }
+        (left.max(0.0), (width - right).max(0.0))
+    }
+
     // ----- Painting --------------------------------------------------------
 
     pub fn paint(&mut self, canvas: &mut Canvas<'_>) {
@@ -2062,7 +2084,8 @@ impl Reader {
             }
             None => {
                 self.progress.draw(canvas, &theme, self.scale, progress);
-                self.turner.draw(canvas, &theme, self.scale);
+                let margins = self.side_margins(canvas.width() as f32);
+                self.turner.draw(canvas, &theme, self.scale, margins);
                 let title = self.title();
                 let place = page_words
                     .as_ref()
@@ -2457,21 +2480,23 @@ mod tests {
         let (width, middle) = (WINDOW.0 as f32, WINDOW.1 as f32 / 2.0);
         // A click on the page, even near its edge, leaves the page where
         // it is.
-        click_at(&mut reader, width - 90.0, 120.0);
+        click_at(&mut reader, width - 90.0, middle);
         click_at(&mut reader, width / 2.0, middle);
+        // Nor does one at the very edge, above the band.
+        click_at(&mut reader, width - 8.0, 40.0);
         assert_eq!(page(&reader), 0);
-        assert!(!reader.is_clickable(width - 90.0, 120.0));
+        assert!(!reader.is_clickable(width - 8.0, 40.0));
         // On the arrow: forward, and again; the left one goes back.
-        assert_eq!(reader.hover(width - 34.0, middle), Effect::Redraw);
-        assert!(reader.is_clickable(width - 34.0, middle));
-        click_at(&mut reader, width - 34.0, middle);
-        click_at(&mut reader, width - 34.0, middle);
+        assert_eq!(reader.hover(width - 8.0, middle), Effect::Redraw);
+        assert!(reader.is_clickable(width - 8.0, middle));
+        click_at(&mut reader, width - 8.0, middle);
+        click_at(&mut reader, width - 8.0, middle);
         assert_eq!(page(&reader), 2);
-        click_at(&mut reader, 34.0, middle);
+        click_at(&mut reader, 8.0, middle);
         assert_eq!(page(&reader), 1);
         // With the pointer gone there is no arrow, and nothing to click.
         assert_eq!(reader.pointer_left(), Effect::Redraw);
-        assert!(!reader.is_clickable(34.0, middle));
+        assert!(!reader.is_clickable(8.0, middle));
         // A panel docked at the left moves the page, and the left arrow
         // with it: where the arrow was is the panel now.
         reader.execute(Command::Contents);
@@ -2479,10 +2504,10 @@ mod tests {
         paint(&mut reader);
         let dock = reader.dock();
         assert!(dock > 100.0);
-        assert!(!reader.is_clickable(dock + 34.0, middle), "no band until the pointer comes");
-        click_at(&mut reader, dock + 34.0, middle);
+        assert!(!reader.is_clickable(dock + 8.0, middle), "no band until the pointer comes");
+        click_at(&mut reader, dock + 8.0, middle);
         assert_eq!(page(&reader), 0);
-        click_at(&mut reader, width - 34.0, middle);
+        click_at(&mut reader, width - 8.0, middle);
         assert_eq!(page(&reader), 1);
     }
 
@@ -2493,20 +2518,21 @@ mod tests {
         paint(&mut reader);
         let (width, middle) = (WINDOW.0 as f32, WINDOW.1 as f32 / 2.0);
         let block = |reader: &Reader| reader.session.locator().position.block;
-        click_at(&mut reader, width - 90.0, 120.0);
+        click_at(&mut reader, width - 8.0, 60.0);
+        click_at(&mut reader, width - 60.0, middle);
         click_at(&mut reader, 200.0, middle);
         assert_eq!(block(&reader), 0, "a click in the margin or on the text turns nothing");
-        click_at(&mut reader, width - 34.0, middle);
+        click_at(&mut reader, width - 8.0, middle);
         let second = block(&reader);
         assert!(second > 0);
-        click_at(&mut reader, width - 34.0, middle);
+        click_at(&mut reader, width - 8.0, middle);
         assert!(block(&reader) > second);
-        click_at(&mut reader, 34.0, middle);
+        click_at(&mut reader, 8.0, middle);
         assert_eq!(block(&reader), second);
         // The menu open over the page: the arrows keep out of its way.
         reader.execute(Command::ViewMenu);
         assert!(reader.menu.is_some());
-        click_at(&mut reader, width - 34.0, middle);
+        click_at(&mut reader, width - 8.0, middle);
         assert_eq!(block(&reader), second, "that click only closed the menu");
     }
 
