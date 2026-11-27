@@ -419,6 +419,31 @@ impl Session {
         true
     }
 
+    /// Move the text one step while a selection is being made (the
+    /// pointer is held at the top or bottom edge of the view, and what
+    /// lies beyond is wanted too): a line with one page in view, the
+    /// next pages with two. The selection stays as it is; extend it to
+    /// the pointer afterwards. A selection is of one chapter, so this
+    /// stops at the chapter's ends; `false` then, and when nothing is
+    /// being selected.
+    pub fn scroll_selecting(&mut self, forward: bool) -> bool {
+        let Some(selection) = self.selection else {
+            return false;
+        };
+        let last_in_view = self.page + self.pages_shown() >= self.layout.pages.len();
+        let at_start = self.page == 0 && self.break_at.is_none();
+        if (forward && last_in_view) || (!forward && at_start) {
+            return false;
+        }
+        let chapter = self.chapter_index;
+        let moved = self.scroll_lines(if forward { 1 } else { -1 });
+        // (The chapter is the same: its ends were looked for above.)
+        if moved && self.chapter_index == chapter {
+            self.selection = Some(selection);
+        }
+        moved
+    }
+
     pub fn next_chapter(&mut self) -> bool {
         let has_next = self.chapter_index + 1 < self.book.chapter_count();
         if has_next {
@@ -727,10 +752,24 @@ impl Session {
         self.selection = self.position_at(x, y).map(|position| (position, position));
     }
 
+    /// Where a selection drawn out to a point ends: at the text nearest
+    /// to it, as a click has it - but from below the page's last line
+    /// all of that line is taken in, and from above its first, all of
+    /// that one.
+    fn drawn_out_to(&self, x: f32, y: f32) -> Option<Position> {
+        let (page, x, y) = self.page_under(x, y)?;
+        let x = match page.text_span() {
+            Some((top, _)) if y < top => f32::MIN,
+            Some((_, bottom)) if y >= bottom => f32::MAX,
+            _ => x,
+        };
+        page.position_at(x, y, &self.chapter, &*self.fonts)
+    }
+
     /// Extend the selection to a point (mouse drag). Returns whether the
     /// selection changed, i.e. whether a repaint is needed.
     pub fn extend_selection(&mut self, x: f32, y: f32) -> bool {
-        let (Some((origin, focus)), Some(position)) = (self.selection, self.position_at(x, y)) else {
+        let (Some((origin, focus)), Some(position)) = (self.selection, self.drawn_out_to(x, y)) else {
             return false;
         };
         self.selection = Some((origin, position));

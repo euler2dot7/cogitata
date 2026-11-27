@@ -511,3 +511,83 @@ fn goes_to_a_share_of_the_book() {
     assert!(session.go_to_fraction(1.0));
     assert_eq!(session.locator().chapter, 2);
 }
+
+#[test]
+fn a_selection_goes_on_while_the_text_moves_under_it() {
+    // Five lines a page, twelve one-line paragraphs in the chapter:
+    // "c0p0" ... "c0p11". A drag from the first line...
+    let mut s = open(None);
+    s.begin_selection(0.0, 5.0);
+    s.extend_selection(20.0, 45.0);
+    assert_eq!(s.selected_text().as_deref(), Some("c0p0\nc0p1\nc0p2\nc0p3\nc0p4"));
+    // ...held at the bottom edge while the text moves up a line at a
+    // time: what was selected stays so, and the line that came into
+    // view under the pointer is taken in.
+    for line in 5..=7 {
+        assert!(s.scroll_selecting(true));
+        assert!(s.extend_selection(20.0, 45.0));
+        let text = s.selected_text().unwrap();
+        assert!(text.starts_with("c0p0\n") && text.ends_with(&format!("c0p{line}")), "{text}");
+        assert_eq!(text.lines().count(), line + 1);
+    }
+    assert_eq!(at(&s).0, 0);
+    // To the end of the chapter and no further: a selection is of one
+    // chapter.
+    let mut steps = 0;
+    while s.scroll_selecting(true) {
+        steps += 1;
+        assert!(steps < 20);
+    }
+    s.extend_selection(20.0, 45.0);
+    assert_eq!(s.selected_text().unwrap().lines().count(), 12, "the whole chapter");
+    assert_eq!(at(&s).0, 0, "still in it");
+    // Back up, the pointer at the top: the selection shrinks again, to
+    // where it began and then no further (the chapter's start).
+    let mut steps = 0;
+    while s.scroll_selecting(false) {
+        steps += 1;
+        assert!(steps < 20);
+    }
+    assert_eq!(top(&s), 0);
+    s.extend_selection(20.0, 5.0);
+    assert_eq!(s.selected_text().as_deref(), Some("c0p0"));
+    // It can be highlighted as any selection.
+    s.extend_selection(20.0, 45.0);
+    s.scroll_selecting(true);
+    s.extend_selection(20.0, 45.0);
+    assert!(s.highlight_selection(cogitata_annotations::HighlightColor::Green).unwrap().is_some());
+    // With nothing selected there is nothing to keep, and nothing moves.
+    assert!(!s.scroll_selecting(true));
+}
+
+#[test]
+fn a_selection_drawn_out_past_the_text_takes_the_whole_line() {
+    // The chapter's last page has two lines, "c0p10" and "c0p11", and
+    // room below them.
+    let mut s = open(None);
+    s.next_page();
+    s.next_page();
+    assert_eq!(top(&s), 10);
+    // From the middle of the first, to below the second at its very
+    // left: all of the second, not none of it.
+    s.begin_selection(12.0, 5.0);
+    s.extend_selection(1.0, 45.0);
+    assert_eq!(s.selected_text().as_deref(), Some("c0p10\nc0p11"));
+    // Within the lines, the point counts as it is.
+    s.extend_selection(1.0, 15.0);
+    assert_eq!(s.selected_text().as_deref(), Some("c0p10"));
+}
+
+#[test]
+fn a_selection_goes_on_across_the_pages_of_a_spread() {
+    // Two pages side by side: the text moves by a spread at a time.
+    let mut s = open_spread(None);
+    s.begin_selection(0.0, 5.0);
+    s.extend_selection(20.0, 45.0);
+    let before = at(&s);
+    assert!(s.scroll_selecting(true));
+    assert_ne!(at(&s), before, "the next two pages");
+    assert!(s.selection().is_some(), "and the selection with them");
+    s.extend_selection(20.0, 5.0);
+    assert!(s.selected_text().unwrap().lines().count() > 5);
+}

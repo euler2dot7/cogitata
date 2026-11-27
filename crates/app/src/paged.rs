@@ -4,8 +4,9 @@
 //! The pages are pictures; what makes them text again is the book's
 //! account of where each piece of text is ([`PageRun`]). A position in
 //! a page's text is the number of a character in reading order, and
-//! everything here - a selection, a search hit, a highlight - is a
-//! range of those on one page.
+//! everything here - a search hit, a highlight - is a range of those
+//! on one page ([`Stretch`]); a selection may run on from page to page,
+//! and is then a stretch on each.
 
 use std::rc::Rc;
 
@@ -100,6 +101,46 @@ impl PageText {
         boxes
     }
 
+    /// How many characters the page's text has.
+    pub fn len(&self) -> usize {
+        self.chars.len()
+    }
+
+    /// The character nearest to a point of the page, for a selection
+    /// drawn out to there: the one under it or beside it on its line,
+    /// as [`PageText::char_at`] has it; from between lines or beyond
+    /// the text, the end of the line above the point (the start of the
+    /// one below, if there is none above). `None` for a page without
+    /// text.
+    pub fn nearest(&self, x: f32, y: f32) -> Option<usize> {
+        if let Some(at) = self.char_at(x, y) {
+            return Some(at);
+        }
+        // The nearest line: of the runs, the one whose height the point
+        // is nearest to.
+        let away = |run: &PageRun| (run.y - y).max(y - (run.y + run.height)).max(0.0);
+        let (index, run) = self.runs.iter().enumerate().min_by(|a, b| away(a.1).total_cmp(&away(b.1)))?;
+        let same_line = |other: &PageRun| (other.y - run.y).abs() < run.height * 0.5;
+        if y >= run.y + run.height {
+            // Below it: all of that line is before the point.
+            let last = self.runs.iter().rposition(same_line).unwrap_or(index);
+            Some(self.starts[last] + self.run_len(last))
+        } else if y < run.y {
+            let first = self.runs.iter().position(same_line).unwrap_or(index);
+            Some(self.starts[first])
+        } else {
+            // On the line, but far out in the margin: its nearer end.
+            let before = x < run.x;
+            let edge = if before {
+                self.runs.iter().position(same_line)
+            } else {
+                self.runs.iter().rposition(same_line)
+            };
+            let edge = edge.unwrap_or(index);
+            Some(self.starts[edge] + if before { 0 } else { self.run_len(edge) })
+        }
+    }
+
     pub fn slice(&self, from: usize, to: usize) -> String {
         let text: String = self.chars.get(from..to.min(self.chars.len())).unwrap_or(&[]).iter().collect();
         // Lines of a page are joined as they would be read.
@@ -164,11 +205,15 @@ const TEXTS_KEPT: usize = 8;
 /// long book without the word does not seem to hang for ever.
 const SEARCH_PAGES: usize = 3000;
 
+/// A place in the text of the pages: a page, and a character of it.
+type Place = (usize, usize);
+
 pub struct Paged {
     pub view: PageView,
     texts: Vec<(usize, Rc<PageText>)>,
-    /// The selection: the page, where the drag began and where it is.
-    selection: Option<(usize, usize, usize)>,
+    /// The selection: where the drag began and where it is, each a page
+    /// and a character of its text.
+    selection: Option<(Place, Place)>,
     search: Option<Search>,
 }
 
@@ -212,26 +257,36 @@ impl Paged {
     /// Start selecting at a point; `false` if there is no text there
     /// (the drag then moves the page instead).
     pub fn begin_selection(&mut self, source: &dyn PageSource, x: f32, y: f32) -> bool {
-        self.selection = self.char_at(source, x, y).map(|(page, at)| (page, at, at));
+        self.selection = self.char_at(source, x, y).map(|place| (place, place));
         self.selection.is_some()
     }
 
-    /// Carry the selection on to a point. A selection stays on the page
-    /// it began on.
+    /// Carry the selection on to a point: to the text nearest to it on
+    /// the page under it, or, between and beside pages, on the page in
+    /// view that is nearest. The selection runs on from the page it
+    /// began on through every page between.
     pub fn extend_selection(&mut self, source: &dyn PageSource, x: f32, y: f32) -> bool {
-        let Some((page, anchor, head)) = self.selection else {
+        let Some((anchor, head)) = self.selection else {
             return false;
         };
-        let Some(frame) = self.view.visible().into_iter().find(|frame| frame.page == page) else {
+        let away = |frame: &Frame| {
+            let across = (frame.x - x).max(x - (frame.x + frame.width)).max(0.0);
+            let down = (frame.y - y).max(y - (frame.y + frame.height)).max(0.0);
+            across + down
+        };
+        let frames = self.view.visible();
+        let Some(frame) = frames.iter().min_by(|a, b| away(a).total_cmp(&away(b))) else {
             return false;
         };
         // Outside the page counts as its nearest edge.
-        let (px, py) = frame.to_page(x.clamp(frame.x, frame.x + frame.width - 1.0), y);
-        let Some(at) = self.text(source, page).char_at(px, py) else {
-            return false;
-        };
-        self.selection = Some((page, anchor, at));
-        at != head
+        let (px, py) = frame.to_page(
+            x.clamp(frame.x, frame.x + frame.width - 1.0),
+            y.clamp(frame.y, frame.y + frame.height - 1.0),
+        );
+        // (A page without text is passed over whole.)
+        let at = self.text(source, frame.page).nearest(px, py).unwrap_or(0);
+        self.selection = Some((anchor, (frame.page, at)));
+        (frame.page, at) != head
     }
 
     /// Select the word at a point (a double click).
@@ -240,7 +295,7 @@ impl Paged {
             return false;
         };
         let (from, to) = self.text(source, page).word_at(at);
-        self.selection = (to > from).then_some((page, from, to));
+        self.selection = (to > from).then_some(((page, from), (page, to)));
         self.selection.is_some()
     }
 
@@ -248,15 +303,38 @@ impl Paged {
         self.selection.take().is_some()
     }
 
-    /// What is selected, if more than nothing.
-    pub fn selection(&self) -> Option<Stretch> {
-        let (page, anchor, head) = self.selection?;
-        (anchor != head).then_some(Stretch { page, from: anchor.min(head), to: anchor.max(head) })
+    /// Whether anything is selected.
+    pub fn has_selection(&self) -> bool {
+        self.selection.is_some_and(|(anchor, head)| anchor != head)
     }
 
+    /// What is selected, page by page in reading order: on the first
+    /// page from where the selection starts, on the last up to where it
+    /// ends, the pages between whole. Empty if nothing is.
+    pub fn stretches(&mut self, source: &dyn PageSource) -> Vec<Stretch> {
+        let Some((anchor, head)) = self.selection.filter(|(anchor, head)| anchor != head) else {
+            return Vec::new();
+        };
+        let (start, end) = (anchor.min(head), anchor.max(head));
+        let mut stretches = Vec::with_capacity(end.0 - start.0 + 1);
+        for page in start.0..=end.0 {
+            let from = if page == start.0 { start.1 } else { 0 };
+            let to = if page == end.0 { end.1 } else { self.text(source, page).len() };
+            if to > from {
+                stretches.push(Stretch { page, from, to });
+            }
+        }
+        stretches
+    }
+
+    /// The selected text, the pages' parts joined as they are read.
     pub fn selected_text(&mut self, source: &dyn PageSource) -> Option<String> {
-        let stretch = self.selection()?;
-        Some(self.text(source, stretch.page).slice(stretch.from, stretch.to))
+        let stretches = self.stretches(source);
+        let parts: Vec<String> = stretches
+            .iter()
+            .map(|stretch| self.text(source, stretch.page).slice(stretch.from, stretch.to))
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(" "))
     }
 
     // ----- Links -----------------------------------------------------------
@@ -369,6 +447,7 @@ impl Paged {
         highlights: &[(Stretch, Color)],
     ) {
         let frames = self.view.visible();
+        let selected = self.stretches(source);
         let mut mark = |paged: &mut Paged, frame: &Frame, from: usize, to: usize, color: Color, alpha: u8| {
             for rect in paged.text(source, frame.page).boxes(from, to) {
                 if let Some((x, y, width, height)) = frame.to_screen(rect) {
@@ -389,7 +468,7 @@ impl Paged {
                     mark(self, frame, hit.0, hit.1, color, alpha);
                 }
             }
-            if let Some(stretch) = self.selection().filter(|stretch| stretch.page == frame.page) {
+            for stretch in selected.iter().filter(|stretch| stretch.page == frame.page) {
                 mark(self, frame, stretch.from, stretch.to, theme.link, 70);
             }
         }
@@ -490,15 +569,52 @@ mod tests {
         let mut paged = paged();
         assert!(!paged.begin_selection(&Book, 300.0, 400.0), "no text there");
         assert!(paged.begin_selection(&Book, 92.0, 110.0));
-        assert_eq!(paged.selection(), None, "nothing until the pointer moves");
+        assert!(paged.stretches(&Book).is_empty(), "nothing until the pointer moves");
         assert!(paged.extend_selection(&Book, 201.0, 110.0));
         assert_eq!(paged.selected_text(&Book).as_deref(), Some("quick brown"));
         // Dragged back before where it began: the same, the other way.
         paged.extend_selection(&Book, 50.0, 110.0);
-        assert_eq!(paged.selection(), Some(Stretch { page: 0, from: 0, to: 4 }));
+        assert_eq!(paged.stretches(&Book), [Stretch { page: 0, from: 0, to: 4 }]);
         assert!(paged.select_word(&Book, 160.0, 110.0));
         assert_eq!(paged.selected_text(&Book).as_deref(), Some("brown"));
         assert!(paged.clear_selection() && !paged.clear_selection());
+    }
+
+    #[test]
+    fn a_selection_goes_on_from_page_to_page() {
+        // Pages as wide as the view, one below the other: 600 pixels of
+        // page, then 6 of gap. Page 2 begins at 606.
+        let arrangement =
+            Arrangement { zoom: Zoom::FitWidth, mode: PageMode::One, trim: false, cover: false };
+        let mut paged = Paged::new(PageView::new(&Book, arrangement, (400, 600), 1.0));
+        // From "brown" on the first page...
+        assert!(paged.begin_selection(&Book, 152.0, 110.0));
+        paged.extend_selection(&Book, 100.0, 140.0);
+        assert_eq!(paged.selected_text(&Book).as_deref(), Some("brown fox jumps"));
+        // ...the view moves down while the pointer is held at its edge,
+        // and the pointer comes to lie on the second page.
+        assert!(paged.view.scroll_by(0.0, 500.0));
+        assert!(paged.extend_selection(&Book, 110.0, 606.0 + 110.0 - 500.0));
+        assert_eq!(
+            paged.stretches(&Book),
+            [Stretch { page: 0, from: 10, to: 30 }, Stretch { page: 1, from: 0, to: 6 }],
+            "the rest of the first page, and the second up to the pointer"
+        );
+        assert_eq!(paged.selected_text(&Book).as_deref(), Some("brown fox jumps high Chapte"));
+        // Below the last line of a page, in the gap or beyond: to the
+        // end of that page's text.
+        paged.extend_selection(&Book, 110.0, 606.0 + 400.0 - 500.0);
+        assert_eq!(paged.stretches(&Book)[1], Stretch { page: 1, from: 0, to: 35 });
+        // Back above where it began: the same the other way round.
+        paged.view.scroll_by(0.0, -500.0);
+        paged.extend_selection(&Book, 52.0, 110.0);
+        assert_eq!(paged.stretches(&Book), [Stretch { page: 0, from: 0, to: 10 }]);
+        // Over a page without text (the third): nothing of it, and the
+        // pages before it whole.
+        assert!(paged.begin_selection(&Book, 52.0, 110.0));
+        paged.view.scroll_by(0.0, 1300.0);
+        paged.extend_selection(&Book, 200.0, 300.0);
+        assert_eq!(paged.selected_text(&Book).unwrap().split_whitespace().count(), 6 + 8);
     }
 
     #[test]

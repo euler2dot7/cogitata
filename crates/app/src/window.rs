@@ -160,6 +160,13 @@ impl<F: FnMut(&Reader)> ApplicationHandler for App<F> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // What is due by itself (the text moving on under a selection
+        // held at the edge of the view) is done first.
+        if self.reader.tick(std::time::Instant::now()) == Effect::Redraw {
+            if let Some(graphics) = &self.graphics {
+                graphics.window.request_redraw();
+            }
+        }
         // A quiet moment is used to draw the next page ahead; while
         // there is such work, do not sleep.
         if self.graphics.is_some() && self.reader.idle() {

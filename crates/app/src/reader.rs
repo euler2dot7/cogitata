@@ -44,6 +44,17 @@ const PAGE_TEXT: u32 = 2;
 /// Pointer travel, in pixels, before a press becomes a drag (selection)
 /// rather than a click.
 const DRAG_THRESHOLD: f32 = 4.0;
+/// A selection dragged to within this many (logical) pixels of the top
+/// or bottom edge of the view, or beyond it, moves the text along.
+const EDGE_ZONE: f32 = 28.0;
+/// How long the pointer rests at the edge before the text starts to
+/// move, and how often it then moves: a line of text (sooner, the
+/// further out the pointer is), a little of a fixed page, or - where
+/// the view goes by whole pages - a page.
+const EDGE_DELAY: Duration = Duration::from_millis(180);
+const EDGE_LINE: Duration = Duration::from_millis(110);
+const EDGE_FRAME: Duration = Duration::from_millis(16);
+const EDGE_PAGE: Duration = Duration::from_millis(800);
 /// The wheel turns at most one page in this time, however fast it spins.
 const WHEEL_PAGE_INTERVAL: Duration = Duration::from_millis(250);
 /// Wheel movement after a pause this long belongs to a new gesture.
@@ -60,6 +71,19 @@ struct Wheel {
     pending: f32,
     last_event: Option<Instant>,
     last_turn: Option<Instant>,
+}
+
+/// A selection being dragged past an edge of the view: the text moves
+/// along under the pointer for as long as it is held there.
+#[derive(Debug, Clone, Copy)]
+struct EdgeScroll {
+    /// Towards the end of the book (the pointer is at the bottom).
+    forward: bool,
+    /// How far out the pointer is: 0 at the inner side of the zone, 1 at
+    /// the edge of the view, more beyond it.
+    depth: f32,
+    /// When the text moves next.
+    due: Instant,
 }
 
 /// What the window should do after an input was handled.
@@ -176,6 +200,10 @@ pub struct Reader {
     entry: Option<(EntryKind, String)>,
     /// The drag in progress selects text (rather than moving the page).
     selecting: bool,
+    /// Where the pointer is while a selection is dragged, in the page's
+    /// own coordinates, and whether that is past an edge of the view.
+    drag_at: (f32, f32),
+    edge: Option<EdgeScroll>,
     /// The last click, for telling a double click.
     last_click: Option<(Instant, f32, f32)>,
     /// The pages last seen in view, and until when their number is
@@ -250,6 +278,8 @@ impl Reader {
             pages,
             entry: None,
             selecting: false,
+            drag_at: (0.0, 0.0),
+            edge: None,
             last_click: None,
             indicator: (None, None),
             synced,
@@ -735,15 +765,31 @@ impl Reader {
     fn highlight_page_selection(&mut self) -> Option<Option<AnnotationId>> {
         let source = self.session.book().pages()?;
         let paged = self.pages.as_mut()?;
-        let stretch = paged.selection()?;
-        let quote = paged.selected_text(source)?;
-        let at = source.locator(stretch.page);
+        // A highlight is of one page: a selection that runs over
+        // several makes one on each.
+        let stretches = paged.stretches(source);
+        if stretches.is_empty() {
+            return None;
+        }
+        // Each with its text, and where its page is in the book.
+        let parts: Vec<(Stretch, String, Locator)> = stretches
+            .into_iter()
+            .map(|stretch| {
+                let quote = paged.text(source, stretch.page).slice(stretch.from, stretch.to);
+                (stretch, quote, source.locator(stretch.page))
+            })
+            .collect();
         paged.clear_selection();
-        let position =
-            |byte: usize| Position { block: at.position.block, inline: PAGE_TEXT, byte: byte as u32 };
-        let (start, end) = (position(stretch.from), position(stretch.to));
-        let created = self.session.add_highlight(at.chapter, start, end, self.color, quote);
-        Some(self.check(created))
+        let mut first = None;
+        for (stretch, quote, at) in parts {
+            let position =
+                |byte: usize| Position { block: at.position.block, inline: PAGE_TEXT, byte: byte as u32 };
+            let (start, end) = (position(stretch.from), position(stretch.to));
+            let created = self.session.add_highlight(at.chapter, start, end, self.color, quote);
+            let created = self.check(created);
+            first = first.or(created);
+        }
+        Some(first)
     }
 
     fn run_command(&mut self, command: Command) -> Effect {
@@ -1013,7 +1059,7 @@ impl Reader {
     /// `M`: write a note on the selection (highlighting it) or on the
     /// focused highlight.
     fn note(&mut self) {
-        let on_page = self.pages.as_ref().is_some_and(|paged| paged.selection().is_some());
+        let on_page = self.pages.as_ref().is_some_and(Paged::has_selection);
         if on_page || self.session.selection().is_some() {
             self.highlight();
         }
@@ -1302,6 +1348,7 @@ impl Reader {
     fn press_page(&mut self, x: f32, y: f32) -> Effect {
         self.press = Some((x, y));
         self.dragging = false;
+        self.edge = None;
         // A press on the page dismisses the bar shown at start-up.
         let dismissed = !self.bar.contains(y) && self.drawer.is_none() && self.bar.hide();
         self.selecting = false;
@@ -1342,7 +1389,9 @@ impl Reader {
         {
             if self.selecting {
                 self.focused = None;
-                return if paged.extend_selection(source, x, y) { Effect::Redraw } else { Effect::None };
+                let changed = paged.extend_selection(source, x, y);
+                self.watch_edge(x, y);
+                return if changed { Effect::Redraw } else { Effect::None };
             }
             // Fixed pages are moved by dragging, like paper under a hand.
             let moved = !self.bar.contains(y0) && paged.view.scroll_by(x0 - x, y0 - y);
@@ -1353,16 +1402,102 @@ impl Reader {
             }
             return Effect::None;
         }
-        if self.dragging && self.session.extend_selection(x, y) {
-            self.focused = None;
-            return Effect::Redraw;
+        if self.dragging && self.pages.is_none() {
+            let changed = self.extend_text_selection(x, y);
+            self.watch_edge(x, y);
+            if changed {
+                self.focused = None;
+                return Effect::Redraw;
+            }
         }
         Effect::None
+    }
+
+    /// Extend the selection in a book of text to the pointer; a pointer
+    /// outside the text (in a margin, or past the window's edge) counts
+    /// as at the nearest place in it.
+    fn extend_text_selection(&mut self, x: f32, y: f32) -> bool {
+        let area = self.session.text_area();
+        let within = |value: f32, from: f32, size: f32| value.clamp(from, (from + size - 1.0).max(from));
+        self.session.extend_selection(within(x, area.x, area.w), within(y, area.y, area.h))
+    }
+
+    /// While a selection is dragged: note where the pointer is, and
+    /// whether it is at (or past) the top or bottom edge of the view -
+    /// the text then moves along ([`Reader::tick`]).
+    fn watch_edge(&mut self, x: f32, y: f32) {
+        self.drag_at = (x, y);
+        let (zone, height) = (EDGE_ZONE * self.scale, self.session.size().1 as f32);
+        let past = if y < zone {
+            Some((false, (zone - y) / zone))
+        } else if y >= height - zone {
+            Some((true, (y - (height - zone)) / zone))
+        } else {
+            None
+        };
+        self.edge = past.map(|(forward, depth)| EdgeScroll {
+            forward,
+            depth: depth.clamp(0.0, 4.0),
+            // Once the text moves, moving the pointer does not hold it up.
+            due: self.edge.map_or_else(|| Instant::now() + EDGE_DELAY, |edge| edge.due),
+        });
+    }
+
+    /// What is due by itself at this moment, done: with a selection held
+    /// at an edge of the view, the text moves a step and the selection
+    /// takes in what has come under the pointer. Says whether the view
+    /// changed.
+    pub fn tick(&mut self, now: Instant) -> Effect {
+        let Some(edge) = self.edge.filter(|edge| now >= edge.due) else {
+            return Effect::None;
+        };
+        if self.press.is_none() || self.covered() {
+            self.edge = None;
+            return Effect::None;
+        }
+        let (x, y) = self.drag_at;
+        let direction = if edge.forward { 1.0 } else { -1.0 };
+        let (moved, again) = match (self.pages.as_mut(), self.session.book().pages()) {
+            (Some(paged), Some(source)) => {
+                let by_pages = paged.view.arrangement().zoom == Zoom::FitPage;
+                let moved = if by_pages {
+                    paged.view.step(edge.forward, true)
+                } else {
+                    // Faster, the further out the pointer is.
+                    let distance = (4.0 + 14.0 * edge.depth) * self.scale;
+                    paged.view.scroll_by(0.0, direction * distance)
+                };
+                if moved {
+                    let height = self.session.size().1 as f32;
+                    paged.extend_selection(source, x, y.clamp(0.0, (height - 1.0).max(0.0)));
+                }
+                (moved, if by_pages { EDGE_PAGE } else { EDGE_FRAME })
+            }
+            _ => {
+                let by_pages = self.session.pages_shown() > 1;
+                let moved = self.session.scroll_selecting(edge.forward);
+                if moved {
+                    self.extend_text_selection(x, y);
+                }
+                let line = EDGE_LINE.div_f32(1.0 + edge.depth);
+                (moved, if by_pages { EDGE_PAGE } else { line })
+            }
+        };
+        if !moved {
+            // The end of what can be selected: nothing more is due.
+            self.edge = None;
+            return Effect::None;
+        }
+        self.edge = Some(EdgeScroll { due: now + again, ..edge });
+        self.lead_session();
+        self.notice = None;
+        Effect::Redraw
     }
 
     /// Primary button released: ends a selection drag, or is a click.
     fn release_page(&mut self, x: f32, y: f32) -> Effect {
         let pressed = self.press.take().is_some();
+        self.edge = None;
         if !std::mem::take(&mut self.dragging) {
             return if pressed { self.click(x, y) } else { Effect::None };
         }
@@ -1669,10 +1804,9 @@ impl Reader {
         // coming up - on the bar, which is not there under the panel or
         // the help.
         let naming = if self.drawer.is_some() || self.help.is_some() { None } else { self.bar.tooltip_due() };
-        match (self.indicator.1, naming) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        // And the text moving on under a selection held at an edge.
+        let moving = self.edge.map(|edge| edge.due);
+        [self.indicator.1, naming, moving].into_iter().flatten().min()
     }
 
     /// Use a quiet moment: draw the page that will be wanted next.
@@ -2018,6 +2152,21 @@ mod tests {
         fn draw_page(&self, _: usize, width: u32, height: u32) -> Option<Vec<u8>> {
             Some(vec![255; width as usize * height as usize * 3])
         }
+        /// Twenty lines a page, 30 points apart from 100 down.
+        fn page_text(&self, page: usize) -> Vec<cogitata_model::PageRun> {
+            let line = |line: usize| {
+                let text = format!("page {} line {line}", page + 1);
+                cogitata_model::PageRun {
+                    x: 50.0,
+                    y: 100.0 + 30.0 * line as f32,
+                    width: 8.0 * text.len() as f32,
+                    height: 20.0,
+                    text,
+                    offsets: Vec::new(),
+                }
+            };
+            (0..20).map(line).collect()
+        }
         fn locator(&self, page: usize) -> Locator {
             Locator::chapter_start(page)
         }
@@ -2026,15 +2175,55 @@ mod tests {
         }
     }
 
+    /// A book of text: one chapter of 300 short paragraphs.
+    struct Prose(Metadata);
+
+    impl BookSource for Prose {
+        fn metadata(&self) -> &Metadata {
+            &self.0
+        }
+        fn toc(&self) -> &[TocEntry] {
+            &[]
+        }
+        fn chapter_count(&self) -> usize {
+            1
+        }
+        fn chapter(&self, _: usize) -> cogitata_model::Result<Chapter> {
+            use cogitata_model::{Block, BlockStyle, Inline, Paragraph, TextRun, TextStyle};
+            let paragraph = |number: usize| {
+                let run =
+                    TextRun { text: format!("Paragraph {number}."), style: TextStyle::default(), link: None };
+                Block::Paragraph(Paragraph { style: BlockStyle::default(), inlines: vec![Inline::Text(run)] })
+            };
+            Ok(Chapter { blocks: (0..300).map(paragraph).collect(), links: Vec::new() })
+        }
+        fn chapter_weight(&self, _: usize) -> u64 {
+            1
+        }
+        fn resource(&self, path: &str) -> cogitata_model::Result<Vec<u8>> {
+            Err(BookError::NotFound(path.to_owned()))
+        }
+    }
+
     const WINDOW: (u32, u32) = (820, 600);
 
     /// A reader of such a book in a window, as the program sets one up.
     fn reader(sidebar_width: f32, sidebar_pinned: bool) -> Reader {
+        reader_of(Box::new(Sheets::new(40)), Zoom::FitPage, PageMode::One, sidebar_width, sidebar_pinned)
+    }
+
+    fn reader_of(
+        book: Box<dyn BookSource>,
+        zoom: Zoom,
+        pages: PageMode,
+        sidebar_width: f32,
+        sidebar_pinned: bool,
+    ) -> Reader {
         let preferences = Preferences {
             font_px: 19.0,
             theme: 0,
-            pages: PageMode::One,
-            zoom: Zoom::FitPage,
+            pages,
+            zoom,
             trim: false,
             cover: false,
             wide: false,
@@ -2043,7 +2232,7 @@ mod tests {
         };
         let fonts: Rc<dyn FontBackend> = Rc::new(FontSet::new(BundledFonts, FontNames::default()));
         let settings = Reader::view_settings(&preferences, 1.0);
-        let session = Session::open(Box::new(Sheets::new(40)), Rc::clone(&fonts), settings, WINDOW, None);
+        let session = Session::open(book, Rc::clone(&fonts), settings, WINDOW, None);
         let mut reader = Reader::new(session, fonts, preferences, 1.0);
         reader.follow_session();
         reader
@@ -2137,5 +2326,93 @@ mod tests {
         reader.hover(100.0, 300.0);
         reader.wheel(1.0, Instant::now() + Duration::from_secs(2));
         assert_eq!(page(&reader), 1);
+    }
+
+    /// Hold the selection that is being dragged at a point for a while:
+    /// time (`now`, which only goes forward) passes in steps, and each
+    /// moment's due work is done. Returns how often the view moved.
+    fn hold(reader: &mut Reader, now: &mut Instant, x: f32, y: f32, steps: usize) -> usize {
+        reader.pointer_moved(x, y);
+        let mut moved = 0;
+        for _ in 0..steps {
+            *now += Duration::from_millis(900);
+            if reader.tick(*now) == Effect::Redraw {
+                moved += 1;
+            }
+            // Nothing is due sooner than the reader says.
+            assert!(reader.tick(*now) == Effect::None, "one step at a time");
+        }
+        moved
+    }
+
+    #[test]
+    fn a_selection_held_at_the_edge_of_fixed_pages_runs_on_to_the_next_page() {
+        // Pages as wide as the window, one below the other.
+        let mut reader = reader_of(Box::new(Sheets::new(40)), Zoom::FitWidth, PageMode::One, 320.0, false);
+        paint(&mut reader);
+        let scale = 820.0 / 600.0;
+        // From the first line of the first page, down a few lines...
+        reader.press(51.0 * scale, 110.0 * scale);
+        reader.pointer_moved(200.0 * scale, 200.0 * scale);
+        assert_eq!(reader.next_wake(), None, "in the middle of the view nothing moves");
+        assert_eq!(reader.tick(Instant::now() + Duration::from_secs(5)), Effect::None);
+        // ...and to the bottom edge of the window, held there.
+        reader.pointer_moved(200.0 * scale, 596.0);
+        let due = reader.next_wake().expect("the text is about to move");
+        assert!(due > Instant::now(), "after a moment, not at once");
+        assert_eq!(reader.tick(Instant::now()), Effect::None, "not before");
+        let top = reader.pages.as_ref().unwrap().view.pages_in_view();
+        let mut now = Instant::now();
+        assert!(hold(&mut reader, &mut now, 200.0 * scale, 596.0, 400) > 50);
+        let source = Sheets::new(40);
+        let paged = reader.pages.as_mut().unwrap();
+        assert!(paged.view.pages_in_view().1 > top.1, "further pages have come into view");
+        let stretches = paged.stretches(&source);
+        assert!(stretches.len() >= 2 && stretches[0].page == 0, "{stretches:?}");
+        let text = paged.selected_text(&source).unwrap();
+        assert!(text.starts_with("page 1 line 0") && text.contains("page 2 line 3"), "{text}");
+        // Back in the middle of the view: it stops. Released: over.
+        reader.pointer_moved(200.0 * scale, 300.0);
+        assert_eq!(reader.next_wake(), None);
+        reader.pointer_moved(200.0 * scale, 596.0);
+        reader.release(200.0 * scale, 596.0);
+        assert_eq!(reader.tick(now + Duration::from_secs(5)), Effect::None);
+        // Highlighted, it is a highlight on each of its pages.
+        reader.execute(Command::Highlight);
+        assert_eq!(reader.session.annotations().iter().count(), stretches.len());
+    }
+
+    #[test]
+    fn a_selection_held_at_the_edge_of_a_page_of_text_runs_on_through_the_chapter() {
+        let mut reader =
+            reader_of(Box::new(Prose(Metadata::default())), Zoom::FitPage, PageMode::One, 320.0, false);
+        paint(&mut reader);
+        let area = reader.session.text_area();
+        reader.press(area.x + 40.0, area.y + 12.0);
+        reader.pointer_moved(area.x + 60.0, area.y + area.h / 2.0);
+        let on_one_page = reader.session.selected_text().unwrap().lines().count();
+        assert!(on_one_page >= 2);
+        // Down past the bottom of the window, held there.
+        let mut now = Instant::now();
+        assert!(hold(&mut reader, &mut now, area.x + 60.0, WINDOW.1 as f32 + 40.0, 60) >= 50);
+        let text = reader.session.selected_text().unwrap();
+        assert!(
+            text.starts_with("Paragraph 0.") && text.lines().count() > on_one_page + 50,
+            "{}",
+            text.len()
+        );
+        assert!(reader.session.locator().position.block > 20, "the text has moved on");
+        // Up past the top: back again, the selection shrinking.
+        let before = text.lines().count();
+        assert!(hold(&mut reader, &mut now, area.x + 60.0, -30.0, 20) >= 15);
+        assert!(reader.session.selected_text().unwrap().lines().count() < before);
+        reader.release(area.x + 60.0, -30.0);
+        assert_eq!(reader.next_wake(), None);
+        // To the end of the chapter, it comes to rest by itself.
+        reader.press(area.x + 40.0, area.y + 12.0);
+        reader.pointer_moved(area.x + 60.0, area.y + 40.0);
+        hold(&mut reader, &mut now, area.x + 60.0, WINDOW.1 as f32 - 2.0, 400);
+        assert_eq!(reader.next_wake(), None, "nothing more to move to");
+        assert!(reader.session.selected_text().unwrap().ends_with("Paragraph 299."));
     }
 }

@@ -28,6 +28,14 @@ fn distance(value: f32, start: f32, length: f32) -> f32 {
 }
 
 impl Page {
+    /// From the top of the page's first line of text to the bottom of
+    /// its last. `None` on a page without text.
+    pub fn text_span(&self) -> Option<(f32, f32)> {
+        let top = self.texts.iter().map(|item| item.top).min_by(f32::total_cmp)?;
+        let bottom = self.texts.iter().map(|item| item.top + item.height).max_by(f32::total_cmp)?;
+        Some((top, bottom))
+    }
+
     /// The content position closest to a point: the boundary between two
     /// characters nearest to it, on the nearest line. `None` on a page
     /// without text.

@@ -56,7 +56,8 @@ cargo build --release -p cogitata --no-default-features --features tui   # the t
 | Q | quit |
 
 Mouse: move to the top edge for the bar (sidebar, bookmark, text size, theme, help); click links; click the left or right third of the page to turn pages; drag over text
-to select it; click a highlight to see its note.
+to select it - held at the top or bottom edge of the window, the text moves on and the
+selection with it, to the end of the chapter; click a highlight to see its note.
 
 Footnotes: click a reference to jump to its note; the note's number is then a link back to
 where you were (in any format, whether or not the book has back-links), and Backspace
@@ -265,7 +266,7 @@ pages sit side by side, almost touching.
 | `C` | Colours: light, sepia paper, or night (paper dark, ink light, colours keeping their hue) |
 | `G` digits Enter | Go to a page; Backspace afterwards returns |
 | `/` or Ctrl+F | Search the book; Enter or `N` next, `P` previous, Esc done |
-| drag over text | Select it (double click: a word); Ctrl+C copies, `H` highlights, `M` adds a note. Selected text is also what the middle mouse button pastes |
+| drag over text | Select it (double click: a word); Ctrl+C copies, `H` highlights, `M` adds a note. Selected text is also what the middle mouse button pastes. Held at the top or bottom edge of the window, the pages move on and the selection runs over as many of them as you like (highlighted, it is a highlight on each page) |
 | drag beside text | Move the page |
 | click | Follow a link inside the page (contents pages, references) |
 | `Home` `End` | First or last page |
