@@ -27,6 +27,7 @@ use crate::progress::{Mark, ProgressLine};
 use crate::sidebar::{self, Hit, Row, Sidebar, Tab};
 use crate::topbar::TopBar;
 use crate::topbar::{BarButton, BarState};
+use crate::turner::PageTurner;
 
 pub const THEMES: [(&str, Theme); 3] =
     [("light", Theme::LIGHT), ("sepia", Theme::SEPIA), ("dark", Theme::DARK)];
@@ -238,6 +239,8 @@ pub struct Reader {
     /// What to call the book if it does not say itself: its file's name.
     fallback_title: String,
     progress: ProgressLine,
+    /// The arrows at the side edges that turn the page.
+    turner: PageTurner,
     /// The session's position the page view was last brought in line
     /// with (either may move; the other then follows).
     synced: Locator,
@@ -277,6 +280,7 @@ impl Reader {
             scratch: Vec::new(),
             fallback_title: String::new(),
             progress,
+            turner: PageTurner::default(),
             pages,
             entry: None,
             selecting: false,
@@ -1550,7 +1554,7 @@ impl Reader {
     }
 
     /// A click on a fixed page: a link, a highlight, a word (clicked
-    /// twice), or an edge of the view to turn the page.
+    /// twice).
     fn click_on_page(&mut self, x: f32, y: f32) -> Effect {
         let now = Instant::now();
         let double = self.last_click.is_some_and(|(at, x0, y0)| {
@@ -1588,13 +1592,28 @@ impl Reader {
             self.focused = hit;
             return Effect::Redraw;
         }
-        // Tap zones: the outer thirds of the view turn the page.
-        let third = canvas_third(&paged.view, x);
-        if third == 0 {
-            return Effect::None;
+        Effect::None
+    }
+
+    /// A click on one of the arrows at the side edges: the next page (or
+    /// pair of pages), or the one before.
+    fn turn_page(&mut self, forward: bool) -> Effect {
+        self.focused = None;
+        match self.pages.as_mut() {
+            Some(paged) => {
+                paged.clear_selection();
+                paged.view.step(forward, true);
+                self.lead_session();
+            }
+            None => {
+                self.session.clear_selection();
+                if forward {
+                    self.session.next_page();
+                } else {
+                    self.session.prev_page();
+                }
+            }
         }
-        paged.view.step(third > 0, true);
-        self.lead_session();
         Effect::Redraw
     }
 
@@ -1657,6 +1676,9 @@ impl Reader {
                 None => Effect::None,
             };
         }
+        if let Some(forward) = self.turner.aimed() {
+            return self.turn_page(forward);
+        }
         if self.pages.is_some() {
             return self.click_on_page(x, y);
         }
@@ -1670,15 +1692,7 @@ impl Reader {
                 if let Some(annotation) = self.session.annotation_at(x, y) {
                     self.focused = Some(annotation.id);
                 } else if !was_focused {
-                    // Tap zones: outer thirds of the view turn the page.
-                    let third = self.view_width() / 3.0;
-                    if x < third {
-                        self.session.prev_page();
-                    } else if x > 2.0 * third {
-                        self.session.next_page();
-                    } else {
-                        return Effect::None;
-                    }
+                    return Effect::None;
                 }
             }
         }
@@ -1780,7 +1794,7 @@ impl Reader {
         match &self.drawer {
             Some(drawer) => matches!(drawer.sidebar.hit(x, y), Hit::Tab(_) | Hit::Row(_) | Hit::Pin),
             None if self.menu.as_ref().is_some_and(|menu| matches!(menu.hit(x, y), MenuHit::Item(_))) => true,
-            None if self.progress.pointed().is_some() => true,
+            None if self.progress.pointed().is_some() || self.turner.aimed().is_some() => true,
             None if self.bar.contains(y) => self.bar.button_at(x, y).is_some(),
             None => match (&self.pages, self.session.book().pages()) {
                 (Some(paged), Some(source)) => paged.link_at(source, x, y).is_some(),
@@ -1798,11 +1812,15 @@ impl Reader {
             return Effect::None;
         }
         let changed = match &mut self.drawer {
-            Some(drawer) => drawer.sidebar.hover(x, y),
+            Some(drawer) => drawer.sidebar.hover(x, y) | self.turner.leave(),
             // Both are told, so that each can step back for the other.
             None => {
                 let over_menu = self.menu.as_mut().is_some_and(|menu| menu.hover(x, y));
-                over_menu | self.bar.pointer(x, y, Instant::now()) | self.progress.pointer(x, y)
+                let chrome = over_menu | self.bar.pointer(x, y, Instant::now()) | self.progress.pointer(x, y);
+                // The arrows keep out of the way of what is drawn over
+                // the page.
+                let taken = self.menu.is_some() || self.bar.contains(y) || self.progress.pointed().is_some();
+                chrome | if taken { self.turner.leave() } else { self.turner.pointer(x, y) }
             }
         };
         if changed {
@@ -1815,7 +1833,7 @@ impl Reader {
     /// The pointer left the window.
     pub fn pointer_left(&mut self) -> Effect {
         let hovering = self.drawer.as_mut().is_some_and(|drawer| drawer.sidebar.hover(f32::MAX, 0.0));
-        if self.bar.hide() | self.progress.leave() || hovering {
+        if self.bar.hide() | self.progress.leave() | self.turner.leave() || hovering {
             Effect::Redraw
         } else {
             Effect::None
@@ -1868,11 +1886,6 @@ impl Reader {
     /// Whether the sidebar, the help screen or the note editor is over the page.
     fn covered(&self) -> bool {
         self.drawer.is_some() || self.editor.is_some() || self.help.is_some()
-    }
-
-    fn view_width(&self) -> f32 {
-        let area = self.session.text_area();
-        area.x * 2.0 + area.w
     }
 
     // ----- Painting --------------------------------------------------------
@@ -2049,6 +2062,7 @@ impl Reader {
             }
             None => {
                 self.progress.draw(canvas, &theme, self.scale, progress);
+                self.turner.draw(canvas, &theme, self.scale);
                 let title = self.title();
                 let place = page_words
                     .as_ref()
@@ -2078,19 +2092,6 @@ impl Reader {
             });
         }
         title.unwrap_or_else(|| self.title())
-    }
-}
-
-/// Which third of the view a point is in: -1 the left, 1 the right,
-/// 0 the middle.
-fn canvas_third(view: &PageView, x: f32) -> i32 {
-    let third = view.width() / 3.0;
-    if x < third {
-        -1
-    } else if x > 2.0 * third {
-        1
-    } else {
-        0
     }
 }
 
@@ -2439,6 +2440,74 @@ mod tests {
         hold(&mut reader, &mut now, area.x + 60.0, WINDOW.1 as f32 - 2.0, 400);
         assert_eq!(reader.next_wake(), None, "nothing more to move to");
         assert!(reader.session.selected_text().unwrap().ends_with("Paragraph 299."));
+    }
+
+    /// Move the pointer to a place and click there.
+    fn click_at(reader: &mut Reader, x: f32, y: f32) {
+        reader.hover(x, y);
+        paint(reader);
+        reader.press(x, y);
+        reader.release(x, y);
+    }
+
+    #[test]
+    fn only_a_click_on_an_arrow_at_the_side_turns_fixed_pages() {
+        let mut reader = reader(sidebar::DEFAULT_WIDTH, false);
+        paint(&mut reader);
+        let (width, middle) = (WINDOW.0 as f32, WINDOW.1 as f32 / 2.0);
+        // A click near the edge, but not on the arrow it brings up,
+        // leaves the page where it is; so does one in the middle.
+        click_at(&mut reader, width - 30.0, 120.0);
+        click_at(&mut reader, width / 2.0, middle);
+        assert_eq!(page(&reader), 0);
+        assert!(!reader.is_clickable(width - 30.0, 120.0));
+        // On the arrow: forward, and again; the left one goes back.
+        assert_eq!(reader.hover(width - 34.0, middle), Effect::Redraw);
+        assert!(reader.is_clickable(width - 34.0, middle));
+        click_at(&mut reader, width - 34.0, middle);
+        click_at(&mut reader, width - 34.0, middle);
+        assert_eq!(page(&reader), 2);
+        click_at(&mut reader, 34.0, middle);
+        assert_eq!(page(&reader), 1);
+        // With the pointer gone there is no arrow, and nothing to click.
+        assert_eq!(reader.pointer_left(), Effect::Redraw);
+        assert!(!reader.is_clickable(34.0, middle));
+        // A panel docked at the left moves the page, and the left arrow
+        // with it: where the arrow was is the panel now.
+        reader.execute(Command::Contents);
+        reader.toggle_pin();
+        paint(&mut reader);
+        let dock = reader.dock();
+        assert!(dock > 100.0);
+        assert!(!reader.is_clickable(dock + 34.0, middle), "no arrow until the pointer comes");
+        click_at(&mut reader, dock + 34.0, middle);
+        assert_eq!(page(&reader), 0);
+        click_at(&mut reader, width - 34.0, middle);
+        assert_eq!(page(&reader), 1);
+    }
+
+    #[test]
+    fn only_a_click_on_an_arrow_at_the_side_turns_a_page_of_text() {
+        let mut reader =
+            reader_of(Box::new(Prose(Metadata::default())), Zoom::FitPage, PageMode::One, 320.0, false);
+        paint(&mut reader);
+        let (width, middle) = (WINDOW.0 as f32, WINDOW.1 as f32 / 2.0);
+        let block = |reader: &Reader| reader.session.locator().position.block;
+        click_at(&mut reader, width - 30.0, 120.0);
+        click_at(&mut reader, 200.0, middle);
+        assert_eq!(block(&reader), 0, "a click in the margin or on the text turns nothing");
+        click_at(&mut reader, width - 34.0, middle);
+        let second = block(&reader);
+        assert!(second > 0);
+        click_at(&mut reader, width - 34.0, middle);
+        assert!(block(&reader) > second);
+        click_at(&mut reader, 34.0, middle);
+        assert_eq!(block(&reader), second);
+        // The menu open over the page: the arrows keep out of its way.
+        reader.execute(Command::ViewMenu);
+        assert!(reader.menu.is_some());
+        click_at(&mut reader, width - 34.0, middle);
+        assert_eq!(block(&reader), second, "that click only closed the menu");
     }
 
     /// Remembers what was copied, and where to.

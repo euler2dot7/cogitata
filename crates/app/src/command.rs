@@ -167,7 +167,7 @@ pub const HELP: &[HelpSection] = &[
             ("Click the pin", "Keep the side panel open beside the page"),
             ("Move to the bottom edge", "Chapters on the progress line; click to go"),
             ("Click a link", "Follow it"),
-            ("Click a page edge", "Previous or next page"),
+            ("Move to the left or right edge", "An arrow; click it to turn the page"),
             ("Wheel", "Scroll three lines"),
         ],
     },

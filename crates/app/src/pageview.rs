@@ -665,11 +665,6 @@ impl PageView {
         self.sizes.len()
     }
 
-    /// The width of the view, in pixels.
-    pub fn width(&self) -> f32 {
-        self.view.0
-    }
-
     // ----- Painting --------------------------------------------------------
 
     /// The size a page is drawn at for a frame: all of it, though only

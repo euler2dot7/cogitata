@@ -140,9 +140,9 @@ MOUSE:
     The side panel has the contents, the bookmarks and the highlights. Drag
     its right edge to make it wider or narrower; click its pin to keep it
     open beside the page, which then takes the rest of the window.
-    Click a link to follow it; click the left or right third of the page to
-    turn pages. The wheel scrolls by lines (with two pages in view it turns
-    pages, as do Down and Up).
+    Click a link to follow it. Move the pointer to the left or right edge
+    for an arrow, and click the arrow to turn the page. The wheel scrolls by
+    lines (with two pages in view it turns pages, as do Down and Up).
     Drag over text to select it, then press H to highlight it or M to
     highlight it and write a note. Click a highlight to see its note; H then
     changes its colour, M edits the note, Del removes it.

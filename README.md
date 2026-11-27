@@ -55,7 +55,7 @@ cargo build --release -p cogitata --no-default-features --features tui   # the t
 | ? or F1 | show all keys |
 | Q | quit |
 
-Mouse: move to the top edge for the bar (sidebar, bookmark, text size, theme, help); click links; click the left or right third of the page to turn pages; drag over text
+Mouse: move to the top edge for the bar (sidebar, bookmark, text size, theme, help); click links; move to the left or right edge for an arrow, and click it to turn the page; drag over text
 to select it - held at the top or bottom edge of the window, the text moves on and the
 selection with it, to the end of the chapter. What is selected can be pasted elsewhere
 with the middle mouse button, and Ctrl+C copies it (through `xclip`, `xsel` or, under

@@ -39,6 +39,8 @@ mod terminal;
 #[cfg(feature = "gui")]
 mod topbar;
 #[cfg(feature = "gui")]
+mod turner;
+#[cfg(feature = "gui")]
 mod window;
 
 #[cfg(not(any(feature = "gui", feature = "tui")))]
