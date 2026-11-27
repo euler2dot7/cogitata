@@ -6,13 +6,13 @@
 //! That is all that is needed to put the text back into reading order.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::file::File;
 use crate::font::Font;
 use crate::matrix::{then, Matrix, IDENTITY};
 use crate::object::{Dict, Lexer, Object, ObjectId, Token};
+use crate::recent::Recent;
 
 /// A piece of text as the page shows it, in page coordinates (points,
 /// y upwards).
@@ -52,9 +52,20 @@ pub(crate) struct PageContent {
     pub pictures: Vec<Picture>,
 }
 
-/// The fonts of a document, read once each.
-#[derive(Debug, Default)]
-pub(crate) struct Fonts(RefCell<HashMap<ObjectId, Rc<Font>>>);
+/// What is known of the fonts of a document for reading its text (the
+/// meaning and width of their codes) is kept up to this many bytes.
+const FONTS_KEPT: usize = 4 * 1024 * 1024;
+
+/// The fonts of a document, each read when it is first used and kept
+/// while it is used now and then ([`Recent`]).
+#[derive(Debug)]
+pub(crate) struct Fonts(RefCell<Recent<ObjectId, Font>>);
+
+impl Default for Fonts {
+    fn default() -> Self {
+        Self(RefCell::new(Recent::new(FONTS_KEPT)))
+    }
+}
 
 impl Fonts {
     pub fn get(&self, file: &File, reference: &Object) -> Option<Rc<Font>> {
@@ -62,11 +73,11 @@ impl Fonts {
             // Written out in place: nothing to remember it by.
             return file.dict(reference).map(|dict| Rc::new(Font::load(file, &dict)));
         };
-        if let Some(font) = self.0.borrow().get(id) {
-            return Some(Rc::clone(font));
+        if let Some(font) = self.0.borrow_mut().get(id) {
+            return Some(font);
         }
         let font = Rc::new(Font::load(file, &*file.dict(reference)?));
-        self.0.borrow_mut().insert(*id, Rc::clone(&font));
+        self.0.borrow_mut().put(*id, Rc::clone(&font));
         Some(font)
     }
 }

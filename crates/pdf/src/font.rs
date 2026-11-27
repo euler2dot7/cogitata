@@ -7,6 +7,7 @@ use crate::cmap::CMap;
 use crate::file::File;
 use crate::glyphs::{glyph_char, Encoding};
 use crate::object::{Dict, Object};
+use crate::recent::Weighed;
 
 /// The width assumed for a glyph whose font does not say, in 1/1000 em.
 const DEFAULT_WIDTH: f32 = 500.0;
@@ -28,6 +29,14 @@ pub(crate) struct Font {
     pub bold: bool,
     pub italic: bool,
     pub monospace: bool,
+}
+
+impl Weighed for Font {
+    /// Its tables: a few dozen bytes for each code it knows of.
+    fn weight(&self) -> usize {
+        let codes = self.widths.len() + self.to_unicode.as_ref().map_or(0, CMap::len);
+        1024 + codes * 32 + if self.table.is_some() { 1024 } else { 0 }
+    }
 }
 
 impl Font {

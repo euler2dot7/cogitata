@@ -81,6 +81,12 @@ pub(crate) struct Type1 {
 }
 
 impl Type1 {
+    /// How large the font's programs are.
+    pub fn bytes(&self) -> usize {
+        let programs = |programs: &mut dyn Iterator<Item = &Vec<u8>>| programs.map(Vec::len).sum::<usize>();
+        programs(&mut self.subroutines.iter()) + programs(&mut self.glyphs.iter().map(|(_, program)| program))
+    }
+
     /// Read a font file. `clear_length`: how long the readable part is,
     /// if the PDF says.
     pub fn parse(data: &[u8], clear_length: Option<usize>) -> Option<Self> {

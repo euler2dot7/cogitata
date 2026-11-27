@@ -129,6 +129,11 @@ impl CMap {
         }
     }
 
+    /// How many entries the table has.
+    pub fn len(&self) -> usize {
+        self.chars.len() + self.strings.len() + self.ranges.len()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.chars.is_empty() && self.strings.is_empty() && self.ranges.is_empty()
     }

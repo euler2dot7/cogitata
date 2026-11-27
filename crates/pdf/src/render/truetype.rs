@@ -46,6 +46,11 @@ fn u32_at(data: &[u8], at: usize) -> Option<u32> {
 }
 
 impl TrueType {
+    /// How large the font file is.
+    pub fn bytes(&self) -> usize {
+        self.data.len()
+    }
+
     /// Read a font file's tables. `None` if it is not a font with
     /// glyphs to draw (outlines of either kind).
     pub fn parse(data: Rc<[u8]>) -> Option<Self> {

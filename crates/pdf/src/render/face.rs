@@ -17,6 +17,7 @@ use crate::font::{simple_table, Font};
 use crate::glyphs::{glyph_char, Encoding};
 use crate::matrix::{self, Matrix};
 use crate::object::{Dict, Object, ObjectId};
+use crate::recent::{Recent, Weighed};
 
 use super::cff::Cff;
 use super::outline::Outline;
@@ -373,11 +374,37 @@ impl Named<'_> {
     }
 }
 
-/// The faces of a document, read once each.
-#[derive(Default)]
+/// The font files of a document, read and with the glyphs drawn from
+/// them, are kept up to this many bytes.
+const FACES_KEPT: usize = 16 * 1024 * 1024;
+/// What a face takes besides its font file: its tables of glyphs, and
+/// the outlines of those that were drawn.
+const FACE_OVERHEAD: usize = 16 * 1024;
+
+impl Weighed for Face {
+    fn weight(&self) -> usize {
+        let program = match &self.program {
+            Program::None => 0,
+            Program::TrueType(font) => font.bytes(),
+            Program::Cff(font) => font.bytes(),
+            Program::Type1(font) => font.bytes(),
+            Program::OpenType(tables, outlines) => tables.bytes() + outlines.bytes(),
+        };
+        program + FACE_OVERHEAD
+    }
+}
+
+/// The faces of a document, each read when it is first used and kept
+/// while it is used now and then ([`Recent`]).
 pub(crate) struct Faces {
-    loaded: RefCell<HashMap<ObjectId, Rc<Face>>>,
+    loaded: RefCell<Recent<ObjectId, Face>>,
     pub substitutes: Option<Box<dyn SubstituteFonts>>,
+}
+
+impl Default for Faces {
+    fn default() -> Self {
+        Self { loaded: RefCell::new(Recent::new(FACES_KEPT)), substitutes: None }
+    }
 }
 
 impl Faces {
@@ -387,11 +414,11 @@ impl Faces {
         let Object::Ref(id) = reference else {
             return load();
         };
-        if let Some(face) = self.loaded.borrow().get(id) {
-            return Some(Rc::clone(face));
+        if let Some(face) = self.loaded.borrow_mut().get(id) {
+            return Some(face);
         }
         let face = load()?;
-        self.loaded.borrow_mut().insert(*id, Rc::clone(&face));
+        self.loaded.borrow_mut().put(*id, Rc::clone(&face));
         Some(face)
     }
 }

@@ -47,6 +47,7 @@ mod language;
 mod matrix;
 mod object;
 mod pages;
+mod recent;
 mod render;
 mod source;
 mod text;

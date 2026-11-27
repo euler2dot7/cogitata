@@ -169,6 +169,11 @@ pub(crate) struct Cff {
 }
 
 impl Cff {
+    /// How large the font's data is.
+    pub fn bytes(&self) -> usize {
+        self.data.len()
+    }
+
     pub fn parse(data: Vec<u8>) -> Option<Self> {
         let header = usize::from(*data.get(2)?);
         let font_names = Index::parse(&data, header)?;
