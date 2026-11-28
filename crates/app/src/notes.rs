@@ -14,10 +14,14 @@ use cogitata_render::{Canvas, Theme};
 
 use crate::chrome::{border, draw_status, surface};
 
-/// The box: its width and greatest height, the space around the note in
-/// it, and how far from the pointer it comes up (logical pixels).
-const BOX_WIDTH: f32 = 460.0;
-const BOX_MAX_HEIGHT: f32 = 320.0;
+/// How wide the note in a box is, in em of the book's text: a line of
+/// some fifty characters, whatever the text size. It is never wider than
+/// the column of the page.
+const BOX_LINE_EM: f32 = 26.0;
+/// The most of the view's height a box takes; a longer note scrolls.
+const BOX_MAX_SHARE: f32 = 0.4;
+/// The space around the note in its box, and how far from the pointer
+/// the box comes up (logical pixels).
 const BOX_PADDING: f32 = 14.0;
 const BOX_AWAY: f32 = 16.0;
 /// It keeps this far from the edges of the view...
@@ -45,20 +49,30 @@ pub struct NoteBox {
 }
 
 impl NoteBox {
-    /// The inner width a note is laid out to for a view this wide.
-    pub fn text_width(view_width: f32, scale: f32) -> f32 {
-        let width = (BOX_WIDTH * scale).min(view_width - 2.0 * BOX_MARGIN * scale);
-        (width - 2.0 * BOX_PADDING * scale).max(1.0)
+    /// The width a note is laid out to, for text of `font_px` in a
+    /// column `column_width` wide.
+    pub fn text_width(font_px: f32, column_width: f32, scale: f32) -> f32 {
+        (BOX_LINE_EM * font_px).min(column_width - 2.0 * BOX_PADDING * scale).max(1.0)
     }
 
     /// A box for `excerpt` (laid out to [`NoteBox::text_width`]) by the
-    /// pointer: below it if there is room, otherwise above.
-    pub fn new(link: LinkId, excerpt: Excerpt, pointer: (f32, f32), view: (f32, f32), scale: f32) -> Self {
+    /// pointer: below it if there is room, otherwise above; within the
+    /// text column (`column`: its left edge and width) from side to side.
+    pub fn new(
+        link: LinkId,
+        excerpt: Excerpt,
+        pointer: (f32, f32),
+        view: (f32, f32),
+        column: (f32, f32),
+        scale: f32,
+    ) -> Self {
         let (padding, margin, away) = (BOX_PADDING * scale, BOX_MARGIN * scale, BOX_AWAY * scale);
         let (text_width, text_height) = excerpt.size();
         let width = text_width + 2.0 * padding;
-        let height = (text_height + 2.0 * padding).min(BOX_MAX_HEIGHT * scale).min(view.1 - 2.0 * margin);
-        let x = (pointer.0 - width / 2.0).clamp(margin, (view.0 - width - margin).max(margin));
+        let most = (view.1 * BOX_MAX_SHARE).max(4.0 * padding).min(view.1 - 2.0 * margin);
+        let height = (text_height + 2.0 * padding).min(most);
+        let (left, right) = (column.0.max(margin), (column.0 + column.1).min(view.0 - margin));
+        let x = (pointer.0 - width / 2.0).clamp(left, (right - width).max(left));
         let below = pointer.1 + away;
         let y =
             if below + height + margin <= view.1 { below } else { (pointer.1 - away - height).max(margin) };
@@ -69,6 +83,11 @@ impl NoteBox {
             scroll: 0.0,
             scale,
         }
+    }
+
+    #[cfg(test)]
+    pub fn rect(&self) -> (f32, f32, f32, f32) {
+        self.rect
     }
 
     pub fn link(&self) -> LinkId {

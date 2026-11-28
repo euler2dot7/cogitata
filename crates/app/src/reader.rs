@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use cogitata_annotations::{AnnotationId, HighlightColor};
 use cogitata_engine::{Activation, PageMode, Session, ViewSettings};
 use cogitata_fonts::FontBackend;
-use cogitata_model::{Locator, PageAim, Position, Target, TocEntry};
+use cogitata_model::{LinkId, Locator, PageAim, Position, Target, TocEntry};
 use cogitata_render::{draw_text, Canvas, Color, Theme};
 
 use crate::chrome::{draw_help, draw_sheet, draw_status, Sheet};
@@ -49,6 +49,8 @@ const DRAG_THRESHOLD: f32 = 4.0;
 /// A selection dragged to within this many (logical) pixels of the top
 /// or bottom edge of the view, or beyond it, moves the text along.
 const EDGE_ZONE: f32 = 28.0;
+/// How long the pointer rests on a reference before its note comes up.
+const NOTE_DELAY: Duration = Duration::from_millis(250);
 /// How long the pointer rests at the edge before the text starts to
 /// move, and how often it then moves: a line of text (sooner, the
 /// further out the pointer is), a little of a fixed page, or - where
@@ -244,6 +246,10 @@ pub struct Reader {
     turner: PageTurner,
     /// The note of the reference the pointer is on, in a box beside it.
     note_box: Option<NoteBox>,
+    /// The reference the pointer has come to rest on, and when its note
+    /// is due: not at once, so that a pointer only passing over the
+    /// text brings nothing up.
+    note_due: Option<(LinkId, Instant)>,
     /// The note of a reference that was clicked, in place of the page.
     note_page: Option<NotePage>,
     /// The session's position the page view was last brought in line
@@ -287,6 +293,7 @@ impl Reader {
             progress,
             turner: PageTurner::default(),
             note_box: None,
+            note_due: None,
             note_page: None,
             pages,
             entry: None,
@@ -1201,17 +1208,40 @@ impl Reader {
         match reference {
             Some(link) if shown == Some(link) => false,
             Some(link) => {
-                let (width, height) = self.session.size();
-                let view = (width as f32, height as f32);
-                let text_width = NoteBox::text_width(view.0, self.scale);
-                let note = self.session.note(link).map(|note| self.session.excerpt(note, text_width));
-                let before = self.note_box.take().is_some();
-                self.note_box = note.map(|note| NoteBox::new(link, note, (x, y), view, self.scale));
-                before || self.note_box.is_some()
+                // Its note comes when the pointer has stayed a moment;
+                // another reference's goes at once.
+                if self.note_due.map(|(due, _)| due) != Some(link) {
+                    self.note_due = Some((link, Instant::now() + NOTE_DELAY));
+                }
+                self.note_box.take().is_some()
             }
-            None if self.note_box.as_ref().is_some_and(|note| note.holds(x, y)) => false,
-            None => self.note_box.take().is_some(),
+            None => {
+                self.note_due = None;
+                let kept = self.note_box.as_ref().is_some_and(|note| note.holds(x, y));
+                !kept && self.note_box.take().is_some()
+            }
         }
+    }
+
+    /// The pointer has rested on a reference long enough: its note
+    /// comes up in a box, if the pointer is still there and nothing has
+    /// come over the page meanwhile. `true` if it did.
+    fn show_due_note(&mut self, now: Instant) -> bool {
+        let Some((link, _)) = self.note_due.filter(|(_, due)| now >= *due) else {
+            return false;
+        };
+        self.note_due = None;
+        let (x, y) = (self.pointer.0 - self.dock(), self.pointer.1);
+        if self.covered() || self.menu.is_some() || self.session.reference_at(x, y) != Some(link) {
+            return false;
+        }
+        let (width, height) = self.session.size();
+        let view = (width as f32, height as f32);
+        let column = self.session.pages_in_view().next().map_or((0.0, view.0), |(rect, _)| (rect.x, rect.w));
+        let text_width = NoteBox::text_width(self.session.settings().font_px, column.1, self.scale);
+        let note = self.session.note(link).map(|note| self.session.excerpt(note, text_width));
+        self.note_box = note.map(|note| NoteBox::new(link, note, (x, y), view, column, self.scale));
+        self.note_box.is_some()
     }
 
     fn execute_in_drawer(&mut self, command: Command) -> Effect {
@@ -1455,6 +1485,7 @@ impl Reader {
         self.dragging = false;
         self.edge = None;
         self.note_box = None;
+        self.note_due = None;
         // A press on the page dismisses the bar shown at start-up.
         let dismissed = !self.bar.contains(y) && self.drawer.is_none() && self.bar.hide();
         self.selecting = false;
@@ -1554,6 +1585,14 @@ impl Reader {
     /// takes in what has come under the pointer. Says whether the view
     /// changed.
     pub fn tick(&mut self, now: Instant) -> Effect {
+        let note = self.show_due_note(now);
+        match self.move_at_edge(now) {
+            Effect::None if note => Effect::Redraw,
+            effect => effect,
+        }
+    }
+
+    fn move_at_edge(&mut self, now: Instant) -> Effect {
         let Some(edge) = self.edge.filter(|edge| now >= edge.due) else {
             return Effect::None;
         };
@@ -1966,7 +2005,9 @@ impl Reader {
         let naming = if self.drawer.is_some() || self.help.is_some() { None } else { self.bar.tooltip_due() };
         // And the text moving on under a selection held at an edge.
         let moving = self.edge.map(|edge| edge.due);
-        [self.indicator.1, naming, moving].into_iter().flatten().min()
+        // And the note of a reference the pointer rests on, coming up.
+        let note = self.note_due.map(|(_, due)| due);
+        [self.indicator.1, naming, moving, note].into_iter().flatten().min()
     }
 
     /// Use a quiet moment: draw the page that will be wanted next.
@@ -2455,8 +2496,23 @@ mod tests {
         // Nothing until the pointer is on a reference.
         assert_eq!(reader.hover(long.0 + 200.0, long.1 + 200.0), Effect::None);
         assert!(reader.note_box.is_none());
-        assert_eq!(reader.hover(long.0, long.1), Effect::Redraw);
+        // On one, and not at once: the pointer may only be passing.
+        assert_eq!(reader.hover(long.0, long.1), Effect::None);
+        let due = reader.next_wake().unwrap();
+        assert!(due > Instant::now() + Duration::from_millis(100));
+        assert_eq!(reader.tick(Instant::now()), Effect::None);
+        assert!(reader.note_box.is_none());
+        assert_eq!(reader.tick(due), Effect::Redraw);
+        assert!(reader.note_box.is_some());
+        assert_eq!(reader.next_wake(), None, "and that is all: nothing more is due");
         assert_eq!(reader.hover(long.0 + 1.0, long.1), Effect::None, "the same reference: the same box");
+        // As wide as some fifty characters of the book's text, within
+        // the column; no higher than two fifths of the window.
+        let (left, top, width, height) = reader.note_box.as_ref().unwrap().rect();
+        let area = reader.session.text_area();
+        assert!((width - (26.0 * 19.0 + 28.0)).abs() <= 1.0, "{width}");
+        assert!(left >= area.x && left + width <= area.x + area.w + 0.5);
+        assert!(top > long.1 && height <= WINDOW.1 as f32 * 0.4 + 0.5);
         let before = {
             let mut pixels = vec![0u32; WINDOW.0 as usize * WINDOW.1 as usize];
             reader.paint(&mut Canvas::new(&mut pixels, WINDOW.0, WINDOW.1).unwrap());
@@ -2477,13 +2533,22 @@ mod tests {
             pixels
         };
         assert_ne!(before, after, "the note has moved in its box");
-        // The other reference: its own note, a short one that does not move.
+        // The other reference: the first note goes at once, and its own
+        // comes after the moment - a short one that does not move.
         assert_eq!(reader.hover(short.0, short.1), Effect::Redraw);
+        assert!(reader.note_box.is_none());
+        assert_eq!(reader.tick(reader.next_wake().unwrap()), Effect::Redraw);
         assert_eq!(reader.wheel(1.0, Instant::now() + Duration::from_secs(1)), Effect::None);
         // Away from both, the box goes; then the wheel moves the page.
         assert_eq!(reader.hover(short.0 + 200.0, short.1 + 400.0), Effect::Redraw);
         assert!(reader.note_box.is_none());
+        // A pointer that passes over a reference and goes on: nothing.
         reader.hover(long.0, long.1);
+        let due = reader.next_wake().unwrap();
+        reader.hover(long.0 + 200.0, long.1 + 300.0);
+        assert_eq!((reader.tick(due), reader.note_box.is_none()), (Effect::None, true));
+        reader.hover(long.0, long.1);
+        reader.tick(reader.next_wake().unwrap());
         assert_eq!(reader.pointer_left(), Effect::Redraw);
         assert!(reader.note_box.is_none());
     }
