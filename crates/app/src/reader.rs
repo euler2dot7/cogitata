@@ -1237,7 +1237,11 @@ impl Reader {
         }
         let (width, height) = self.session.size();
         let view = (width as f32, height as f32);
-        let column = self.session.pages_in_view().next().map_or((0.0, view.0), |(rect, _)| (rect.x, rect.w));
+        // With two pages in view, the box is in the column of the page
+        // the reference is on: the one nearest to the pointer.
+        let away = |&(left, wide): &(f32, f32)| (left - x).max(x - (left + wide)).max(0.0);
+        let columns = self.session.pages_in_view().map(|(rect, _)| (rect.x, rect.w));
+        let column = columns.min_by(|a, b| away(a).total_cmp(&away(b))).unwrap_or((0.0, view.0));
         let text_width = NoteBox::text_width(self.session.settings().font_px, column.1, self.scale);
         let note = self.session.note(link).map(|note| self.session.excerpt(note, text_width));
         self.note_box = note.map(|note| NoteBox::new(link, note, (x, y), view, column, self.scale));
@@ -2419,10 +2423,10 @@ mod tests {
         }
     }
 
-    /// A book of text with notes: a chapter whose first paragraph has
-    /// two references, and a chapter of the notes - the first of them
-    /// long, the second a line.
-    struct Noted(Metadata);
+    /// A book of text with notes: a chapter with two references in one
+    /// paragraph, after so many others, and a chapter of the notes - the
+    /// first of them long, the second a line.
+    struct Noted(Metadata, usize);
 
     impl BookSource for Noted {
         fn metadata(&self) -> &Metadata {
@@ -2445,6 +2449,7 @@ mod tests {
             let links = vec![to("n1"), to("n2")];
             let mut blocks = Vec::new();
             if index == 0 {
+                blocks.extend((0..self.1).map(|n| block(vec![text(&format!("Before, {n}."), None)])));
                 blocks.push(block(vec![text("1", Some(0)), text(" and ", None), text("2", Some(1))]));
                 blocks.extend((0..40).map(|n| block(vec![text(&format!("Reading matter {n}."), None)])));
             } else {
@@ -2473,22 +2478,23 @@ mod tests {
     /// Where on the page the references are, left to right.
     fn references(reader: &Reader) -> Vec<(f32, f32)> {
         let area = reader.session.text_area();
-        let y = area.y + 12.0;
-        let mut found: Vec<(cogitata_model::LinkId, f32)> = Vec::new();
-        for x in (0..WINDOW.0).map(|x| x as f32 + 0.5) {
-            if let Some(link) = reader.session.reference_at(x, y) {
-                if found.last().map(|(last, _)| *last) != Some(link) {
-                    found.push((link, x + 1.0));
+        let mut found: Vec<(cogitata_model::LinkId, f32, f32)> = Vec::new();
+        for y in (0..area.h as u32).step_by(6).map(|y| area.y + y as f32 + 0.5) {
+            for x in (0..reader.session.size().0).map(|x| x as f32 + 0.5) {
+                if let Some(link) = reader.session.reference_at(x, y) {
+                    if found.iter().all(|(known, ..)| *known != link) {
+                        found.push((link, x + 1.0, y + 2.0));
+                    }
                 }
             }
         }
-        found.into_iter().map(|(_, x)| (x, y)).collect()
+        found.into_iter().map(|(_, x, y)| (x, y)).collect()
     }
 
     #[test]
     fn a_reference_shows_its_note_in_a_box_under_the_pointer() {
         let mut reader =
-            reader_of(Box::new(Noted(Metadata::default())), Zoom::FitPage, PageMode::One, 320.0, false);
+            reader_of(Box::new(Noted(Metadata::default(), 0)), Zoom::FitPage, PageMode::One, 320.0, false);
         paint(&mut reader);
         let spots = references(&reader);
         assert_eq!(spots.len(), 2);
@@ -2554,9 +2560,36 @@ mod tests {
     }
 
     #[test]
+    fn with_two_pages_in_view_the_box_is_in_the_column_of_its_reference() {
+        // The references are on the second page: the right one of two.
+        let book = Noted(Metadata::default(), 22);
+        let mut reader = reader_of(Box::new(book), Zoom::FitPage, PageMode::Two, 320.0, false);
+        reader.resize(1400, 600);
+        paint(&mut reader);
+        let columns: Vec<_> = reader.session.pages_in_view().map(|(rect, _)| rect).collect();
+        assert_eq!(columns.len(), 2);
+        let (x, y) = references(&reader)[0];
+        assert!(x > columns[1].x, "{x}: on the right page");
+        reader.hover(x, y);
+        reader.tick(reader.next_wake().unwrap());
+        let (left, _, width, _) = reader.note_box.as_ref().unwrap().rect();
+        assert!(left >= columns[1].x - 0.5 && left + width <= columns[1].x + columns[1].w + 0.5, "{left}");
+        // And on the left page, in the left column.
+        let book = Noted(Metadata::default(), 0);
+        let mut reader = reader_of(Box::new(book), Zoom::FitPage, PageMode::Two, 320.0, false);
+        reader.resize(1400, 600);
+        paint(&mut reader);
+        let (x, y) = references(&reader)[0];
+        reader.hover(x, y);
+        reader.tick(reader.next_wake().unwrap());
+        let (left, _, width, _) = reader.note_box.as_ref().unwrap().rect();
+        assert!(left >= columns[0].x - 0.5 && left + width <= columns[0].x + columns[0].w + 0.5, "{left}");
+    }
+
+    #[test]
     fn a_reference_clicked_shows_its_note_on_a_page_of_its_own() {
         let mut reader =
-            reader_of(Box::new(Noted(Metadata::default())), Zoom::FitPage, PageMode::One, 320.0, false);
+            reader_of(Box::new(Noted(Metadata::default(), 0)), Zoom::FitPage, PageMode::One, 320.0, false);
         paint(&mut reader);
         let (x, y) = references(&reader)[0];
         let place = reader.session.locator();
