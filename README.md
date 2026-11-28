@@ -37,7 +37,7 @@ cargo build --release -p cogitata --no-default-features --features tui   # the t
 | Key | Action |
 |---|---|
 | Space, PgDn, Right / Shift+Space, PgUp, Left | next / previous page |
-| Down, Up (or J, K), mouse wheel | scroll by lines: one per key press, three per wheel notch (page turns when two pages are shown) |
+| Down, Up (or J, K), mouse wheel | scroll by lines: one per key press, three per wheel notch (page turns when two pages are shown). At the end of a chapter the next one comes up below it, and the text goes on without a jump; a selection stays where it is |
 | T | sidebar: table of contents (Enter opens, Esc closes) |
 | Shift+B | sidebar: bookmarks |
 | A | sidebar: highlights and notes |
