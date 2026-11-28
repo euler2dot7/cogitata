@@ -9,7 +9,7 @@ use cogitata_model::{Block, Chapter, Inline, TextRun};
 
 /// A note's marker is short: "12", "[3]", "*", "a)". Anything longer is
 /// ordinary text (a heading, the note itself) and is left alone.
-const MARKER_MAX_CHARS: usize = 6;
+pub(crate) const MARKER_MAX_CHARS: usize = 6;
 
 /// The marker of the note at the anchor `id`: the first text after the
 /// anchor, if it is short enough to be one. Returns where the run is, as

@@ -14,6 +14,7 @@ use cogitata_render::{paint_page, Canvas, Theme};
 
 use crate::images::ImageStore;
 use crate::marker;
+use crate::note::{self, Excerpt};
 use crate::settings::{PageMode, ViewSettings};
 
 /// How many "back" steps are remembered.
@@ -398,6 +399,73 @@ impl Session {
     fn link_id_at(&self, x: f32, y: f32) -> Option<LinkId> {
         let (page, x, y) = self.page_under(x, y)?;
         page.link_at(x, y)
+    }
+
+    /// The reference to a note under a point (in view pixels), if there
+    /// is one: a link into the book whose text is a note's number or
+    /// mark. [`Session::note`] gives the note itself.
+    pub fn reference_at(&self, x: f32, y: f32) -> Option<LinkId> {
+        let link = self.link_id_at(x, y)?;
+        // (The marker of a note that leads back is not a reference.)
+        if self.return_links.iter().any(|&(known, _)| known == link) {
+            return None;
+        }
+        let Some(LinkTarget::Internal(Target { anchor: Some(_), .. })) = self.chapter.link(link) else {
+            return None;
+        };
+        let (start, _) = self.link_text(link)?;
+        self.run_text(start).is_some_and(note::is_reference).then_some(link)
+    }
+
+    /// The note a link of the chapter in view leads to, taken out of its
+    /// chapter to be read where the reference is. `None` if the link
+    /// leads to no place with text of its own.
+    pub fn note(&self, link: LinkId) -> Option<Chapter> {
+        let Some(LinkTarget::Internal(target)) = self.chapter.link(link) else {
+            return None;
+        };
+        let anchor = target.anchor.as_deref()?;
+        if target.chapter == self.chapter_index {
+            note::extract(&self.chapter, anchor)
+        } else if target.chapter < self.book.chapter_count() {
+            note::extract(&self.book.chapter(target.chapter).ok()?, anchor)
+        } else {
+            None
+        }
+    }
+
+    /// Lay a piece of the book out by itself, `width` pixels wide and as
+    /// long as it is, in the text size of the page.
+    pub fn excerpt(&self, chapter: Chapter, width: f32) -> Excerpt {
+        let config = LayoutConfig {
+            width,
+            // One column, never broken into pages.
+            height: 1.0e7,
+            base_px: self.settings.font_px,
+            line_height: self.settings.line_height,
+            break_at: None,
+        };
+        let sizes = self.images.sizes(&*self.book);
+        let mut layout = layout_chapter(&chapter, &config, &*self.fonts, &sizes, &*self.hyphenator);
+        let page = layout.pages.drain(..).next().unwrap_or_default();
+        let height = content_bottom(&page);
+        Excerpt { chapter, page, width, height }
+    }
+
+    /// Lay an excerpt out again, to another width (or after the text
+    /// size has changed).
+    pub fn refit(&self, excerpt: &mut Excerpt, width: f32) {
+        *excerpt = self.excerpt(std::mem::take(&mut excerpt.chapter), width);
+    }
+
+    /// Paint an excerpt with its top left corner at `origin`, in the
+    /// colours of the page. Nothing is cleared: the caller decides what
+    /// it stands on. What falls outside the canvas is left out.
+    pub fn paint_excerpt(&mut self, excerpt: &Excerpt, canvas: &mut Canvas<'_>, origin: (f32, f32)) {
+        let (images, book) = (&mut self.images, &*self.book);
+        let mut image = |src: &str, width: u32, height: u32| images.bitmap(book, src, width, height);
+        let theme = &self.settings.theme;
+        paint_page(canvas, &excerpt.page, &excerpt.chapter, origin, &[], theme, &*self.fonts, &mut image);
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -986,6 +1054,28 @@ impl Session {
         };
         self.selection = Some((origin, position));
         focus != position
+    }
+
+    /// Select the word at a point (a double click). `false` if there is
+    /// no word there.
+    pub fn select_word(&mut self, x: f32, y: f32) -> bool {
+        let Some(at) = self.position_at(x, y) else {
+            return false;
+        };
+        let Some(text) = self.run_text(at) else {
+            return false;
+        };
+        let (before, after) = text.split_at_checked(at.byte as usize).unwrap_or((text, ""));
+        let letters = |c: &char| c.is_alphanumeric();
+        let back: usize = before.chars().rev().take_while(letters).map(char::len_utf8).sum();
+        let on: usize = after.chars().take_while(letters).map(char::len_utf8).sum();
+        if back + on == 0 {
+            return false;
+        }
+        let end = Position { byte: at.byte + on as u32, ..at };
+        self.selection = Some((Position { byte: at.byte - back as u32, ..at }, end));
+        self.selected_in = self.chapter_index;
+        true
     }
 
     pub fn clear_selection(&mut self) {

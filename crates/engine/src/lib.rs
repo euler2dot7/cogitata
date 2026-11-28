@@ -11,10 +11,12 @@
 
 mod images;
 mod marker;
+mod note;
 mod session;
 mod settings;
 
 pub use cogitata_layout::{Hyphenator, NoHyphenation};
+pub use note::Excerpt;
 pub use session::{Activation, PageInfo, Session};
 pub use settings::{PageMode, ViewSettings};
 

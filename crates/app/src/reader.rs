@@ -21,6 +21,7 @@ use crate::clipboard::{self, Clipboard, SystemClipboard};
 use crate::command::{Command, HELP};
 use crate::icons::{fill_shape, in_ribbon, in_rounded_rect};
 use crate::menu::{Menu, MenuHit, MenuItem};
+use crate::notes::{NoteBox, NotePage};
 use crate::paged::{Paged, Stretch};
 use crate::pageview::{Arrangement, PageView, Zoom};
 use crate::progress::{Mark, ProgressLine};
@@ -241,6 +242,10 @@ pub struct Reader {
     progress: ProgressLine,
     /// The bands at the side edges that turn the page.
     turner: PageTurner,
+    /// The note of the reference the pointer is on, in a box beside it.
+    note_box: Option<NoteBox>,
+    /// The note of a reference that was clicked, in place of the page.
+    note_page: Option<NotePage>,
     /// The session's position the page view was last brought in line
     /// with (either may move; the other then follows).
     synced: Locator,
@@ -281,6 +286,8 @@ impl Reader {
             fallback_title: String::new(),
             progress,
             turner: PageTurner::default(),
+            note_box: None,
+            note_page: None,
             pages,
             entry: None,
             selecting: false,
@@ -822,6 +829,10 @@ impl Reader {
         if self.help.is_some() {
             return self.execute_in_help(command);
         }
+        if self.note_page.is_some() {
+            return self.execute_in_note(command);
+        }
+        self.note_box = None;
         if self.drawer.is_some() {
             return self.execute_in_drawer(command);
         }
@@ -1133,6 +1144,73 @@ impl Reader {
         Effect::Redraw
     }
 
+    /// The page of a note scrolls; Enter goes to the note's own place
+    /// in the book, and any other key returns to the page.
+    fn execute_in_note(&mut self, command: Command) -> Effect {
+        let Some(note) = &mut self.note_page else {
+            return Effect::None;
+        };
+        let line = self.session.settings().font_px * self.session.settings().line_height;
+        match command {
+            Command::LineDown => note.scroll_by(line, false),
+            Command::LineUp => note.scroll_by(-line, false),
+            Command::PageDown => note.scroll_by(1.0, true),
+            Command::PageUp => note.scroll_by(-1.0, true),
+            Command::First => note.scroll_by(f32::MIN, false),
+            Command::Last => note.scroll_by(f32::MAX, false),
+            Command::NextTheme => self.next_theme(),
+            Command::Fullscreen => return Effect::ToggleFullscreen,
+            Command::Quit => return Effect::Quit,
+            Command::Confirm => {
+                // As a click on the reference did before there was this
+                // page: the note where it stands, and "back" returns.
+                let (x, y) = note.from();
+                self.note_page = None;
+                self.session.activate(x, y);
+                self.follow_session();
+            }
+            _ => self.note_page = None,
+        }
+        Effect::Redraw
+    }
+
+    /// Show the note of the reference at a point of the page in place
+    /// of the page. `false` if there is no reference there, or its note
+    /// cannot be found.
+    fn open_note_page(&mut self, x: f32, y: f32) -> bool {
+        let note = self.session.reference_at(x, y).and_then(|link| self.session.note(link));
+        let Some(note) = note else {
+            return false;
+        };
+        let width = self.session.pages_in_view().next().map_or(1.0, |(rect, _)| rect.w);
+        self.note_page = Some(NotePage::new(self.session.excerpt(note, width), (x, y)));
+        self.note_box = None;
+        true
+    }
+
+    /// The pointer is at a point of a page of text: bring up the note
+    /// of a reference there, keep the one in view while the pointer is
+    /// on its reference or on its box, and take it away otherwise.
+    /// `true` if what is in view changed.
+    fn watch_reference(&mut self, x: f32, y: f32) -> bool {
+        let reference = if self.pages.is_some() { None } else { self.session.reference_at(x, y) };
+        let shown = self.note_box.as_ref().map(NoteBox::link);
+        match reference {
+            Some(link) if shown == Some(link) => false,
+            Some(link) => {
+                let (width, height) = self.session.size();
+                let view = (width as f32, height as f32);
+                let text_width = NoteBox::text_width(view.0, self.scale);
+                let note = self.session.note(link).map(|note| self.session.excerpt(note, text_width));
+                let before = self.note_box.take().is_some();
+                self.note_box = note.map(|note| NoteBox::new(link, note, (x, y), view, self.scale));
+                before || self.note_box.is_some()
+            }
+            None if self.note_box.as_ref().is_some_and(|note| note.holds(x, y)) => false,
+            None => self.note_box.take().is_some(),
+        }
+    }
+
     fn execute_in_drawer(&mut self, command: Command) -> Effect {
         let Some(drawer) = &mut self.drawer else {
             return Effect::None;
@@ -1373,6 +1451,7 @@ impl Reader {
         self.press = Some((x, y));
         self.dragging = false;
         self.edge = None;
+        self.note_box = None;
         // A press on the page dismisses the bar shown at start-up.
         let dismissed = !self.bar.contains(y) && self.drawer.is_none() && self.bar.hide();
         self.selecting = false;
@@ -1628,7 +1707,7 @@ impl Reader {
         if self.editor.is_some() {
             return Effect::None;
         }
-        if self.help.take().is_some() {
+        if self.help.take().is_some() || self.note_page.take().is_some() {
             return Effect::Redraw;
         }
         if let Some(drawer) = &mut self.drawer {
@@ -1682,7 +1761,27 @@ impl Reader {
         if self.pages.is_some() {
             return self.click_on_page(x, y);
         }
+        let now = Instant::now();
+        let double = self.last_click.is_some_and(|(at, x0, y0)| {
+            now.duration_since(at) < DOUBLE_CLICK && (x - x0).abs().max((y - y0).abs()) < DRAG_THRESHOLD
+        });
+        self.last_click = Some((now, x, y));
         self.session.clear_selection();
+        // A reference shows its note on a page of its own, and the
+        // place in the text is kept.
+        if self.open_note_page(x, y) {
+            return Effect::Redraw;
+        }
+        // Clicked twice, a word is selected.
+        if double && self.session.select_word(x, y) {
+            if let Some(text) = self.session.selected_text() {
+                self.clipboard.copy(&text, clipboard::Selection::Primary);
+            }
+            self.focused = None;
+            self.notice =
+                Some("H highlight  ·  M highlight with a note  ·  Ctrl+C copy  ·  Esc cancel".into());
+            return Effect::Redraw;
+        }
         let was_focused = self.focused.take().is_some();
         match self.session.activate(x, y) {
             Activation::Navigated => {}
@@ -1726,9 +1825,19 @@ impl Reader {
             return if rows != 0.0 { Effect::Redraw } else { Effect::None };
         }
 
+        // A note in its box by the pointer moves, not the page under it.
+        let (x, y) = (self.pointer.0 - reach, self.pointer.1);
+        if let Some(note) = self.note_box.as_mut().filter(|note| note.holds(x, y)) {
+            let rows = wheel.pending.trunc();
+            wheel.pending -= rows;
+            let line = self.session.settings().font_px * self.session.settings().line_height;
+            return if note.scroll_by(rows * WHEEL_LINES * line) { Effect::Redraw } else { Effect::None };
+        }
+        self.note_box = None;
+
         let forward = wheel.pending > 0.0;
         let (down, up) = (Command::LineDown, Command::LineUp);
-        if self.drawer.is_some() || self.help.is_some() {
+        if self.drawer.is_some() || self.help.is_some() || self.note_page.is_some() {
             let rows = wheel.pending.abs().floor();
             wheel.pending -= rows.copysign(wheel.pending);
             let mut effect = Effect::None;
@@ -1788,7 +1897,7 @@ impl Reader {
 
     /// Whether the pointer is over something clickable.
     fn clickable_page(&self, x: f32, y: f32) -> bool {
-        if self.editor.is_some() || self.help.is_some() {
+        if self.editor.is_some() || self.help.is_some() || self.note_page.is_some() {
             return false;
         }
         match &self.drawer {
@@ -1808,11 +1917,11 @@ impl Reader {
     /// when something visibly changed, so moving the mouse over the page
     /// costs nothing.
     fn hover_page(&mut self, x: f32, y: f32) -> Effect {
-        if self.editor.is_some() || self.help.is_some() {
+        if self.editor.is_some() || self.help.is_some() || self.note_page.is_some() {
             return Effect::None;
         }
         let changed = match &mut self.drawer {
-            Some(drawer) => drawer.sidebar.hover(x, y) | self.turner.leave(),
+            Some(drawer) => drawer.sidebar.hover(x, y) | self.turner.leave() | self.note_box.take().is_some(),
             // Both are told, so that each can step back for the other.
             None => {
                 let over_menu = self.menu.as_mut().is_some_and(|menu| menu.hover(x, y));
@@ -1820,7 +1929,11 @@ impl Reader {
                 // The arrows keep out of the way of what is drawn over
                 // the page.
                 let taken = self.menu.is_some() || self.bar.contains(y) || self.progress.pointed().is_some();
-                chrome | if taken { self.turner.leave() } else { self.turner.pointer(x, y) }
+                let notes = if taken { self.note_box.take().is_some() } else { self.watch_reference(x, y) };
+                // (A box by the edge has the pointer, not the band under it.)
+                let boxed = self.note_box.as_ref().is_some_and(|note| note.holds(x, y));
+                let bands = if taken || boxed { self.turner.leave() } else { self.turner.pointer(x, y) };
+                chrome | notes | bands
             }
         };
         if changed {
@@ -1833,7 +1946,8 @@ impl Reader {
     /// The pointer left the window.
     pub fn pointer_left(&mut self) -> Effect {
         let hovering = self.drawer.as_mut().is_some_and(|drawer| drawer.sidebar.hover(f32::MAX, 0.0));
-        if self.bar.hide() | self.progress.leave() | self.turner.leave() || hovering {
+        let gone = self.note_box.take().is_some();
+        if self.bar.hide() | self.progress.leave() | self.turner.leave() | gone || hovering {
             Effect::Redraw
         } else {
             Effect::None
@@ -1885,7 +1999,7 @@ impl Reader {
 
     /// Whether the sidebar, the help screen or the note editor is over the page.
     fn covered(&self) -> bool {
-        self.drawer.is_some() || self.editor.is_some() || self.help.is_some()
+        self.drawer.is_some() || self.editor.is_some() || self.help.is_some() || self.note_page.is_some()
     }
 
     /// How much of a view `width` pixels wide is empty to the left and
@@ -1945,6 +2059,10 @@ impl Reader {
         }
         if let Some(scroll) = &mut self.help {
             draw_help(canvas, &*fonts, &theme, self.scale, HELP, scroll);
+            return;
+        }
+        if let Some(note) = &mut self.note_page {
+            note.draw(canvas, &mut self.session, &*fonts, &theme, self.scale);
             return;
         }
         let (width, height) = (canvas.width() as f32, canvas.height() as f32);
@@ -2097,6 +2215,9 @@ impl Reader {
                 self.bar.draw(canvas, &*fonts, &theme, self.scale, &state, Instant::now());
                 if let Some(menu) = &mut self.menu {
                     menu.draw(canvas, &*fonts, &theme, self.scale);
+                }
+                if let Some(note) = &self.note_box {
+                    note.draw(canvas, &mut self.session, &theme);
                 }
             }
         }
@@ -2252,6 +2373,198 @@ mod tests {
         fn resource(&self, path: &str) -> cogitata_model::Result<Vec<u8>> {
             Err(BookError::NotFound(path.to_owned()))
         }
+    }
+
+    /// A book of text with notes: a chapter whose first paragraph has
+    /// two references, and a chapter of the notes - the first of them
+    /// long, the second a line.
+    struct Noted(Metadata);
+
+    impl BookSource for Noted {
+        fn metadata(&self) -> &Metadata {
+            &self.0
+        }
+        fn toc(&self) -> &[TocEntry] {
+            &[]
+        }
+        fn chapter_count(&self) -> usize {
+            2
+        }
+        fn chapter(&self, index: usize) -> cogitata_model::Result<Chapter> {
+            use cogitata_model::{Block, BlockStyle, Inline, LinkId, LinkTarget, Paragraph, Target, TextRun};
+            let text = |text: &str, link: Option<u32>| {
+                Inline::Text(TextRun { text: text.into(), style: Default::default(), link: link.map(LinkId) })
+            };
+            let block =
+                |inlines: Vec<Inline>| Block::Paragraph(Paragraph { style: BlockStyle::default(), inlines });
+            let to = |anchor: &str| LinkTarget::Internal(Target { chapter: 1, anchor: Some(anchor.into()) });
+            let links = vec![to("n1"), to("n2")];
+            let mut blocks = Vec::new();
+            if index == 0 {
+                blocks.push(block(vec![text("1", Some(0)), text(" and ", None), text("2", Some(1))]));
+                blocks.extend((0..40).map(|n| block(vec![text(&format!("Reading matter {n}."), None)])));
+            } else {
+                blocks.push(block(vec![
+                    Inline::Anchor("n1".into()),
+                    text("1", None),
+                    text(" A long note.", None),
+                ]));
+                blocks.extend((0..30).map(|n| block(vec![text(&format!("It goes on, {n}."), None)])));
+                blocks.push(block(vec![
+                    Inline::Anchor("n2".into()),
+                    text("2", None),
+                    text(" A short one.", None),
+                ]));
+            }
+            Ok(Chapter { blocks, links })
+        }
+        fn chapter_weight(&self, _: usize) -> u64 {
+            1
+        }
+        fn resource(&self, path: &str) -> cogitata_model::Result<Vec<u8>> {
+            Err(BookError::NotFound(path.to_owned()))
+        }
+    }
+
+    /// Where on the page the references are, left to right.
+    fn references(reader: &Reader) -> Vec<(f32, f32)> {
+        let area = reader.session.text_area();
+        let y = area.y + 12.0;
+        let mut found: Vec<(cogitata_model::LinkId, f32)> = Vec::new();
+        for x in (0..WINDOW.0).map(|x| x as f32 + 0.5) {
+            if let Some(link) = reader.session.reference_at(x, y) {
+                if found.last().map(|(last, _)| *last) != Some(link) {
+                    found.push((link, x + 1.0));
+                }
+            }
+        }
+        found.into_iter().map(|(_, x)| (x, y)).collect()
+    }
+
+    #[test]
+    fn a_reference_shows_its_note_in_a_box_under_the_pointer() {
+        let mut reader =
+            reader_of(Box::new(Noted(Metadata::default())), Zoom::FitPage, PageMode::One, 320.0, false);
+        paint(&mut reader);
+        let spots = references(&reader);
+        assert_eq!(spots.len(), 2);
+        let (long, short) = (spots[0], spots[1]);
+        // Nothing until the pointer is on a reference.
+        assert_eq!(reader.hover(long.0 + 200.0, long.1 + 200.0), Effect::None);
+        assert!(reader.note_box.is_none());
+        assert_eq!(reader.hover(long.0, long.1), Effect::Redraw);
+        assert_eq!(reader.hover(long.0 + 1.0, long.1), Effect::None, "the same reference: the same box");
+        let before = {
+            let mut pixels = vec![0u32; WINDOW.0 as usize * WINDOW.1 as usize];
+            reader.paint(&mut Canvas::new(&mut pixels, WINDOW.0, WINDOW.1).unwrap());
+            pixels
+        };
+        // The box is below the pointer, and the pointer can go to it.
+        assert!(reader.note_box.as_ref().unwrap().holds(long.0, long.1 + 60.0));
+        assert_eq!(reader.hover(long.0, long.1 + 60.0), Effect::None);
+        assert!(reader.note_box.is_some());
+        // The note is longer than the box: the wheel moves it, and the
+        // page under it stays.
+        let place = reader.session.locator();
+        assert_eq!(reader.wheel(1.0, Instant::now()), Effect::Redraw);
+        assert_eq!(reader.session.locator(), place);
+        let after = {
+            let mut pixels = vec![0u32; WINDOW.0 as usize * WINDOW.1 as usize];
+            reader.paint(&mut Canvas::new(&mut pixels, WINDOW.0, WINDOW.1).unwrap());
+            pixels
+        };
+        assert_ne!(before, after, "the note has moved in its box");
+        // The other reference: its own note, a short one that does not move.
+        assert_eq!(reader.hover(short.0, short.1), Effect::Redraw);
+        assert_eq!(reader.wheel(1.0, Instant::now() + Duration::from_secs(1)), Effect::None);
+        // Away from both, the box goes; then the wheel moves the page.
+        assert_eq!(reader.hover(short.0 + 200.0, short.1 + 400.0), Effect::Redraw);
+        assert!(reader.note_box.is_none());
+        reader.hover(long.0, long.1);
+        assert_eq!(reader.pointer_left(), Effect::Redraw);
+        assert!(reader.note_box.is_none());
+    }
+
+    #[test]
+    fn a_reference_clicked_shows_its_note_on_a_page_of_its_own() {
+        let mut reader =
+            reader_of(Box::new(Noted(Metadata::default())), Zoom::FitPage, PageMode::One, 320.0, false);
+        paint(&mut reader);
+        let (x, y) = references(&reader)[0];
+        let place = reader.session.locator();
+        let page = {
+            let mut pixels = vec![0u32; WINDOW.0 as usize * WINDOW.1 as usize];
+            reader.paint(&mut Canvas::new(&mut pixels, WINDOW.0, WINDOW.1).unwrap());
+            pixels
+        };
+        let shot = |reader: &mut Reader| {
+            let mut pixels = vec![0u32; WINDOW.0 as usize * WINDOW.1 as usize];
+            reader.paint(&mut Canvas::new(&mut pixels, WINDOW.0, WINDOW.1).unwrap());
+            pixels
+        };
+        click_at(&mut reader, x, y);
+        assert!(reader.note_page.is_some() && reader.note_box.is_none());
+        assert_eq!(reader.session.locator(), place, "the place in the text is kept");
+        let note = shot(&mut reader);
+        assert_ne!(note, page);
+        // It scrolls with the keys and the wheel.
+        reader.execute(Command::LineDown);
+        let lower = shot(&mut reader);
+        assert_ne!(lower, note);
+        reader.wheel(-1.0, Instant::now());
+        assert_eq!(shot(&mut reader), note, "and back up");
+        reader.execute(Command::Last);
+        reader.execute(Command::First);
+        assert_eq!(shot(&mut reader), note);
+        // Escape returns to the page as it was.
+        reader.execute(Command::Cancel);
+        assert!(reader.note_page.is_none());
+        assert_eq!((reader.session.locator(), shot(&mut reader) == page), (place, true));
+        // So does a click anywhere on the note.
+        click_at(&mut reader, x, y);
+        reader.press(400.0, 300.0);
+        reader.release(400.0, 300.0);
+        assert!(reader.note_page.is_none());
+        assert_eq!(reader.session.locator(), place);
+        // Enter goes to where the note stands in the book.
+        click_at(&mut reader, x, y);
+        reader.execute(Command::Confirm);
+        assert!(reader.note_page.is_none());
+        assert_eq!(reader.session.locator().chapter, 1);
+        assert!(reader.session.can_go_back());
+    }
+
+    #[test]
+    fn a_word_clicked_twice_is_selected() {
+        use clipboard::Selection::Primary;
+        let mut reader =
+            reader_of(Box::new(Prose(Metadata::default())), Zoom::FitPage, PageMode::One, 320.0, false);
+        let copies = Copies::default();
+        let copied = Rc::clone(&copies.0);
+        reader.set_clipboard(Box::new(copies));
+        paint(&mut reader);
+        let area = reader.session.text_area();
+        let (x, y) = (area.x + 30.0, area.y + 12.0);
+        // Once: nothing.
+        reader.press(x, y);
+        reader.release(x, y);
+        assert_eq!(reader.session.selected_text(), None);
+        // Twice: the word, which the middle button then pastes.
+        reader.press(x, y);
+        reader.release(x, y);
+        assert_eq!(reader.session.selected_text().as_deref(), Some("Paragraph"));
+        assert_eq!(copied.borrow().last(), Some(&(Primary, "Paragraph".to_owned())));
+        // It stays while the text is scrolled.
+        reader.wheel(1.0, Instant::now());
+        reader.wheel(-1.0, Instant::now());
+        assert_eq!(reader.session.selected_text().as_deref(), Some("Paragraph"));
+        // Twice on the space beyond the end of a line: no word, nothing.
+        let far = area.x + area.w - 4.0;
+        for _ in 0..2 {
+            reader.press(far, y + 200.0);
+            reader.release(far, y + 200.0);
+        }
+        assert_eq!(reader.session.selected_text(), None);
     }
 
     const WINDOW: (u32, u32) = (820, 600);

@@ -23,6 +23,8 @@ mod icons;
 #[cfg(feature = "gui")]
 mod menu;
 #[cfg(feature = "gui")]
+mod notes;
+#[cfg(feature = "gui")]
 mod paged;
 #[cfg(feature = "gui")]
 mod pageview;

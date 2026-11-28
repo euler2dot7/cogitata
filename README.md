@@ -61,9 +61,12 @@ selection with it, to the end of the chapter. What is selected can be pasted els
 with the middle mouse button, and Ctrl+C copies it (through `xclip`, `xsel` or, under
 Wayland, `wl-copy`). Click a highlight to see its note.
 
-Footnotes: click a reference to jump to its note; the note's number is then a link back to
-where you were (in any format, whether or not the book has back-links), and Backspace
-returns too.
+Footnotes: put the pointer on a reference (the note's number or mark) and the note comes up
+in a box beside it; the wheel moves a long one. Click the reference and the note has a page
+of its own, with the place in the text kept: Esc or a click returns, Enter goes to where the
+note stands in the book. There its number is a link back to where you were (in any format,
+whether or not the book has back-links), and Backspace returns too. Click a word twice to
+select it.
 
 Draw a page to an image without opening a window:
 
