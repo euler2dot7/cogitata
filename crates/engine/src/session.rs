@@ -449,7 +449,7 @@ impl Session {
         let mut layout = layout_chapter(&chapter, &config, &*self.fonts, &sizes, &*self.hyphenator);
         let page = layout.pages.drain(..).next().unwrap_or_default();
         let height = content_bottom(&page);
-        Excerpt { chapter, page, width, height }
+        Excerpt { chapter, page, width, height, selection: None }
     }
 
     /// Lay an excerpt out again, to another width (or after the text
@@ -465,7 +465,45 @@ impl Session {
         let (images, book) = (&mut self.images, &*self.book);
         let mut image = |src: &str, width: u32, height: u32| images.bitmap(book, src, width, height);
         let theme = &self.settings.theme;
-        paint_page(canvas, &excerpt.page, &excerpt.chapter, origin, &[], theme, &*self.fonts, &mut image);
+        let selected = excerpt.selection().map_or_else(Vec::new, |(start, end)| {
+            let rects = excerpt.page.range_rects(start, end, &excerpt.chapter, &*self.fonts);
+            rects.into_iter().map(|rect| (rect, theme.selection)).collect()
+        });
+        paint_page(
+            canvas,
+            &excerpt.page,
+            &excerpt.chapter,
+            origin,
+            &selected,
+            theme,
+            &*self.fonts,
+            &mut image,
+        );
+    }
+
+    /// Select text in an excerpt with the pointer, at a point measured
+    /// from the excerpt's top left corner: start a selection there, or
+    /// with `extend` draw the one started out to there. `true` if what
+    /// is selected changed.
+    pub fn select_in_excerpt(&self, excerpt: &mut Excerpt, x: f32, y: f32, extend: bool) -> bool {
+        let at = excerpt.page.position_at(x, y, &excerpt.chapter, &*self.fonts);
+        let before = excerpt.selection;
+        excerpt.selection = match (extend, before, at) {
+            (true, Some((origin, _)), Some(at)) => Some((origin, at)),
+            (true, before, _) => before,
+            (false, _, at) => at.map(|at| (at, at)),
+        };
+        excerpt.selection != before
+    }
+
+    /// Select the word at a point of an excerpt. `false` if there is none.
+    pub fn select_word_in_excerpt(&self, excerpt: &mut Excerpt, x: f32, y: f32) -> bool {
+        let at = excerpt.page.position_at(x, y, &excerpt.chapter, &*self.fonts);
+        let word = at.and_then(|at| word_at(&excerpt.chapter, at));
+        if word.is_some() {
+            excerpt.selection = word;
+        }
+        word.is_some()
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -1062,18 +1100,10 @@ impl Session {
         let Some(at) = self.position_at(x, y) else {
             return false;
         };
-        let Some(text) = self.run_text(at) else {
+        let Some(word) = word_at(&self.chapter, at) else {
             return false;
         };
-        let (before, after) = text.split_at_checked(at.byte as usize).unwrap_or((text, ""));
-        let letters = |c: &char| c.is_alphanumeric();
-        let back: usize = before.chars().rev().take_while(letters).map(char::len_utf8).sum();
-        let on: usize = after.chars().take_while(letters).map(char::len_utf8).sum();
-        if back + on == 0 {
-            return false;
-        }
-        let end = Position { byte: at.byte + on as u32, ..at };
-        self.selection = Some((Position { byte: at.byte - back as u32, ..at }, end));
+        self.selection = Some(word);
         self.selected_in = self.chapter_index;
         true
     }
@@ -1086,44 +1116,12 @@ impl Session {
     /// `None` if nothing is selected.
     pub fn selection(&self) -> Option<(Position, Position)> {
         let (a, b) = self.selection.filter(|_| self.selected_in == self.chapter_index)?;
-        if a == b {
-            return None;
-        }
-        let (mut start, mut end) = (a.min(b), a.max(b));
-        // A range that begins or ends inside a word takes the whole word:
-        // nobody wants to highlight half of one.
-        if let Some(text) = self.run_text(start) {
-            let (before, after) = text.split_at_checked(start.byte as usize).unwrap_or((text, ""));
-            if after.starts_with(char::is_alphanumeric) {
-                let word = before
-                    .chars()
-                    .rev()
-                    .take_while(|c| c.is_alphanumeric())
-                    .map(char::len_utf8)
-                    .sum::<usize>();
-                start.byte -= word as u32;
-            }
-        }
-        if let Some(text) = self.run_text(end) {
-            let (before, after) = text.split_at_checked(end.byte as usize).unwrap_or((text, ""));
-            if before.ends_with(char::is_alphanumeric) {
-                let word =
-                    after.chars().take_while(|c| c.is_alphanumeric()).map(char::len_utf8).sum::<usize>();
-                end.byte += word as u32;
-            }
-        }
-        Some((start, end))
+        whole_words(&self.chapter, a, b)
     }
 
     /// The text of the run a position points into.
     fn run_text(&self, position: Position) -> Option<&str> {
-        match self.chapter.blocks.get(position.block as usize)? {
-            Block::Paragraph(paragraph) => match paragraph.inlines.get(position.inline as usize)? {
-                Inline::Text(run) => Some(&run.text),
-                _ => None,
-            },
-            Block::Rule => None,
-        }
+        run_text(&self.chapter, position)
     }
 
     pub fn selected_text(&self) -> Option<String> {
@@ -1378,6 +1376,55 @@ impl Session {
         let sizes = self.images.sizes(&*self.book);
         self.layout = layout_chapter(&self.chapter, &config, &*self.fonts, &sizes, &*self.hyphenator);
     }
+}
+
+/// The text of the run a position points into.
+fn run_text(chapter: &Chapter, position: Position) -> Option<&str> {
+    match chapter.blocks.get(position.block as usize)? {
+        Block::Paragraph(paragraph) => match paragraph.inlines.get(position.inline as usize)? {
+            Inline::Text(run) => Some(&run.text),
+            _ => None,
+        },
+        Block::Rule => None,
+    }
+}
+
+/// The range from `a` to `b` in reading order, widened to whole words:
+/// nobody wants half of one. `None` if the two are the same place.
+pub(crate) fn whole_words(chapter: &Chapter, a: Position, b: Position) -> Option<(Position, Position)> {
+    if a == b {
+        return None;
+    }
+    let (mut start, mut end) = (a.min(b), a.max(b));
+    if let Some(text) = run_text(chapter, start) {
+        let (before, after) = text.split_at_checked(start.byte as usize).unwrap_or((text, ""));
+        if after.starts_with(char::is_alphanumeric) {
+            let word =
+                before.chars().rev().take_while(|c| c.is_alphanumeric()).map(char::len_utf8).sum::<usize>();
+            start.byte -= word as u32;
+        }
+    }
+    if let Some(text) = run_text(chapter, end) {
+        let (before, after) = text.split_at_checked(end.byte as usize).unwrap_or((text, ""));
+        if before.ends_with(char::is_alphanumeric) {
+            let word = after.chars().take_while(|c| c.is_alphanumeric()).map(char::len_utf8).sum::<usize>();
+            end.byte += word as u32;
+        }
+    }
+    Some((start, end))
+}
+
+/// The word a position is in or at the end of, as a range. `None` if
+/// there is no word there.
+pub(crate) fn word_at(chapter: &Chapter, at: Position) -> Option<(Position, Position)> {
+    let text = run_text(chapter, at)?;
+    let (before, after) = text.split_at_checked(at.byte as usize).unwrap_or((text, ""));
+    let letters = |c: &char| c.is_alphanumeric();
+    let back: usize = before.chars().rev().take_while(letters).map(char::len_utf8).sum();
+    let on: usize = after.chars().take_while(letters).map(char::len_utf8).sum();
+    (back + on > 0).then(|| {
+        (Position { byte: at.byte - back as u32, ..at }, Position { byte: at.byte + on as u32, ..at })
+    })
 }
 
 /// A one-paragraph chapter carrying a message for the reader.

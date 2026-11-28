@@ -112,6 +112,37 @@ impl NoteBox {
         self.rect.3 - 2.0 * BOX_PADDING * self.scale
     }
 
+    /// A point of the view, measured from the top left of the note.
+    fn in_note(&self, x: f32, y: f32) -> (f32, f32) {
+        let padding = (BOX_PADDING * self.scale).round();
+        (x - self.rect.0 - padding, y - self.rect.1 - padding + self.scroll.round())
+    }
+
+    /// The button went down on the box: a selection starts there (and
+    /// what was selected is dropped). `true` if that shows.
+    pub fn press(&mut self, session: &Session, x: f32, y: f32) -> bool {
+        let had = self.excerpt.selection().is_some();
+        let (x, y) = self.in_note(x, y);
+        session.select_in_excerpt(&mut self.excerpt, x, y, false);
+        had
+    }
+
+    /// The pointer moved with the button held: the selection runs to it.
+    pub fn drag(&mut self, session: &Session, x: f32, y: f32) -> bool {
+        let (x, y) = self.in_note(x, y);
+        session.select_in_excerpt(&mut self.excerpt, x, y, true)
+    }
+
+    /// Select the word at a point (clicked twice).
+    pub fn select_word(&mut self, session: &Session, x: f32, y: f32) -> bool {
+        let (x, y) = self.in_note(x, y);
+        session.select_word_in_excerpt(&mut self.excerpt, x, y)
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        self.excerpt.selected_text()
+    }
+
     /// Move a long note by `by` pixels; `true` if it moved.
     pub fn scroll_by(&mut self, by: f32) -> bool {
         let to = scrolled(self.scroll, by, self.excerpt.size().1, self.room());
@@ -165,14 +196,42 @@ pub struct NotePage {
     /// Where in the view the reference was clicked: what leads to the
     /// note's own place in the book.
     from: (f32, f32),
-    /// The height of the part of the view the note is read in, at the
-    /// last draw.
+    /// The height of the part of the view the note is read in, and
+    /// where its top left corner is, at the last draw.
     room: f32,
+    origin: (f32, f32),
 }
 
 impl NotePage {
     pub fn new(excerpt: Excerpt, from: (f32, f32)) -> Self {
-        Self { excerpt, scroll: 0.0, from, room: 0.0 }
+        Self { excerpt, scroll: 0.0, from, room: 0.0, origin: (0.0, 0.0) }
+    }
+
+    fn in_note(&self, x: f32, y: f32) -> (f32, f32) {
+        (x - self.origin.0, y - self.origin.1 + self.scroll.round())
+    }
+
+    /// The button went down on the page: a selection starts there.
+    pub fn press(&mut self, session: &Session, x: f32, y: f32) {
+        let (x, y) = self.in_note(x, y);
+        session.select_in_excerpt(&mut self.excerpt, x, y, false);
+    }
+
+    /// The pointer moved with the button held: the selection runs to it.
+    pub fn drag(&mut self, session: &Session, x: f32, y: f32) -> bool {
+        let (x, y) = self.in_note(x, y);
+        session.select_in_excerpt(&mut self.excerpt, x, y, true)
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        self.excerpt.selected_text()
+    }
+
+    /// Drop the selection; `false` if there was none.
+    pub fn clear_selection(&mut self) -> bool {
+        let had = self.excerpt.selection().is_some();
+        self.excerpt.clear_selection();
+        had
     }
 
     pub fn from(&self) -> (f32, f32) {
@@ -203,6 +262,7 @@ impl NotePage {
         }
         let height = canvas.height() as f32;
         self.room = column.h;
+        self.origin = (column.x, column.y);
         self.scroll = scrolled(self.scroll, 0.0, self.excerpt.size().1, self.room);
         canvas.clear(theme.background);
         session.paint_excerpt(&self.excerpt, canvas, (column.x, column.y - self.scroll.round()));
@@ -218,7 +278,11 @@ impl NotePage {
         );
         let more = self.excerpt.size().1 > self.room + 0.5;
         let left = if more { "Note  ·  the wheel and the arrow keys move it" } else { "Note" };
-        let right = "Esc back  ·  Enter its place in the book";
+        let right = if self.excerpt.selection().is_some() {
+            "Ctrl+C copy  ·  Esc cancel"
+        } else {
+            "Esc back  ·  Enter its place in the book"
+        };
         let baseline = height - session.settings().margin_bottom * 0.42;
         draw_status(canvas, fonts, theme, scale, (column.x, column.w), baseline, left, right);
     }

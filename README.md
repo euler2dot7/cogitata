@@ -65,8 +65,9 @@ Footnotes: put the pointer on a reference (the note's number or mark) and the no
 in a box beside it; the wheel moves a long one. Click the reference and the note has a page
 of its own, with the place in the text kept: Esc or a click returns, Enter goes to where the
 note stands in the book. There its number is a link back to where you were (in any format,
-whether or not the book has back-links), and Backspace returns too. Click a word twice to
-select it.
+whether or not the book has back-links), and Backspace returns too. Text of a note is
+selected in its box and on its page as on any page: drag over it (in the box, also click a
+word twice), then Ctrl+C or the middle button. Click a word twice to select it.
 
 Draw a page to an image without opening a window:
 

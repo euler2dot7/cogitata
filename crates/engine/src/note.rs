@@ -7,7 +7,7 @@
 //! decided on the book model, so it is the same for every format.
 
 use cogitata_layout::Page;
-use cogitata_model::{Block, Chapter, Inline};
+use cogitata_model::{Block, Chapter, Inline, Position};
 
 use crate::marker;
 
@@ -122,12 +122,28 @@ pub struct Excerpt {
     pub(crate) page: Page,
     pub(crate) width: f32,
     pub(crate) height: f32,
+    /// What is selected in it, as (where the drag began, where it is).
+    pub(crate) selection: Option<(Position, Position)>,
 }
 
 impl Excerpt {
     /// The width it was laid out to, and how high that made it, in pixels.
     pub fn size(&self) -> (f32, f32) {
         (self.width, self.height)
+    }
+
+    /// The selected range in reading order, widened to whole words.
+    pub fn selection(&self) -> Option<(Position, Position)> {
+        let (a, b) = self.selection?;
+        crate::session::whole_words(&self.chapter, a, b)
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        self.selection().map(|(start, end)| self.chapter.text_between(start, end))
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
     }
 }
 

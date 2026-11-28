@@ -250,6 +250,9 @@ pub struct Reader {
     /// is due: not at once, so that a pointer only passing over the
     /// text brings nothing up.
     note_due: Option<(LinkId, Instant)>,
+    /// The button went down on a note (in its box, or on its page):
+    /// the drag selects text of the note, not of the page.
+    note_press: bool,
     /// The note of a reference that was clicked, in place of the page.
     note_page: Option<NotePage>,
     /// The session's position the page view was last brought in line
@@ -294,6 +297,7 @@ impl Reader {
             turner: PageTurner::default(),
             note_box: None,
             note_due: None,
+            note_press: false,
             note_page: None,
             pages,
             entry: None,
@@ -839,6 +843,13 @@ impl Reader {
         if self.note_page.is_some() {
             return self.execute_in_note(command);
         }
+        // What is selected in a note's box is copied from there, and
+        // the box stays; any other key is for the page, and closes it.
+        let in_box = self.note_box.as_ref().and_then(NoteBox::selected_text);
+        if let (Command::Copy, Some(text)) = (&command, in_box) {
+            self.copy(Some(text));
+            return Effect::Redraw;
+        }
         self.note_box = None;
         if self.drawer.is_some() {
             return self.execute_in_drawer(command);
@@ -1168,6 +1179,12 @@ impl Reader {
             Command::NextTheme => self.next_theme(),
             Command::Fullscreen => return Effect::ToggleFullscreen,
             Command::Quit => return Effect::Quit,
+            Command::Copy => {
+                let text = note.selected_text();
+                self.copy(text);
+            }
+            // Escape drops a selection first, and then the page.
+            Command::Cancel if note.clear_selection() => {}
             Command::Confirm => {
                 // As a click on the reference did before there was this
                 // page: the note where it stands, and "back" returns.
@@ -1488,8 +1505,18 @@ impl Reader {
         self.press = Some((x, y));
         self.dragging = false;
         self.edge = None;
-        self.note_box = None;
         self.note_due = None;
+        // On a note, in its box or on its page, a drag selects its text.
+        self.note_press = true;
+        if let Some(note) = &mut self.note_page {
+            note.press(&self.session, x, y);
+            return Effect::None;
+        }
+        if let Some(note) = self.note_box.as_mut().filter(|note| note.covers(x, y)) {
+            return if note.press(&self.session, x, y) { Effect::Redraw } else { Effect::None };
+        }
+        self.note_press = false;
+        self.note_box = None;
         // A press on the page dismisses the bar shown at start-up.
         let dismissed = !self.bar.contains(y) && self.drawer.is_none() && self.bar.hide();
         self.selecting = false;
@@ -1521,6 +1548,15 @@ impl Reader {
         let Some((x0, y0)) = self.press else {
             return Effect::None;
         };
+        if self.note_press {
+            self.dragging |= (x - x0).abs().max((y - y0).abs()) >= DRAG_THRESHOLD;
+            let changed = match (self.dragging, &mut self.note_page, &mut self.note_box) {
+                (true, Some(note), _) => note.drag(&self.session, x, y),
+                (true, None, Some(note)) => note.drag(&self.session, x, y),
+                _ => false,
+            };
+            return if changed { Effect::Redraw } else { Effect::None };
+        }
         if self.covered() {
             return Effect::None;
         }
@@ -1645,6 +1681,9 @@ impl Reader {
 
     /// Primary button released: ends a selection drag, or is a click.
     fn release_page(&mut self, x: f32, y: f32) -> Effect {
+        if std::mem::take(&mut self.note_press) {
+            return self.release_on_note(x, y);
+        }
         let pressed = self.press.take().is_some();
         self.edge = None;
         if !std::mem::take(&mut self.dragging) {
@@ -1660,6 +1699,41 @@ impl Reader {
         }
         self.notice =
             selected.map(|_| "H highlight  ·  M highlight with a note  ·  Ctrl+C copy  ·  Esc cancel".into());
+        Effect::Redraw
+    }
+
+    /// The button was released after going down on a note. A drag has
+    /// selected text of it, which the middle button now pastes; a click
+    /// closes the note's page, and in the box drops the selection - or,
+    /// the second of two, selects a word.
+    fn release_on_note(&mut self, x: f32, y: f32) -> Effect {
+        self.press = None;
+        let dragged = std::mem::take(&mut self.dragging);
+        if !dragged && self.note_page.is_some() {
+            return self.click(x, y);
+        }
+        let now = Instant::now();
+        let double = !dragged
+            && self.last_click.is_some_and(|(at, x0, y0)| {
+                now.duration_since(at) < DOUBLE_CLICK && (x - x0).abs().max((y - y0).abs()) < DRAG_THRESHOLD
+            });
+        if !dragged {
+            self.last_click = Some((now, x, y));
+        }
+        let text = match (&mut self.note_page, &mut self.note_box) {
+            (Some(note), _) => note.selected_text(),
+            (None, Some(note)) => {
+                if double {
+                    note.select_word(&self.session, x, y);
+                }
+                note.selected_text()
+            }
+            (None, None) => None,
+        };
+        if let Some(text) = &text {
+            self.clipboard.copy(text, clipboard::Selection::Primary);
+            self.notice = Some("Ctrl+C copy".into());
+        }
         Effect::Redraw
     }
 
@@ -2633,6 +2707,86 @@ mod tests {
         assert!(reader.note_page.is_none());
         assert_eq!(reader.session.locator().chapter, 1);
         assert!(reader.session.can_go_back());
+    }
+
+    #[test]
+    fn text_of_a_note_is_selected_and_copied_in_its_box_and_on_its_page() {
+        use clipboard::Selection::{Clipboard as ForPasting, Primary};
+        let mut reader =
+            reader_of(Box::new(Noted(Metadata::default(), 0)), Zoom::FitPage, PageMode::One, 320.0, false);
+        let copies = Copies::default();
+        let copied = Rc::clone(&copies.0);
+        reader.set_clipboard(Box::new(copies));
+        paint(&mut reader);
+        let (x, y) = references(&reader)[0];
+        let place = reader.session.locator();
+        let last = |copied: &Rc<std::cell::RefCell<Vec<(clipboard::Selection, String)>>>| {
+            copied.borrow().last().cloned()
+        };
+
+        // In the box: a drag over its first line selects text of the
+        // note, which the middle button then pastes. The box stays, and
+        // nothing of the page under it is selected.
+        reader.hover(x, y);
+        reader.tick(reader.next_wake().unwrap());
+        let (left, top, ..) = reader.note_box.as_ref().unwrap().rect();
+        let line = (left + 16.0, top + 14.0 + 12.0);
+        reader.hover(line.0, line.1);
+        assert_eq!(reader.press(line.0, line.1), Effect::None);
+        assert_eq!(reader.pointer_moved(line.0 + 60.0, line.1), Effect::Redraw);
+        reader.pointer_moved(line.0 + 400.0, line.1);
+        reader.release(line.0 + 400.0, line.1);
+        assert_eq!(last(&copied), Some((Primary, "1 A long note.".to_owned())));
+        assert!(reader.note_box.is_some());
+        assert_eq!(reader.session.selected_text(), None);
+        // Ctrl+C copies it, and the box is still there.
+        reader.execute(Command::Copy);
+        assert_eq!(last(&copied), Some((ForPasting, "1 A long note.".to_owned())));
+        assert!(reader.note_box.is_some());
+        // Scrolled, the selection is of what is under the pointer now.
+        reader.wheel(1.0, Instant::now());
+        reader.press(line.0, line.1);
+        reader.pointer_moved(line.0 + 400.0, line.1);
+        reader.release(line.0 + 400.0, line.1);
+        assert!(last(&copied).is_some_and(|(_, text)| text.starts_with("It goes on")), "{:?}", last(&copied));
+        // A click drops the selection; two select a word.
+        let word = (line.0 + 30.0, line.1);
+        reader.press(word.0, word.1);
+        reader.release(word.0, word.1);
+        assert_eq!(reader.note_box.as_ref().unwrap().selected_text(), None);
+        reader.press(word.0, word.1);
+        reader.release(word.0, word.1);
+        let selected = reader.note_box.as_ref().unwrap().selected_text().unwrap();
+        assert!(["It", "goes", "on"].contains(&selected.as_str()), "{selected}");
+        assert_eq!(last(&copied), Some((Primary, selected)));
+        // With nothing selected in it, a key is for the page again.
+        reader.press(word.0 + 300.0, word.1 + 5.0);
+        reader.release(word.0 + 300.0, word.1 + 5.0);
+        reader.hover(x + 300.0, y + 500.0);
+        assert!(reader.note_box.is_none());
+
+        // On the note's page: the same drag, and the page stays.
+        click_at(&mut reader, x, y);
+        paint(&mut reader);
+        let area = reader.session.text_area();
+        let line = (area.x + 4.0, area.y + 12.0);
+        reader.press(line.0, line.1);
+        reader.pointer_moved(line.0 + 60.0, line.1);
+        reader.pointer_moved(line.0 + 500.0, line.1);
+        reader.release(line.0 + 500.0, line.1);
+        assert!(reader.note_page.is_some());
+        assert_eq!(last(&copied), Some((Primary, "1 A long note.".to_owned())));
+        reader.execute(Command::Copy);
+        assert_eq!(last(&copied), Some((ForPasting, "1 A long note.".to_owned())));
+        assert_eq!(reader.notice.as_deref(), Some("Copied"));
+        // Escape drops the selection first, and then closes the page.
+        reader.execute(Command::Cancel);
+        assert!(reader.note_page.is_some());
+        reader.execute(Command::Copy);
+        assert_eq!(reader.notice.as_deref(), Some("Select text with the mouse first"));
+        reader.execute(Command::Cancel);
+        assert!(reader.note_page.is_none());
+        assert_eq!(reader.session.locator(), place);
     }
 
     #[test]
