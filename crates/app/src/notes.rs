@@ -82,6 +82,13 @@ impl NoteBox {
         (left - slack..left + width + slack).contains(&x) && (top - slack..top + height + slack).contains(&y)
     }
 
+    /// Whether a point is on the box itself: what is under it on the
+    /// page is then out of the pointer's reach.
+    pub fn covers(&self, x: f32, y: f32) -> bool {
+        let (left, top, width, height) = self.rect;
+        (left..left + width).contains(&x) && (top..top + height).contains(&y)
+    }
+
     fn room(&self) -> f32 {
         self.rect.3 - 2.0 * BOX_PADDING * self.scale
     }

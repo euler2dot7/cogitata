@@ -1193,7 +1193,10 @@ impl Reader {
     /// on its reference or on its box, and take it away otherwise.
     /// `true` if what is in view changed.
     fn watch_reference(&mut self, x: f32, y: f32) -> bool {
-        let reference = if self.pages.is_some() { None } else { self.session.reference_at(x, y) };
+        // (Not a reference of the page that the box lies over.)
+        let under_box = self.note_box.as_ref().is_some_and(|note| note.covers(x, y));
+        let reference =
+            if self.pages.is_some() || under_box { None } else { self.session.reference_at(x, y) };
         let shown = self.note_box.as_ref().map(NoteBox::link);
         match reference {
             Some(link) if shown == Some(link) => false,
