@@ -37,7 +37,7 @@ cargo build --release -p cogitata --no-default-features --features tui   # the t
 | Key | Action |
 |---|---|
 | Space, PgDn, Right / Shift+Space, PgUp, Left | next / previous page |
-| Down, Up (or J, K), mouse wheel | scroll by lines: one per key press, three per wheel notch (page turns when two pages are shown). At the end of a chapter the next one comes up below it, and the text goes on without a jump; a selection stays where it is |
+| Down, Up (or J, K), mouse wheel | scroll by lines: one per key press, three per wheel notch (page turns when two pages are shown). At the end of a chapter its last lines scroll out of view like any others, and then the next chapter begins on the empty page; a selection stays where it is |
 | T | sidebar: table of contents (Enter opens, Esc closes) |
 | Shift+B | sidebar: bookmarks |
 | A | sidebar: highlights and notes |
@@ -64,7 +64,9 @@ Wayland, `wl-copy`). Click a highlight to see its note.
 Footnotes: put the pointer on a reference (the note's number or mark) and the note comes up
 in a box beside it; the wheel moves a long one. Click the reference and the note has a page
 of its own, with the place in the text kept: "Back" at its top, Esc, or a click beside the
-note returns; Enter goes to where the note stands in the book. There its number is a link back to where you were (in any format,
+note returns; Enter goes to where the note stands in the book. A reference inside a note
+can be clicked too, in the box or on the page: its note takes the page, and "Back" returns
+through the notes one by one. There its number is a link back to where you were (in any format,
 whether or not the book has back-links), and Backspace returns too. Text of a note is
 selected in its box and on its page as on any page: drag over it or click a word twice,
 then Ctrl+C or the middle button. Click a word twice to select it.

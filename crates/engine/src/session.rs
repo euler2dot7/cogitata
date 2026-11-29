@@ -89,46 +89,12 @@ struct Origin {
     link: Option<(Position, Position)>,
 }
 
-/// How far below the end of a chapter the next one begins, when both
-/// are in view: in lines of text.
-const CHAPTER_GAP: f32 = 2.0;
-/// How many chapters may begin below the end of the one being read
-/// (a book can have many that are a title and nothing more).
-const MOST_FOLLOWING: usize = 4;
-
-/// The beginning of a chapter after the one being read, in view below
-/// its end: what scrolling by lines is about to bring up.
-#[derive(Debug)]
-struct Following {
-    index: usize,
-    chapter: Chapter,
-    /// As much of the chapter's first page as there is room for.
-    page: Page,
-    /// How far down the page's rectangle it begins.
-    top: f32,
-    /// The chapter's first page entire, with what it was laid out for
-    /// and whether it is all of the chapter: kept so that each line
-    /// scrolled does not lay the chapter out again.
-    first: Page,
-    whole: bool,
-    laid_out_for: [f32; 4],
-}
-
 /// The bottom of the lowest thing on a page.
 fn content_bottom(page: &Page) -> f32 {
     let texts = page.texts.iter().map(|item| item.top + item.height);
     let images = page.images.iter().map(|item| item.rect.y + item.rect.h);
     let rules = page.rules.iter().map(|rule| rule.y + rule.h);
     texts.chain(images).chain(rules).fold(0.0, f32::max)
-}
-
-/// A page without what does not end within `room` from its top.
-fn cut_to(mut page: Page, room: f32) -> Page {
-    page.texts.retain(|item| item.top + item.height <= room);
-    page.images.retain(|item| item.rect.y + item.rect.h <= room);
-    page.rules.retain(|rule| rule.y + rule.h <= room);
-    page.links.retain(|area| area.rect.y + area.rect.h <= room);
-    page
 }
 
 /// An open book being read.
@@ -152,11 +118,6 @@ pub struct Session {
     /// The line that scrolling by lines has put at the top of a page.
     /// While set, the chapter's pages are counted from that line.
     break_at: Option<Position>,
-    /// The text is being moved by lines rather than turned by pages:
-    /// then the end of a chapter does not end the page, and what comes
-    /// after it is shown below.
-    flowing: bool,
-    following: Vec<Following>,
     history: Vec<Locator>,
     /// Links of the chapter in view that lead back to where a followed
     /// link came from: the markers of the notes that were jumped to.
@@ -212,8 +173,6 @@ impl Session {
             page: 0,
             anchor: Position::default(),
             break_at: None,
-            flowing: false,
-            following: Vec::new(),
             history: Vec::new(),
             return_links: Vec::new(),
             annotations: Annotations::empty(Box::new(MemoryStore::default())),
@@ -280,20 +239,6 @@ impl Session {
         rects.zip(self.layout.pages.iter().skip(self.page))
     }
 
-    /// The beginnings of the chapters after the one being read that are
-    /// in view below its end, top to bottom: for each the rectangle of
-    /// the view its page is in, the page, its chapter and the chapter's
-    /// number. There are some only while the text is moved by lines
-    /// (see [`Session::scroll_lines`]) and the chapter's end is in view.
-    pub fn following_in_view(&self) -> impl Iterator<Item = (Rect, &Page, &Chapter, usize)> + '_ {
-        let area = self.spread().first;
-        self.following.iter().map(move |next| {
-            let rect = Rect { y: area.y + next.top, h: area.h - next.top, ..area };
-            (rect, &next.page, &next.chapter, next.index)
-        })
-    }
-
-    /// The current reading position; persist this to resume later.
     pub fn locator(&self) -> Locator {
         Locator { chapter: self.chapter_index, position: self.anchor }
     }
@@ -410,18 +355,31 @@ impl Session {
         if self.return_links.iter().any(|&(known, _)| known == link) {
             return None;
         }
-        let Some(LinkTarget::Internal(Target { anchor: Some(_), .. })) = self.chapter.link(link) else {
-            return None;
-        };
-        let (start, _) = self.link_text(link)?;
-        self.run_text(start).is_some_and(note::is_reference).then_some(link)
+        is_reference(&self.chapter, link).then_some(link)
     }
 
     /// The note a link of the chapter in view leads to, taken out of its
     /// chapter to be read where the reference is. `None` if the link
     /// leads to no place with text of its own.
     pub fn note(&self, link: LinkId) -> Option<Chapter> {
-        let Some(LinkTarget::Internal(target)) = self.chapter.link(link) else {
+        self.note_of(&self.chapter, link)
+    }
+
+    /// The reference to a note at a point of an excerpt (measured from
+    /// its top left corner): a note may refer to another.
+    pub fn reference_in_excerpt(&self, excerpt: &Excerpt, x: f32, y: f32) -> Option<LinkId> {
+        let link = excerpt.page.link_at(x, y)?;
+        is_reference(&excerpt.chapter, link).then_some(link)
+    }
+
+    /// The note a link in an excerpt leads to.
+    pub fn note_in_excerpt(&self, excerpt: &Excerpt, link: LinkId) -> Option<Chapter> {
+        self.note_of(&excerpt.chapter, link)
+    }
+
+    /// The note that the link `link` of `chapter` leads to.
+    fn note_of(&self, chapter: &Chapter, link: LinkId) -> Option<Chapter> {
+        let Some(LinkTarget::Internal(target)) = chapter.link(link) else {
             return None;
         };
         let anchor = target.anchor.as_deref()?;
@@ -431,6 +389,15 @@ impl Session {
             note::extract(&self.book.chapter(target.chapter).ok()?, anchor)
         } else {
             None
+        }
+    }
+
+    /// Follow a link of the chapter in view, as a click on it does:
+    /// the reader goes to where it leads, and "back" returns.
+    pub fn follow_link(&mut self, link: LinkId) -> bool {
+        match self.chapter.link(link).cloned() {
+            Some(LinkTarget::Internal(target)) => self.follow(&target, link),
+            _ => false,
         }
     }
 
@@ -577,12 +544,11 @@ impl Session {
             return if forward { self.next_page() } else { self.prev_page() };
         }
         let count = lines.unsigned_abs() as usize;
-        let moved = if forward { self.scroll_on(count) } else { self.scroll_back(count) };
-        if moved {
-            self.flowing = true;
-            self.show_following();
+        if forward {
+            self.scroll_on(count)
+        } else {
+            self.scroll_back(count)
         }
-        moved
     }
 
     fn scroll_on(&mut self, count: usize) -> bool {
@@ -596,8 +562,8 @@ impl Session {
         };
         let target = match starts.get(count) {
             Some(&start) => start,
-            // The rest of the chapter goes out of view, and the next
-            // one - which was in view below it - is at the top.
+            // The last of the chapter goes out of view, and the next
+            // one begins on the page left empty.
             None if last_page => return self.next_chapter(),
             None => match starts.last() {
                 Some(&start) if starts.len() > 1 => start,
@@ -647,67 +613,6 @@ impl Session {
         self.anchor = line;
         self.layout();
         self.page = self.layout.page_at(line);
-    }
-
-    /// Work out what is in view below the end of the chapter: the
-    /// beginning of the next one, and of those after it while they are
-    /// in view whole and there is room. Nothing, unless the text is
-    /// being moved by lines and the chapter's last page is in view.
-    fn show_following(&mut self) {
-        let mut before = std::mem::take(&mut self.following);
-        let last_page = self.page + 1 == self.layout.pages.len();
-        if !self.flowing || self.pages_shown() != 1 || !last_page {
-            return;
-        }
-        let area = self.spread().first;
-        let line = self.settings.font_px * self.settings.line_height;
-        let gap = (line * CHAPTER_GAP).round();
-        let mut top = self.layout.pages.get(self.page).map_or(0.0, content_bottom);
-        let config = LayoutConfig {
-            width: area.w,
-            height: area.h,
-            base_px: self.settings.font_px,
-            line_height: self.settings.line_height,
-            break_at: None,
-        };
-        let laid_out_for = [config.width, config.height, config.base_px, config.line_height];
-        let chapters = self.chapter_index + 1..self.book.chapter_count();
-        for index in chapters.take(MOST_FOLLOWING) {
-            top += gap;
-            let room = area.h - top;
-            if room < line {
-                break;
-            }
-            let known =
-                before.iter().position(|next| next.index == index && next.laid_out_for == laid_out_for);
-            let (chapter, first, whole) = match known {
-                Some(known) => {
-                    let next = before.swap_remove(known);
-                    (next.chapter, next.first, next.whole)
-                }
-                None => {
-                    let chapter = self.read_chapter(index);
-                    let sizes = self.images.sizes(&*self.book);
-                    let mut layout =
-                        layout_chapter(&chapter, &config, &*self.fonts, &sizes, &*self.hyphenator);
-                    let whole = layout.pages.len() == 1;
-                    let Some(first) = layout.pages.drain(..).next() else {
-                        break;
-                    };
-                    (chapter, first, whole)
-                }
-            };
-            let bottom = content_bottom(&first);
-            let page = cut_to(first.clone(), room);
-            if page.texts.is_empty() && page.images.is_empty() && page.rules.is_empty() {
-                break;
-            }
-            self.following.push(Following { index, chapter, page, top, first, whole, laid_out_for });
-            if !whole || bottom > room {
-                break;
-            }
-            top += bottom;
-        }
     }
 
     /// Move the text one step while a selection is being made (the
@@ -795,18 +700,7 @@ impl Session {
 
     /// The text that carries a link, as a range of the chapter in view.
     fn link_text(&self, link: LinkId) -> Option<(Position, Position)> {
-        self.chapter.blocks.iter().enumerate().find_map(|(block, content)| {
-            let Block::Paragraph(paragraph) = content else {
-                return None;
-            };
-            paragraph.inlines.iter().enumerate().find_map(|(inline, item)| match item {
-                Inline::Text(run) if run.link == Some(link) => {
-                    let at = |byte| Position { block: block as u32, inline: inline as u32, byte };
-                    Some((at(0), at(run.text.len() as u32)))
-                }
-                _ => None,
-            })
-        })
+        link_text(&self.chapter, link)
     }
 
     /// Show a target in the chapter in view, coming from `origin`.
@@ -1030,30 +924,6 @@ impl Session {
                 &mut image,
             );
         }
-
-        // Below the end of the chapter, the beginning of what follows.
-        let area = self.spread().first;
-        for next in &self.following {
-            let mut backdrops = Vec::new();
-            for annotation in self.annotations.in_chapter(next.index).filter(|a| !a.is_bookmark()) {
-                let rects =
-                    next.page.range_rects(annotation.start, annotation.end, &next.chapter, &*self.fonts);
-                let color = theme.highlights[annotation.color.index()];
-                backdrops.extend(rects.into_iter().map(|rect| (rect, color)));
-            }
-            let (images, book) = (&mut self.images, &*self.book);
-            let mut image = |src: &str, width: u32, height: u32| images.bitmap(book, src, width, height);
-            paint_page(
-                canvas,
-                &next.page,
-                &next.chapter,
-                (area.x, area.y + next.top),
-                &backdrops,
-                theme,
-                &*self.fonts,
-                &mut image,
-            );
-        }
     }
 
     // ----- Selection, highlights and notes ---------------------------------
@@ -1117,11 +987,6 @@ impl Session {
     pub fn selection(&self) -> Option<(Position, Position)> {
         let (a, b) = self.selection.filter(|_| self.selected_in == self.chapter_index)?;
         whole_words(&self.chapter, a, b)
-    }
-
-    /// The text of the run a position points into.
-    fn run_text(&self, position: Position) -> Option<&str> {
-        run_text(&self.chapter, position)
     }
 
     pub fn selected_text(&self) -> Option<String> {
@@ -1333,16 +1198,12 @@ impl Session {
         self.chapter_index = index;
         self.images.release_bitmaps();
         self.break_at = None;
-        self.following.clear();
         self.return_links.clear();
     }
 
     /// Make `page` current and take its first line as the reading position.
     fn show_page(&mut self, page: usize) {
         self.page = self.spread_start(page.min(self.layout.pages.len().saturating_sub(1)));
-        // Pages are being turned: each ends where its chapter does.
-        self.flowing = false;
-        self.following.clear();
         self.anchor = self.layout.pages.get(self.page).map(|page| page.start).unwrap_or_default();
     }
 
@@ -1354,7 +1215,6 @@ impl Session {
         self.break_at = None;
         self.layout();
         self.page = self.spread_start(self.layout.page_at(self.anchor));
-        self.show_following();
     }
 
     /// The first page of the spread that `page` is on: spreads always
@@ -1376,6 +1236,33 @@ impl Session {
         let sizes = self.images.sizes(&*self.book);
         self.layout = layout_chapter(&self.chapter, &config, &*self.fonts, &sizes, &*self.hyphenator);
     }
+}
+
+/// The text that carries a link, as a range of its chapter.
+fn link_text(chapter: &Chapter, link: LinkId) -> Option<(Position, Position)> {
+    chapter.blocks.iter().enumerate().find_map(|(block, content)| {
+        let Block::Paragraph(paragraph) = content else {
+            return None;
+        };
+        paragraph.inlines.iter().enumerate().find_map(|(inline, item)| match item {
+            Inline::Text(run) if run.link == Some(link) => {
+                let at = |byte| Position { block: block as u32, inline: inline as u32, byte };
+                Some((at(0), at(run.text.len() as u32)))
+            }
+            _ => None,
+        })
+    })
+}
+
+/// Whether a link of a chapter is a reference to a note: it leads to a
+/// named place in the book, and its text is short, as a note's number
+/// or mark is.
+fn is_reference(chapter: &Chapter, link: LinkId) -> bool {
+    let Some(LinkTarget::Internal(Target { anchor: Some(_), .. })) = chapter.link(link) else {
+        return false;
+    };
+    let text = link_text(chapter, link).and_then(|(start, _)| run_text(chapter, start));
+    text.is_some_and(note::is_reference)
 }
 
 /// The text of the run a position points into.

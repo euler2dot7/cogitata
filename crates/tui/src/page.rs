@@ -33,12 +33,7 @@ pub fn draw_pages(grid: &mut Grid, session: &Session, left: i32, palette: &Palet
     let chapter_index = session.locator().chapter;
     let selection = session.selection();
 
-    // The pages of the chapter being read, and - while it is scrolled
-    // by lines and its end is in view - the beginning of what follows.
-    let reading = session.pages_in_view().map(|(area, page)| (area, page, chapter, chapter_index, selection));
-    let following =
-        session.following_in_view().map(|(area, page, chapter, index)| (area, page, chapter, index, None));
-    for (area, page, chapter, chapter_index, selection) in reading.chain(following) {
+    for (area, page) in session.pages_in_view() {
         let (x0, y0) = (left as f32 + area.x, area.y);
 
         for item in &page.texts {

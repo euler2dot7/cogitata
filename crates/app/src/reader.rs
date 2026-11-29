@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use cogitata_annotations::{AnnotationId, HighlightColor};
 use cogitata_engine::{Activation, PageMode, Session, ViewSettings};
 use cogitata_fonts::FontBackend;
-use cogitata_model::{LinkId, Locator, PageAim, Position, Target, TocEntry};
+use cogitata_model::{Chapter, LinkId, Locator, PageAim, Position, Target, TocEntry};
 use cogitata_render::{draw_text, Canvas, Color, Theme};
 
 use crate::chrome::{draw_help, draw_sheet, draw_status, Sheet};
@@ -1183,14 +1183,17 @@ impl Reader {
                 let text = note.selected_text();
                 self.copy(text);
             }
-            // Escape drops a selection first, and then the page.
+            // Escape drops a selection first; then it, like "back",
+            // returns to the note this one was reached from, or to the
+            // text of the book.
             Command::Cancel if note.text().clear_selection() => {}
+            Command::Cancel | Command::Back if note.back() => {}
             Command::Confirm => {
                 // As a click on the reference did before there was this
                 // page: the note where it stands, and "back" returns.
-                let (x, y) = note.from();
+                let link = note.from();
                 self.note_page = None;
-                self.session.activate(x, y);
+                self.session.follow_link(link);
                 self.follow_session();
             }
             _ => self.note_page = None,
@@ -1202,14 +1205,22 @@ impl Reader {
     /// of the page. `false` if there is no reference there, or its note
     /// cannot be found.
     fn open_note_page(&mut self, x: f32, y: f32) -> bool {
-        let note = self.session.reference_at(x, y).and_then(|link| self.session.note(link));
-        let Some(note) = note else {
+        let Some(link) = self.session.reference_at(x, y) else {
             return false;
         };
-        let width = self.session.pages_in_view().next().map_or(1.0, |(rect, _)| rect.w);
-        self.note_page = Some(NotePage::new(self.session.excerpt(note, width), (x, y)));
-        self.note_box = None;
+        let Some(note) = self.session.note(link) else {
+            return false;
+        };
+        self.show_note_page(note, link);
         true
+    }
+
+    /// Show a note on a page of its own; `from` is the reference in the
+    /// page of the book that led to it.
+    fn show_note_page(&mut self, note: Chapter, from: LinkId) {
+        let width = self.session.pages_in_view().next().map_or(1.0, |(rect, _)| rect.w);
+        self.note_page = Some(NotePage::new(self.session.excerpt(note, width), from));
+        self.note_box = None;
     }
 
     /// The pointer is at a point of a page of text: bring up the note
@@ -1708,6 +1719,31 @@ impl Reader {
         Some((text, &self.session))
     }
 
+    /// A click on a note that is more than a click on its text: on the
+    /// page, "Back" and the margins return - to the note this one was
+    /// reached from, or to the text of the book; and a reference in a
+    /// note, in its box or on its page, shows the note it leads to on
+    /// the page. `None` if the click is for the text.
+    fn click_on_note(&mut self, x: f32, y: f32) -> Option<Effect> {
+        if let Some(page) = &mut self.note_page {
+            if page.closes_at(x, y) {
+                if !page.back() {
+                    self.note_page = None;
+                }
+                return Some(Effect::Redraw);
+            }
+            let note = page.note_at(&self.session, x, y)?;
+            let excerpt = self.session.excerpt(note, page.text_width());
+            page.open(excerpt);
+            return Some(Effect::Redraw);
+        }
+        let in_box = self.note_box.as_ref()?;
+        let note = in_box.note_at(&self.session, x, y)?;
+        let from = in_box.link();
+        self.show_note_page(note, from);
+        Some(Effect::Redraw)
+    }
+
     /// The button was released after going down on a note. A drag has
     /// selected text of it, which the middle button now pastes. A click
     /// drops the selection, and the second of two selects a word - the
@@ -1716,9 +1752,10 @@ impl Reader {
     fn release_on_note(&mut self, x: f32, y: f32) -> Effect {
         self.press = None;
         let dragged = std::mem::take(&mut self.dragging);
-        if !dragged && self.note_page.as_ref().is_some_and(|note| note.closes_at(x, y)) {
-            self.note_page = None;
-            return Effect::Redraw;
+        if !dragged {
+            if let Some(effect) = self.click_on_note(x, y) {
+                return effect;
+            }
         }
         let now = Instant::now();
         let double = !dragged
@@ -2023,7 +2060,10 @@ impl Reader {
     /// Whether the pointer is over something clickable.
     fn clickable_page(&self, x: f32, y: f32) -> bool {
         if let Some(note) = &self.note_page {
-            return note.on_back(x, y);
+            return note.on_back(x, y) || note.note_at(&self.session, x, y).is_some();
+        }
+        if let Some(note) = self.note_box.as_ref().filter(|note| note.covers(x, y)) {
+            return note.note_at(&self.session, x, y).is_some();
         }
         if self.editor.is_some() || self.help.is_some() {
             return false;
@@ -2544,7 +2584,9 @@ mod tests {
                 blocks.push(block(vec![
                     Inline::Anchor("n2".into()),
                     text("2", None),
-                    text(" A short one.", None),
+                    // It refers to the first.
+                    text(" A short one, see ", None),
+                    text("1", Some(0)),
                 ]));
             }
             Ok(Chapter { blocks, links })
@@ -2822,6 +2864,77 @@ mod tests {
         reader.execute(Command::Cancel);
         assert!(reader.note_page.is_none());
         assert_eq!(reader.session.locator(), place);
+    }
+
+    #[test]
+    fn a_reference_in_a_note_leads_to_its_note_and_back_returns_through_them() {
+        let mut reader =
+            reader_of(Box::new(Noted(Metadata::default(), 0)), Zoom::FitPage, PageMode::One, 320.0, false);
+        paint(&mut reader);
+        let (x, y) = references(&reader)[1];
+        let place = reader.session.locator();
+        let shot = |reader: &mut Reader| {
+            let mut pixels = vec![0u32; WINDOW.0 as usize * WINDOW.1 as usize];
+            reader.paint(&mut Canvas::new(&mut pixels, WINDOW.0, WINDOW.1).unwrap());
+            pixels
+        };
+        // Where, in a row of the window, a note in view has a reference.
+        let inner = |reader: &Reader, row: f32| {
+            (0..WINDOW.0).map(|x| x as f32 + 0.5).find(|x| reader.is_clickable(*x, row)).map(|x| x + 1.0)
+        };
+
+        // On the page of the short note, its reference to the long one
+        // is something to click...
+        click_at(&mut reader, x, y);
+        let short = shot(&mut reader);
+        let area = reader.session.text_area();
+        let row = area.y + 12.0;
+        let at = inner(&reader, row).expect("a reference in the note");
+        // ...and the click shows the long note in its place.
+        reader.press(at, row);
+        reader.release(at, row);
+        assert!(reader.note_page.is_some());
+        let long = shot(&mut reader);
+        assert_ne!(long, short);
+        assert_eq!(inner(&reader, row), None, "the long note refers to nothing");
+        // Back, by the key: the short note again; and once more, the book.
+        reader.execute(Command::Back);
+        assert!(shot(&mut reader) == short);
+        reader.execute(Command::Back);
+        assert!(reader.note_page.is_none());
+        assert_eq!(reader.session.locator(), place);
+        // The same with "Back" at the top of the page, and with Escape.
+        click_at(&mut reader, x, y);
+        paint(&mut reader);
+        reader.press(at, row);
+        reader.release(at, row);
+        reader.press(area.x + 20.0, area.y / 2.0);
+        reader.release(area.x + 20.0, area.y / 2.0);
+        assert!(shot(&mut reader) == short);
+        reader.press(at, row);
+        reader.release(at, row);
+        reader.execute(Command::Cancel);
+        assert!(shot(&mut reader) == short);
+        reader.execute(Command::Cancel);
+        assert!(reader.note_page.is_none());
+
+        // In the box of the short note, the reference is clicked too:
+        // the long note comes on a page of its own.
+        reader.hover(x, y);
+        reader.tick(reader.next_wake().unwrap());
+        let (_, top, ..) = reader.note_box.as_ref().unwrap().rect();
+        let row = top + 14.0 + 12.0;
+        let at = inner(&reader, row).expect("a reference in the box");
+        reader.hover(at, row);
+        reader.press(at, row);
+        reader.release(at, row);
+        assert!(reader.note_box.is_none() && reader.note_page.is_some());
+        assert!(shot(&mut reader) == long);
+        // From there Enter goes to the place in the book of the note
+        // that the reference in the text leads to.
+        reader.execute(Command::Confirm);
+        assert!(reader.note_page.is_none());
+        assert_eq!(reader.session.locator().chapter, 1);
     }
 
     #[test]

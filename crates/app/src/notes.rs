@@ -9,7 +9,7 @@
 
 use cogitata_engine::{Excerpt, Session};
 use cogitata_fonts::FontBackend;
-use cogitata_model::LinkId;
+use cogitata_model::{Chapter, LinkId};
 use cogitata_render::{draw_text, Canvas, Theme};
 
 use crate::chrome::{border, draw_status, surface, UI_FONT};
@@ -109,6 +109,14 @@ impl NoteText {
         self.excerpt.selected_text()
     }
 
+    /// The note that a reference at a point leads to, if there is a
+    /// reference there: a note may refer to another.
+    pub fn note_at(&self, session: &Session, x: f32, y: f32) -> Option<Chapter> {
+        let (x, y) = self.in_note(x, y);
+        let link = session.reference_in_excerpt(&self.excerpt, x, y)?;
+        session.note_in_excerpt(&self.excerpt, link)
+    }
+
     /// Drop the selection; `false` if there was none.
     pub fn clear_selection(&mut self) -> bool {
         let had = self.excerpt.selection().is_some();
@@ -186,6 +194,11 @@ impl NoteBox {
         (left - slack..left + width + slack).contains(&x) && (top - slack..top + height + slack).contains(&y)
     }
 
+    /// The note of a reference in the box's own text, at a point.
+    pub fn note_at(&self, session: &Session, x: f32, y: f32) -> Option<Chapter> {
+        self.text.note_at(session, x, y)
+    }
+
     /// Whether a point is on the box itself: what is under it on the
     /// page is then out of the pointer's reach.
     pub fn covers(&self, x: f32, y: f32) -> bool {
@@ -235,10 +248,13 @@ impl NoteBox {
 /// A note on a page of its own, in place of the page it was called from.
 #[derive(Debug)]
 pub struct NotePage {
+    /// The note in view, and under it those it was reached from by the
+    /// references in them: "back" returns through them one by one.
     text: NoteText,
-    /// Where in the view the reference was clicked: what leads to the
-    /// note's own place in the book.
-    from: (f32, f32),
+    before: Vec<NoteText>,
+    /// The reference in the page of the book that all this began with:
+    /// what leads to the note's own place in the book.
+    from: LinkId,
     /// The text column (left edge and width), and the place of "Back"
     /// (left, top, width, height), at the last draw.
     column: (f32, f32),
@@ -246,12 +262,41 @@ pub struct NotePage {
 }
 
 impl NotePage {
-    pub fn new(excerpt: Excerpt, from: (f32, f32)) -> Self {
-        Self { text: NoteText::new(excerpt), from, column: (0.0, 0.0), back: (0.0, 0.0, 0.0, 0.0) }
+    pub fn new(excerpt: Excerpt, from: LinkId) -> Self {
+        let text = NoteText::new(excerpt);
+        Self { text, before: Vec::new(), from, column: (0.0, 0.0), back: (0.0, 0.0, 0.0, 0.0) }
     }
 
-    pub fn from(&self) -> (f32, f32) {
+    pub fn from(&self) -> LinkId {
         self.from
+    }
+
+    /// The width a note is laid out to on the page.
+    pub fn text_width(&self) -> f32 {
+        self.text.excerpt.size().0
+    }
+
+    /// The note of a reference in the note in view, at a point.
+    pub fn note_at(&self, session: &Session, x: f32, y: f32) -> Option<Chapter> {
+        self.text.note_at(session, x, y)
+    }
+
+    /// Show another note, reached from the one in view.
+    pub fn open(&mut self, excerpt: Excerpt) {
+        let under = std::mem::replace(&mut self.text, NoteText::new(excerpt));
+        self.before.push(under);
+    }
+
+    /// Return to the note this one was reached from. `false` if it was
+    /// reached from the book: then the page is done with.
+    pub fn back(&mut self) -> bool {
+        match self.before.pop() {
+            Some(text) => {
+                self.text = text;
+                true
+            }
+            None => false,
+        }
     }
 
     /// The note's text, for the pointer and the wheel.

@@ -453,64 +453,41 @@ fn a_page_turned_after_scrolling_turns_back_to_the_same_text() {
     assert_eq!(top(&s), 5, "and its own pages go on from there");
 }
 
-/// What is in view below the end of the chapter: for each chapter that
-/// begins there, its number, how far down it begins and its lines.
-fn following(session: &Session) -> Vec<(usize, f32, usize)> {
-    let area = session.text_area();
-    session
-        .following_in_view()
-        .map(|(rect, page, _, index)| (index, rect.y - area.y, page.texts.len()))
-        .collect()
-}
-
 #[test]
-fn the_next_chapter_comes_up_under_the_end_of_this_one() {
-    // Five lines of 10 pixels in view; chapters two lines apart.
+fn a_chapter_scrolls_out_of_view_before_the_next_one_begins() {
+    // Five lines of 10 pixels in view.
     let mut s = open(Some(Locator { chapter: 2, ..Locator::default() }));
     assert!(s.prev_page() && s.prev_page());
     assert_eq!((at(&s), top(&s)), ((0, 2), 10), "the last page of chapter 0: two lines");
-    assert_eq!(following(&s), [], "pages turned: a chapter ends its page");
-    // Scrolled by a line: one line of the chapter left, and under it
-    // the chapter after (a notice of two lines: it cannot be read).
+    let lines = |s: &mut Session| {
+        let mut pixels = vec![0u32; 200 * 50];
+        s.paint(&mut Canvas::new(&mut pixels, 200, 50).unwrap());
+        let inked = |row: usize| pixels[row * 200..(row + 1) * 200].iter().any(|p| *p != pixels[0]);
+        (0..5).filter(|line| (line * 10..line * 10 + 10).any(inked)).count()
+    };
+    assert_eq!(lines(&mut s), 2);
+    // A line on: the chapter's last line is at the top, and nothing of
+    // the next chapter under it - the page empties first.
     assert!(s.scroll_lines(1));
-    assert_eq!((at(&s).0, top(&s)), (0, 11));
-    assert_eq!(following(&s), [(1, 30.0, 2)]);
-    // On: that chapter is on top, as far down as it was below - and it
-    // is short, so the one after it is in view too, as far as it fits.
+    assert_eq!((at(&s).0, top(&s), lines(&mut s)), (0, 11, 1));
+    // Another: the next chapter (a notice of two lines) has the page.
     assert!(s.scroll_lines(1));
-    assert_eq!(at(&s), (1, 0));
-    assert_eq!(following(&s), [(2, 40.0, 1)]);
+    assert_eq!((at(&s), lines(&mut s)), ((1, 0), 2));
     assert!(s.scroll_lines(1));
-    assert_eq!((at(&s).0, following(&s)), (1, vec![(2, 30.0, 2)]), "its second line on top");
+    assert_eq!((at(&s).0, lines(&mut s)), (1, 1), "its second line on top");
     assert!(s.scroll_lines(1));
-    assert_eq!((at(&s), top(&s)), ((2, 0), 0));
-    assert_eq!(following(&s), [], "a full page of its own");
-    // And back the same way, line by line: nothing jumps.
+    assert_eq!((at(&s), top(&s), lines(&mut s)), ((2, 0), 0, 5));
+    // And back the same way, line by line.
     assert!(s.scroll_lines(-1));
-    assert_eq!((at(&s).0, following(&s)), (1, vec![(2, 30.0, 2)]));
+    assert_eq!((at(&s).0, lines(&mut s)), (1, 1));
     assert!(s.scroll_lines(-1));
-    assert_eq!((at(&s), following(&s)), ((1, 0), vec![(2, 40.0, 1)]));
+    assert_eq!((at(&s), lines(&mut s)), ((1, 0), 2));
     assert!(s.scroll_lines(-1));
-    assert_eq!((at(&s).0, top(&s), following(&s)), (0, 11, vec![(1, 30.0, 2)]));
+    assert_eq!((at(&s).0, top(&s), lines(&mut s)), (0, 11, 1));
     assert!(s.scroll_lines(-1));
-    assert_eq!((top(&s), following(&s)), (10, vec![(1, 40.0, 1)]));
+    assert_eq!((top(&s), lines(&mut s)), (10, 2));
     assert!(s.scroll_lines(-3));
-    assert_eq!((top(&s), following(&s)), (7, vec![]), "the end of the chapter is out of view");
-    // Turning a page puts an end to it.
-    assert!(s.scroll_lines(3) && !following(&s).is_empty());
-    assert!(s.prev_page());
-    assert_eq!(following(&s), []);
-    // What is painted there is the next chapter's text.
-    let mut s = open(None);
-    while top(&s) < 11 {
-        s.scroll_lines(1);
-    }
-    let mut pixels = vec![0u32; 200 * 50];
-    s.paint(&mut Canvas::new(&mut pixels, 200, 50).unwrap());
-    let inked = |row: usize| pixels[row * 200..(row + 1) * 200].iter().any(|p| *p != pixels[0]);
-    assert!((0..10).any(inked), "the chapter's last line");
-    assert!(!(10..30).any(inked), "the gap");
-    assert!((30..40).any(inked), "the next chapter's first");
+    assert_eq!((top(&s), lines(&mut s)), (7, 5), "a full page again");
 }
 
 #[test]
