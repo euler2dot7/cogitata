@@ -35,6 +35,26 @@ const QUANT_LOW: [u32; 16] = [
 const QUANT_HIGH: [u32; 10] =
     [0, 0x020000, 0x020000, 0x040000, 0x040000, 0x040000, 0x080000, 0x040000, 0x040000, 0x080000];
 
+/// Where each coefficient of a block lies in it: its row and column.
+/// The bits of a coefficient's number are, in turn, bits of its column
+/// and of its row.
+const PLACES: [(u8, u8); 1024] = {
+    let mut places = [(0, 0); 1024];
+    let mut number = 0;
+    while number < 1024 {
+        let (mut column, mut row) = (0, 0);
+        let mut bit = 0;
+        while bit < 5 {
+            column |= (number >> (2 * bit) & 1) << (4 - bit);
+            row |= (number >> (2 * bit + 1) & 1) << (4 - bit);
+            bit += 1;
+        }
+        places[number] = (row as u8, column as u8);
+        number += 1;
+    }
+    places
+};
+
 /// One colour component being decoded: its coefficients and where the
 /// decoding has got to.
 struct Plane {
@@ -43,6 +63,11 @@ struct Plane {
     down: usize,
     /// 1024 coefficients per block.
     coefficients: Vec<i16>,
+    /// Which coefficients are not zero: sixty-four buckets per block,
+    /// a bit per coefficient. Most of a picture's coefficients are
+    /// zero, and a slice asks about every one of them: the answer for
+    /// sixteen at once, without going through the coefficients.
+    set: Vec<u16>,
     band: usize,
     /// Slices are still expected.
     live: bool,
@@ -61,6 +86,7 @@ impl Plane {
             across,
             down,
             coefficients: vec![0; across * down * 1024],
+            set: vec![0; across * down * 64],
             band: 0,
             live: true,
             quant_low: QUANT_LOW,
@@ -77,23 +103,19 @@ impl Plane {
         if !self.live {
             return;
         }
-        // Which coefficients of the first bucket this slice can touch;
-        // a band whose step is not yet small enough is passed over.
-        let mut states = [0u8; 256];
-        let empty = if self.band == 0 {
-            let mut empty = true;
-            for (state, &step) in states.iter_mut().zip(&self.quant_low) {
-                *state = if step > 0 && step < 0x8000 { UNKNOWN } else { ZERO };
-                empty &= *state == ZERO;
+        // A band whose step is not yet small enough is passed over.
+        let within = |step: u32| step > 0 && step < 0x8000;
+        if self.band == 0 {
+            // Which coefficients of the first bucket this slice can touch.
+            let states = self.quant_low.map(|step| if within(step) { UNKNOWN } else { ZERO });
+            if states.contains(&UNKNOWN) {
+                for block in 0..self.across * self.down {
+                    self.averages(zp, block, states);
+                }
             }
-            empty
-        } else {
-            let step = self.quant_high[self.band];
-            !(step > 0 && step < 0x8000)
-        };
-        if !empty {
+        } else if within(self.quant_high[self.band]) {
             for block in 0..self.across * self.down {
-                self.block(zp, block, &mut states.clone());
+                self.detail(zp, block);
             }
         }
         // On to the next band; after the last, a finer bit of the first.
@@ -108,113 +130,142 @@ impl Plane {
         }
     }
 
-    /// One block's share of a slice.
-    fn block(&mut self, zp: &mut Decoder<'_>, block: usize, states: &mut [u8; 256]) {
-        let band = self.band;
-        let (first, count) = BANDS[band];
-        let base = block * 1024 + first * 16;
-        let mut buckets = [0u8; 16];
+    /// Set a coefficient.
+    fn put(&mut self, block: usize, bucket: usize, index: usize, value: i16) {
+        self.coefficients[block * 1024 + bucket * 16 + index] = value;
+        let set = &mut self.set[block * 64 + bucket];
+        *set = *set & !(1 << index) | u16::from(value != 0) << index;
+    }
+
+    /// A coefficient that becomes set in this slice: a value in the
+    /// middle of what is left open, and its sign.
+    fn begin(zp: &mut Decoder<'_>, step: u32) -> i16 {
+        let half = step >> 1;
+        let value = (step + half - (half >> 2)) as i32;
+        (if zp.raw_wavelet() { -value } else { value }) as i16
+    }
+
+    /// One more bit of a coefficient that was set before.
+    fn refine(&mut self, zp: &mut Decoder<'_>, value: i16, step: u32) -> i16 {
+        let value = i32::from(value);
+        let mut size = value.unsigned_abs();
+        // Small values adapt; large ones are a coin toss.
+        let up = if size <= 3 * step {
+            size += step >> 2;
+            zp.decode(&mut self.mantissa)
+        } else {
+            zp.raw_wavelet()
+        };
+        size = if up { size + (step >> 1) } else { size + (step >> 1) - step };
+        if value < 0 {
+            -(size as i32) as i16
+        } else {
+            size as i16
+        }
+    }
+
+    /// One block's share of a slice of the first band: its sixteen
+    /// coarsest coefficients, each with a step of its own. `states`:
+    /// which of them the slice can touch.
+    fn averages(&mut self, zp: &mut Decoder<'_>, block: usize, mut states: [u8; 16]) {
+        let base = block * 1024;
         // What is known so far: which coefficients are set already.
         let mut all = 0u8;
-        for index in 0..count {
-            let values = &self.coefficients[base + index * 16..base + index * 16 + 16];
-            let own = &mut states[index * 16..index * 16 + 16];
-            let mut state = 0;
-            for (coefficient, &value) in own.iter_mut().zip(values) {
-                if band > 0 || *coefficient != ZERO {
-                    *coefficient = if value != 0 { ACTIVE } else { UNKNOWN };
-                }
-                state |= *coefficient;
+        for (state, &value) in states.iter_mut().zip(&self.coefficients[base..base + 16]) {
+            if *state != ZERO {
+                *state = if value != 0 { ACTIVE } else { UNKNOWN };
             }
-            buckets[index] = state;
-            all |= state;
+            all |= *state;
         }
-        // Does anything in the block become set in this slice?
-        if count < 16 || all & ACTIVE != 0 || (all & UNKNOWN != 0 && zp.decode(&mut self.root)) {
-            all |= NEW;
-        }
-        // In which buckets?
-        if all & NEW != 0 {
-            for (index, state) in buckets.iter_mut().enumerate().take(count) {
-                if *state & UNKNOWN == 0 {
+        let known = all & ACTIVE != 0;
+        // Does any of them become set in this slice? Which, and with
+        // which sign.
+        if all & UNKNOWN != 0 && zp.decode(&mut self.bucket[0][if known { 4 } else { 0 }]) {
+            let mut unknown = states.iter().filter(|&&state| state & UNKNOWN != 0).count();
+            for index in 0..16 {
+                if states[index] & UNKNOWN == 0 {
                     continue;
                 }
-                // The context: how many of the four coefficients that
-                // lie "above" this bucket are set.
-                let mut context = 0;
-                if band > 0 {
-                    let above = (first + index) << 2;
-                    let parents = &self.coefficients[block * 1024 + above..block * 1024 + above + 4];
-                    context = parents.iter().filter(|&&value| value != 0).count().min(3);
-                }
-                if all & ACTIVE != 0 {
-                    context |= 4;
-                }
-                if zp.decode(&mut self.bucket[band][context]) {
-                    *state |= NEW;
-                }
-            }
-        }
-        // Which coefficients, and with which sign.
-        if all & NEW != 0 {
-            let mut step = self.quant_high[band];
-            for index in 0..count {
-                if buckets[index] & NEW == 0 {
-                    continue;
-                }
-                let own = &mut states[index * 16..index * 16 + 16];
-                let mut unknown = own.iter().filter(|&&state| state & UNKNOWN != 0).count();
-                for i in 0..16 {
-                    if own[i] & UNKNOWN == 0 {
-                        continue;
-                    }
-                    if band == 0 {
-                        step = self.quant_low[i];
-                    }
-                    let mut context = unknown.min(7);
-                    if buckets[index] & ACTIVE != 0 {
-                        context |= 8;
-                    }
-                    if zp.decode(&mut self.start[context]) {
-                        own[i] |= NEW;
-                        let half = step >> 1;
-                        let value = (step + half - (half >> 2)) as i32;
-                        let value = if zp.raw_wavelet() { -value } else { value };
-                        self.coefficients[base + index * 16 + i] = value as i16;
-                        unknown = 0;
-                    } else {
-                        unknown = unknown.saturating_sub(1);
-                    }
+                let context = unknown.min(7) | if known { 8 } else { 0 };
+                if zp.decode(&mut self.start[context]) {
+                    states[index] |= NEW;
+                    let value = Self::begin(zp, self.quant_low[index]);
+                    self.put(block, 0, index, value);
+                    unknown = 0;
+                } else {
+                    unknown = unknown.saturating_sub(1);
                 }
             }
         }
         // One more bit of the coefficients that were set before.
-        if all & ACTIVE != 0 {
-            let mut step = self.quant_high[band];
-            for index in 0..count {
-                if buckets[index] & ACTIVE == 0 {
-                    continue;
+        if known {
+            for index in 0..16 {
+                if states[index] & ACTIVE != 0 {
+                    let value = self.refine(zp, self.coefficients[base + index], self.quant_low[index]);
+                    self.put(block, 0, index, value);
                 }
-                for i in 0..16 {
-                    if states[index * 16 + i] & ACTIVE == 0 {
-                        continue;
-                    }
-                    if band == 0 {
-                        step = self.quant_low[i];
-                    }
-                    let at = base + index * 16 + i;
-                    let value = i32::from(self.coefficients[at]);
-                    let mut size = value.unsigned_abs();
-                    // Small values adapt; large ones are a coin toss.
-                    let up = if size <= 3 * step {
-                        size += step >> 2;
-                        zp.decode(&mut self.mantissa)
-                    } else {
-                        zp.raw_wavelet()
-                    };
-                    size = if up { size + (step >> 1) } else { size + (step >> 1) - step };
-                    self.coefficients[at] = if value < 0 { -(size as i32) as i16 } else { size as i16 };
+            }
+        }
+    }
+
+    /// One block's share of a slice of any other band.
+    fn detail(&mut self, zp: &mut Decoder<'_>, block: usize) {
+        let band = self.band;
+        let (first, count) = BANDS[band];
+        let step = self.quant_high[band];
+        let sets = block * 64;
+        // What is known so far: which coefficients are set already.
+        let mut before = [0u16; 16];
+        before[..count].copy_from_slice(&self.set[sets + first..sets + first + count]);
+        let before = &before[..count];
+        let known = before.iter().any(|&set| set != 0);
+        let open = before.iter().any(|&set| set != u16::MAX);
+        // Does anything in the block become set in this slice?
+        if !(count < 16 || known || (open && zp.decode(&mut self.root))) {
+            return;
+        }
+        // In which buckets?
+        let mut fresh = [false; 16];
+        for (index, &set) in before.iter().enumerate() {
+            if set == u16::MAX {
+                continue;
+            }
+            // The context: how many of the four coefficients that lie
+            // "above" this bucket are set.
+            let above = (first + index) << 2;
+            let parents = self.set[sets + (above >> 4)] >> (above & 15) & 0xf;
+            let context = (parents.count_ones() as usize).min(3) | if known { 4 } else { 0 };
+            fresh[index] = zp.decode(&mut self.bucket[band][context]);
+        }
+        // Which coefficients, and with which sign.
+        for (index, &set) in before.iter().enumerate() {
+            if !fresh[index] {
+                continue;
+            }
+            let mut unknown = set.count_zeros() as usize;
+            let known = if set != 0 { 8 } else { 0 };
+            let mut left = !set;
+            while left != 0 {
+                let i = left.trailing_zeros() as usize;
+                left &= left - 1;
+                if zp.decode(&mut self.start[unknown.min(7) | known]) {
+                    let value = Self::begin(zp, step);
+                    self.put(block, first + index, i, value);
+                    unknown = 0;
+                } else {
+                    unknown = unknown.saturating_sub(1);
                 }
+            }
+        }
+        // One more bit of the coefficients that were set before.
+        for (index, &set) in before.iter().enumerate() {
+            let mut left = set;
+            while left != 0 {
+                let i = left.trailing_zeros() as usize;
+                left &= left - 1;
+                let at = block * 1024 + (first + index) * 16 + i;
+                let value = self.refine(zp, self.coefficients[at], step);
+                self.put(block, first + index, i, value);
             }
         }
     }
@@ -230,44 +281,50 @@ impl Plane {
     /// its size (colour), and each of its values stands for two pixels
     /// each way.
     fn picture(&self, width: usize, height: usize, coarse: bool, reduction: usize) -> Vec<i8> {
-        let (stride, rows) = (self.across * 32, self.down * 32);
+        let reduction = reduction.clamp(1, 16).next_power_of_two().min(16);
+        let finest = reduction.max(if coarse { 2 } else { 1 });
+        // Only the places of the finest scale put back are kept: every
+        // `finest`-th each way.
+        let (stride, rows) = (self.across * 32 / finest, self.down * 32 / finest);
         let mut data = vec![0i16; stride * rows];
-        // The coefficients of a block lie interleaved: the bits of a
-        // coefficient's number are, in turn, bits of its column and row.
+        // The coefficients finer than that are not looked at: the
+        // first buckets hold the coarsest.
+        let buckets = match finest {
+            1 => 64,
+            2 => 16,
+            4 => 4,
+            _ => 1,
+        };
+        let wanted = if finest == 16 { 0x000f } else { u16::MAX };
         for block in 0..self.across * self.down {
-            let (left, top) = (block % self.across * 32, block / self.across * 32);
-            let values = &self.coefficients[block * 1024..block * 1024 + 1024];
-            for (number, &value) in values.iter().enumerate() {
-                if value == 0 {
-                    continue;
+            let (left, top) = (block % self.across * 32 / finest, block / self.across * 32 / finest);
+            for bucket in 0..buckets {
+                let mut set = self.set[block * 64 + bucket] & wanted;
+                while set != 0 {
+                    let number = bucket * 16 + set.trailing_zeros() as usize;
+                    set &= set - 1;
+                    let (row, column) = PLACES[number];
+                    let (row, column) = (usize::from(row) / finest, usize::from(column) / finest);
+                    data[(top + row) * stride + left + column] = self.coefficients[block * 1024 + number];
                 }
-                let (mut column, mut row) = (0, 0);
-                for bit in 0..5 {
-                    column |= (number >> (2 * bit) & 1) << (4 - bit);
-                    row |= (number >> (2 * bit + 1) & 1) << (4 - bit);
-                }
-                data[(top + row) * stride + left + column] = value;
             }
         }
         // From the coarsest scale to the finest: down the columns, then
         // along the rows.
-        let reduction = reduction.clamp(1, 16).next_power_of_two().min(16);
-        let finest = reduction.max(if coarse { 2 } else { 1 });
         let mut scale = 16;
         while scale >= finest {
             let (count_x, count_y) = ((width - 1) / scale + 1, (height - 1) / scale + 1);
-            for x in 0..count_x {
-                lift(&mut data, x * scale, scale * stride, count_y);
-            }
+            let step = scale / finest;
+            lift_down(&mut data, stride, step, count_x, count_y);
             for y in 0..count_y {
-                lift(&mut data, y * scale * stride, scale, count_x);
+                lift(&mut data, y * step * stride, step, count_x);
             }
             scale /= 2;
         }
         // Each value of the result is the one at its place on the grid
         // of the finest scale put back.
         let (to_width, to_height) = (width.div_ceil(reduction), height.div_ceil(reduction));
-        let on_grid = |at: usize| (at * reduction) & !(finest - 1);
+        let on_grid = |at: usize| at * reduction / finest;
         let mut picture = Vec::with_capacity(to_width * to_height);
         for y in 0..to_height {
             let row = on_grid(y) * stride;
@@ -313,6 +370,76 @@ fn lift(data: &mut [i16], start: usize, stride: usize, count: usize) {
             (get(data, i - 1) + after + 1) >> 1
         };
         data[at(index)] = (i32::from(data[at(index)]) + change) as i16;
+    }
+}
+
+/// The same step as [`lift`] down every column at once: `count_y` rows
+/// of `count_x` values, `step` places apart each way in rows of
+/// `stride`. Done a row at a time - each row from the rows around it -
+/// and not a column at a time: a column goes through memory in leaps,
+/// a row lies in one piece.
+fn lift_down(data: &mut [i16], stride: usize, step: usize, count_x: usize, count_y: usize) {
+    let span = (count_x - 1) * step + 1;
+    let nothing = vec![0i16; span];
+    let mut changes = vec![0i32; count_x];
+    let row = |y: usize| y * step * stride..y * step * stride + span;
+    // A row above or below; rows that are not there count as zero.
+    fn near<'a>(data: &'a [i16], nothing: &'a [i16], range: Option<std::ops::Range<usize>>) -> &'a [i16] {
+        range.map_or(nothing, |range| &data[range])
+    }
+    let around = |y: usize, away: usize| {
+        let above = y.checked_sub(away).map(row);
+        let below = (y + away < count_y).then(|| row(y + away));
+        (above, below)
+    };
+    for y in (0..count_y).step_by(2) {
+        let ((a, b), (c, d)) = (around(y, 1), around(y, 3));
+        let (a, b, c, d) = (
+            near(data, &nothing, a),
+            near(data, &nothing, b),
+            near(data, &nothing, c),
+            near(data, &nothing, d),
+        );
+        for (x, change) in changes.iter_mut().enumerate() {
+            let x = x * step;
+            let near = i32::from(a[x]) + i32::from(b[x]);
+            let far = i32::from(c[x]) + i32::from(d[x]);
+            *change = ((near << 3) + near - far + 16) >> 5;
+        }
+        let range = row(y);
+        for (value, change) in data[range].iter_mut().step_by(step).zip(&changes) {
+            *value = (i32::from(*value) - change) as i16;
+        }
+    }
+    for y in (1..count_y).step_by(2) {
+        let (a, b) = around(y, 1);
+        if y >= 3 && y + 3 < count_y {
+            let (c, d) = around(y, 3);
+            let (a, b, c, d) = (
+                near(data, &nothing, a),
+                near(data, &nothing, b),
+                near(data, &nothing, c),
+                near(data, &nothing, d),
+            );
+            for (x, change) in changes.iter_mut().enumerate() {
+                let x = x * step;
+                let near = i32::from(a[x]) + i32::from(b[x]);
+                let far = i32::from(c[x]) + i32::from(d[x]);
+                *change = ((near << 3) + near - far + 8) >> 4;
+            }
+        } else {
+            // Near an end: the plain average, the last row counted
+            // twice where there is none after it.
+            let (a, b) = (near(data, &nothing, a.clone()), near(data, &nothing, b.or(a)));
+            for (x, change) in changes.iter_mut().enumerate() {
+                let x = x * step;
+                *change = (i32::from(a[x]) + i32::from(b[x]) + 1) >> 1;
+            }
+        }
+        let range = row(y);
+        for (value, change) in data[range].iter_mut().step_by(step).zip(&changes) {
+            *value = (i32::from(*value) + change) as i16;
+        }
     }
 }
 
@@ -411,7 +538,18 @@ impl Wavelet {
     /// (see [`Wavelet::reduction_for`]).
     pub fn pixmap_reduced(&self, reduction: usize) -> Pixmap {
         let reduction = reduction.clamp(1, 16).next_power_of_two().min(16);
-        let brightness = self.planes[0].picture(self.width, self.height, false, reduction);
+        // The components are put together side by side: a third of the
+        // wait for a picture in colour.
+        let colour = |plane: &Plane| plane.picture(self.width, self.height, self.colour_coarse, reduction);
+        let (brightness, colours) = std::thread::scope(|scope| {
+            let colours: Vec<_> =
+                self.planes[1..].iter().map(|plane| scope.spawn(move || colour(plane))).collect();
+            let brightness = self.planes[0].picture(self.width, self.height, false, reduction);
+            let finish = |thread: std::thread::ScopedJoinHandle<'_, Vec<i8>>| {
+                thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            };
+            (brightness, colours.into_iter().map(finish).collect::<Vec<_>>())
+        });
         let (width, height) = (self.width.div_ceil(reduction), self.height.div_ceil(reduction));
         let mut rgb = vec![0u8; width * height * 3];
         // Stored from the bottom row up.
@@ -428,8 +566,7 @@ impl Wavelet {
             }
             return Pixmap { width, height, rgb };
         }
-        let blue = self.planes[1].picture(self.width, self.height, self.colour_coarse, reduction);
-        let red = self.planes[2].picture(self.width, self.height, self.colour_coarse, reduction);
+        let (blue, red) = (&colours[0], &colours[1]);
         for y in 0..height {
             let range = rows(&brightness, y);
             let source = brightness[range.clone()].iter().zip(&blue[range.clone()]).zip(&red[range]);
@@ -456,12 +593,12 @@ mod tests {
         // Only the coarsest coefficient of each block set, all alike:
         // every pixel gets that value.
         let mut plane = Plane::new(64, 32);
-        plane.coefficients[0] = 64 * 40;
-        plane.coefficients[1024] = 64 * 40;
+        plane.put(0, 0, 0, 64 * 40);
+        plane.put(1, 0, 0, 64 * 40);
         let picture = plane.picture(64, 32, false, 1);
         assert!(picture.iter().all(|&value| (39..=41).contains(&value)), "{:?}", &picture[..16]);
         // Unlike: the picture runs smoothly from one to the other.
-        plane.coefficients[1024] = 64 * -20;
+        plane.put(1, 0, 0, 64 * -20);
         let picture = plane.picture(64, 32, false, 1);
         assert!(
             picture[..32].windows(2).all(|pair| pair[0] >= pair[1]) && picture[0] == 40 && picture[32] == -20
@@ -503,6 +640,36 @@ mod tests {
         let mut spaced = vec![64i16, 7, 0, 7, 64, 7];
         lift(&mut spaced, 0, 2, 3);
         assert_eq!(spaced, [64, 7, 64, 7, 64, 7]);
+    }
+
+    #[test]
+    fn all_columns_at_once_are_lifted_as_each_alone() {
+        // Rows of 16 with 11 x 9 values two places apart, and other
+        // values between them that must stay as they are.
+        let (stride, step, count_x, count_y) = (32, 2, 11, 9);
+        let start: Vec<i16> = (0..stride * 20).map(|at| (at * 7919 % 2001) as i16 - 1000).collect();
+        for count_y in [1, 2, 3, 4, 6, 7, count_y] {
+            let (mut one_by_one, mut at_once) = (start.clone(), start.clone());
+            for x in 0..count_x {
+                lift(&mut one_by_one, x * step, step * stride, count_y);
+            }
+            lift_down(&mut at_once, stride, step, count_x, count_y);
+            assert_eq!(one_by_one, at_once, "{count_y} rows");
+        }
+    }
+
+    #[test]
+    fn the_record_of_set_coefficients_follows_them() {
+        let mut plane = Plane::new(64, 32);
+        plane.put(1, 5, 3, -7);
+        plane.put(1, 5, 9, 2);
+        assert_eq!((plane.coefficients[1024 + 5 * 16 + 3], plane.set[64 + 5]), (-7, 1 << 3 | 1 << 9));
+        plane.put(1, 5, 3, 0);
+        assert_eq!(plane.set[64 + 5], 1 << 9);
+        // Where a coefficient lies: the first four are the corners of
+        // the coarsest grid, the last is the last pixel.
+        assert_eq!((PLACES[0], PLACES[1], PLACES[2], PLACES[3]), ((0, 0), (0, 16), (16, 0), (16, 16)));
+        assert_eq!(PLACES[1023], (31, 31));
     }
 
     #[test]
