@@ -74,7 +74,7 @@ KEYS IN THE TERMINAL:
     The keys answer the same with the keyboard set to Russian.
     Mouse: click a link to follow it, a highlight to see its note, the left
     or right third of the page to turn pages, the progress line to go
-    there; drag to select; the wheel scrolls three lines.
+    there; drag to select; the wheel scrolls a line.
 ";
 
 /// The help of the window.
@@ -109,7 +109,7 @@ OPTIONS:
 
 KEYS:
     Space, PgDn, Right          next page         Shift+Space, PgUp, Left       previous page
-    Down, Up (or J, K)          scroll a line     mouse wheel                   scroll three lines
+    Down, Up (or J, K)          scroll a line     mouse wheel                   scroll a line     
     T                           contents          Enter / Esc                   open entry / close
     B                           bookmark page     Shift+B                       bookmarks
     Tab                         sidebar, next tab Del (in the sidebar)          remove the entry
@@ -142,7 +142,7 @@ MOUSE:
     open beside the page, which then takes the rest of the window.
     Click a link to follow it. Move the pointer to the left or right edge
     for a band with an arrow, and click it to turn the page. The wheel scrolls
-    by lines (with two pages in view it turns pages, as do Down and Up).
+    a line at a time, as Down and Up do, with one page in view or two.
     Drag over text to select it, then press H to highlight it or M to
     highlight it and write a note. Click a highlight to see its note; H then
     changes its colour, M edits the note, Del removes it.

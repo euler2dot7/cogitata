@@ -769,8 +769,9 @@ impl Reader {
         }
         let (px, py) = self.point(x, y);
         match kind {
-            Mouse::WheelDown => self.turn(|session| session.scroll_lines(WHEEL_LINES)),
-            Mouse::WheelUp => self.turn(|session| session.scroll_lines(-WHEEL_LINES)),
+            // (The text moves a line per notch; lists move faster.)
+            Mouse::WheelDown => self.turn(|session| session.scroll_lines(1)),
+            Mouse::WheelUp => self.turn(|session| session.scroll_lines(-1)),
             Mouse::Press if Some(line) == frame.progress_row => {
                 let fraction = Progress::fraction_at(column.saturating_sub(frame.page_x), frame.page_width);
                 self.turn(|session| session.go_to_fraction(fraction));

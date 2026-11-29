@@ -185,7 +185,7 @@ pub const HELP: &[HelpSection] = &[
         entries: &[
             ("Click a link", "Follow it"),
             ("Click a page edge", "Previous or next page"),
-            ("Wheel", "Scroll three lines"),
+            ("Wheel", "Scroll a line"),
             ("Click the progress line", "Go there"),
         ],
     },

@@ -533,18 +533,15 @@ impl Session {
 
     /// Scroll by lines: positive towards the end of the book. The line
     /// that comes to the top starts a page, so reading can go on from
-    /// there with page turns. With two pages in view this turns a page
-    /// instead. Returns `false` at either end of the book.
+    /// there with page turns. With two pages in view it is the left one
+    /// that begins with that line, and the text runs on over the right
+    /// one. Returns `false` at either end of the book.
     pub fn scroll_lines(&mut self, lines: i32) -> bool {
         if lines == 0 {
             return false;
         }
-        let forward = lines > 0;
-        if self.pages_shown() > 1 {
-            return if forward { self.next_page() } else { self.prev_page() };
-        }
         let count = lines.unsigned_abs() as usize;
-        if forward {
+        if lines > 0 {
             self.scroll_on(count)
         } else {
             self.scroll_back(count)
@@ -575,11 +572,14 @@ impl Session {
     }
 
     fn scroll_back(&mut self, count: usize) -> bool {
-        if let Some(above) = self.page.checked_sub(1) {
-            let starts = &self.layout.pages[above].line_starts;
-            return match starts.get(starts.len().saturating_sub(count)) {
-                Some(&start) => {
-                    self.start_at_line(start);
+        if self.page > 0 {
+            // So many lines up, over as many of the pages above as it
+            // takes - or to the chapter's first line, if it has fewer.
+            let above = self.layout.pages[..self.page].iter().rev();
+            let line = above.flat_map(|page| page.line_starts.iter().rev()).take(count).last().copied();
+            return match line {
+                Some(line) => {
+                    self.start_at_line(line);
                     true
                 }
                 None => self.prev_page(),
@@ -599,7 +599,8 @@ impl Session {
             // (A chapter shorter than that is in view from its start.)
             Some(target) if Some(target) != first => self.start_at_line(target),
             _ => {
-                self.page = if target.is_some() { 0 } else { self.layout.pages.len().saturating_sub(1) };
+                let page = if target.is_some() { 0 } else { self.layout.pages.len().saturating_sub(1) };
+                self.page = self.spread_start(page);
                 self.anchor = self.layout.pages.get(self.page).map(|page| page.start).unwrap_or_default();
             }
         }
@@ -612,7 +613,7 @@ impl Session {
         self.break_at = Some(line);
         self.anchor = line;
         self.layout();
-        self.page = self.layout.page_at(line);
+        self.page = self.spread_start(self.layout.page_at(line));
     }
 
     /// Move the text one step while a selection is being made (the
@@ -1219,9 +1220,13 @@ impl Session {
 
     /// The first page of the spread that `page` is on: spreads always
     /// start on an even page, so a chapter pairs its pages the same way
-    /// however it was entered.
+    /// however it was entered. After scrolling by lines the pages are
+    /// counted from the line scrolled to, and so are the pairs: the
+    /// page that begins with it is a left one.
     fn spread_start(&self, page: usize) -> usize {
-        page - page % self.pages_shown()
+        let shown = self.pages_shown();
+        let first_left = self.break_at.map_or(0, |line| self.layout.page_at(line)) % shown;
+        page.saturating_sub((page + shown - first_left) % shown)
     }
 
     fn layout(&mut self) {

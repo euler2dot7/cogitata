@@ -171,7 +171,7 @@ pub const HELP: &[HelpSection] = &[
             ("Click a note's number", "The note on a page of its own; Esc returns"),
             ("Double click", "Select a word"),
             ("Move to the left or right edge", "A band with an arrow; click it to turn the page"),
-            ("Wheel", "Scroll three lines"),
+            ("Wheel", "Scroll a line"),
         ],
     },
     HelpSection {

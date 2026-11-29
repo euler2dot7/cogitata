@@ -65,6 +65,9 @@ const WHEEL_PAGE_INTERVAL: Duration = Duration::from_millis(250);
 const WHEEL_GESTURE_GAP: Duration = Duration::from_millis(300);
 /// Lines of text one wheel notch scrolls.
 const WHEEL_LINES: f32 = 3.0;
+/// The text of a book, and of a note, moves a line per notch: the eye
+/// keeps its place in what it is reading.
+const WHEEL_TEXT_LINES: f32 = 1.0;
 /// Rows a list moves for one wheel event at most.
 const WHEEL_MAX_ROWS: f32 = 8.0;
 
@@ -1963,10 +1966,11 @@ impl Reader {
     /// towards the end of the book; fractions come from touchpads and
     /// high-resolution wheels.
     ///
-    /// One page in view scrolls by lines, a few per notch, and lists move
-    /// a row per notch. With two pages in view a full notch turns the
-    /// page, and what is left of a faster spin or swipe is dropped: a
-    /// spread is too big a step to follow the wheel one-to-one.
+    /// A book of text scrolls a line per notch, with one page in view
+    /// or two, and lists move a few rows per notch. Fixed pages shown
+    /// whole turn with a full notch, and what is left of a faster spin
+    /// or swipe is dropped: a page is too big a step to follow the
+    /// wheel one-to-one.
     pub fn wheel(&mut self, notches: f32, now: Instant) -> Effect {
         // (The panel as wide as it is drawn, which is not always as wide
         // as it was last made.)
@@ -1992,7 +1996,7 @@ impl Reader {
             let rows = wheel.pending.trunc();
             wheel.pending -= rows;
             let line = self.session.settings().font_px * self.session.settings().line_height;
-            let moved = note.text().scroll_by(rows * WHEEL_LINES * line);
+            let moved = note.text().scroll_by(rows * WHEEL_TEXT_LINES * line);
             return if moved { Effect::Redraw } else { Effect::None };
         }
         self.note_box = None;
@@ -2019,13 +2023,13 @@ impl Reader {
             self.lead_session();
             return if moved || hidden { Effect::Redraw } else { Effect::None };
         }
-        if self.pages.is_none() && self.session.pages_shown() == 1 {
+        if self.pages.is_none() {
             let notches = wheel.pending.abs().floor();
             if notches < 1.0 {
                 return Effect::None;
             }
             wheel.pending -= notches.copysign(wheel.pending);
-            let lines = (notches.min(WHEEL_MAX_ROWS) * WHEEL_LINES) as i32;
+            let lines = (notches.min(WHEEL_MAX_ROWS) * WHEEL_TEXT_LINES) as i32;
             self.bar.hide();
             self.notice = None;
             self.turn(|session| session.scroll_lines(if forward { lines } else { -lines }));

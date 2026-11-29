@@ -504,10 +504,50 @@ fn line_scrolling_crosses_chapters_and_stops_at_the_ends() {
     assert_eq!((at(&s).0, top(&s)), (0, 11), "and back: the last line of the one before is on top");
     while s.scroll_lines(3) {}
     assert_eq!(at(&s).0, 2, "the end of the book");
-    // With two pages in view, a line step is a page turn.
-    let mut spread = open_spread(None);
-    assert!(spread.scroll_lines(1));
-    assert_eq!(at(&spread), (0, 2));
+}
+
+/// The paragraphs at the top of the pages in view, left to right.
+fn tops(session: &Session) -> Vec<u32> {
+    session.pages_in_view().map(|(_, page)| page.start.block).collect()
+}
+
+#[test]
+fn two_pages_in_view_scroll_by_lines_as_one_column() {
+    // Five one-line paragraphs to a page, twelve in a chapter.
+    let mut s = open_spread(None);
+    assert_eq!(tops(&s), [0, 5]);
+    // A line on: the left page begins with it, and the right one with
+    // what follows the left.
+    assert!(s.scroll_lines(1));
+    assert_eq!(tops(&s), [1, 6]);
+    // Pages turn from there by two, and back to the same.
+    assert!(s.next_page());
+    assert_eq!(tops(&s), [11]);
+    assert!(s.prev_page());
+    assert_eq!(tops(&s), [1, 6]);
+    assert!(s.scroll_lines(3));
+    assert_eq!(tops(&s), [4, 9]);
+    assert!(s.scroll_lines(-2));
+    assert_eq!(tops(&s), [2, 7]);
+    assert!(s.scroll_lines(-2));
+    assert_eq!(tops(&s), [0, 5]);
+    assert!(!s.scroll_lines(-1), "the start of the book");
+    // To the end of the chapter: its last lines are on the left page
+    // with nothing on the right, and then the next chapter begins.
+    while top(&s) < 11 {
+        assert!(s.scroll_lines(1));
+    }
+    assert_eq!((at(&s).0, tops(&s)), (0, vec![11]));
+    assert!(s.scroll_lines(1));
+    assert_eq!(at(&s), (1, 0));
+    // And back over the chapter's start: the last line of the one
+    // before is at the top of the left page.
+    assert!(s.scroll_lines(-1));
+    assert_eq!((at(&s).0, tops(&s)), (0, vec![11]));
+    assert!(s.scroll_lines(-4));
+    assert_eq!(tops(&s), [7]);
+    assert!(s.scroll_lines(-4));
+    assert_eq!(tops(&s), [3, 8]);
 }
 
 #[test]
@@ -666,14 +706,16 @@ fn a_selection_drawn_out_past_the_text_takes_the_whole_line() {
 
 #[test]
 fn a_selection_goes_on_across_the_pages_of_a_spread() {
-    // Two pages side by side: the text moves by a spread at a time.
+    // Two pages side by side: the text moves by lines, as with one.
     let mut s = open_spread(None);
     s.begin_selection(0.0, 5.0);
     s.extend_selection(20.0, 45.0);
-    let before = at(&s);
-    assert!(s.scroll_selecting(true));
-    assert_ne!(at(&s), before, "the next two pages");
-    assert!(s.selection().is_some(), "and the selection with them");
-    s.extend_selection(20.0, 5.0);
-    assert!(s.selected_text().unwrap().lines().count() > 5);
+    assert_eq!(s.selected_text().unwrap().lines().count(), 5);
+    assert!(s.scroll_selecting(true) && s.scroll_selecting(true));
+    assert_eq!(tops(&s), [2, 7]);
+    assert!(s.selection().is_some(), "the selection has come with it");
+    s.extend_selection(20.0, 45.0);
+    assert_eq!(s.selected_text().unwrap().lines().count(), 7, "to the bottom of the left page");
+    // The end of the chapter is in view: there it stops.
+    assert!(!s.scroll_selecting(true));
 }
