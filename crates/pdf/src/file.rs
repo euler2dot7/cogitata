@@ -52,6 +52,9 @@ pub(crate) struct File {
     pub trailer: Rc<Dict>,
     cache: RefCell<HashMap<ObjectId, Object>>,
     packed: RefCell<HashMap<ObjectId, Rc<Packed>>>,
+    /// Where each object was found by going through the whole file:
+    /// made the first time the table turns out to be wrong about one.
+    scanned: RefCell<Option<HashMap<ObjectId, usize>>>,
     depth: Cell<u32>,
 }
 
@@ -93,6 +96,7 @@ impl File {
             trailer: Rc::default(),
             cache: RefCell::default(),
             packed: RefCell::default(),
+            scanned: RefCell::default(),
             depth: Cell::new(0),
         };
         if !file.read_tables() || file.root().is_none() || !file.tables_look_right() {
@@ -146,8 +150,11 @@ impl File {
         let mut first = true;
         while let Some(offset) = next.filter(|offset| *offset < length && !seen.contains(offset)) {
             seen.push(offset);
+            // A section that cannot be read leaves the table with holes
+            // (the pages of the book may all be in an older section):
+            // the caller makes the table anew from the file itself.
             let Some(trailer) = self.read_table(offset) else {
-                return !first;
+                return false;
             };
             // The newest table is read first and wins.
             if first {
@@ -167,13 +174,19 @@ impl File {
 
     /// Whether the table points at the objects it says it does. Some
     /// writers number its entries wrongly (off by one is common); every
-    /// object would then be another one. A sample is enough to tell.
+    /// object would then be another one. A sample is enough to tell:
+    /// sixteen objects spread over the whole table, the same ones each
+    /// time the file is opened. (A single wrong entry that the sample
+    /// misses is put right when the object is asked for: see `get`.)
     fn tables_look_right(&self) -> bool {
         let root = match self.trailer.get("Root") {
             Some(Object::Ref(id)) => Some(*id),
             _ => None,
         };
-        let sample = self.entries.keys().copied().take(16).chain(root);
+        let mut ids: Vec<ObjectId> = self.entries.keys().copied().collect();
+        ids.sort_unstable();
+        let apart = ids.len().div_ceil(16).max(1);
+        let sample = ids.into_iter().step_by(apart).chain(root);
         for id in sample {
             if let Some(&Entry::At(offset)) = self.entries.get(&id) {
                 if self.object_at(offset).is_none_or(|(found, _)| found != id) {
@@ -269,14 +282,11 @@ impl File {
         Some(Rc::clone(dict))
     }
 
-    /// The table is unusable: find every "N G obj" in the file. Later
-    /// definitions of a number replace earlier ones, as in an update.
-    fn rebuild(&mut self) {
-        self.entries.clear();
-        self.cache.borrow_mut().clear();
-        let mut trailer: Option<Rc<Dict>> = None;
+    /// Go through the whole file and tell `each` of every object in it
+    /// ("N G obj"), in the order they lie: its number, where it starts
+    /// and what it is. Returns where the last "trailer" is, if any.
+    fn scan(&self, mut each: impl FnMut(ObjectId, usize, &Object)) -> Option<usize> {
         let mut last_trailer: Option<usize> = None;
-        let mut streams = Vec::new();
         // The file is gone through in pieces; each is read with a few
         // bytes of the one before, so that nothing is missed at a seam.
         const PIECE: usize = 1 << 20;
@@ -299,20 +309,8 @@ impl File {
                 let before = &piece[keyword.saturating_sub(24)..keyword];
                 let line = before.iter().rposition(|&b| b == b'\n' || b == b'\r').map_or(0, |i| i + 1);
                 let start = read_from + keyword - (before.len() - line);
-                let Some((id, object)) = self.object_at(start) else {
-                    continue;
-                };
-                self.entries.insert(id, Entry::At(start));
-                if let Some(dict) = object.as_dict() {
-                    match dict.get("Type").and_then(Object::as_name) {
-                        Some("ObjStm") => streams.push(id),
-                        // A cross-reference stream's dictionary is a trailer.
-                        Some("XRef") if dict.get("Root").is_some() => trailer = Some(Rc::clone(dict)),
-                        Some("Catalog") if trailer.is_none() => {
-                            trailer = Some(Rc::new(Dict(vec![("Root".into(), Object::Ref(id))])));
-                        }
-                        _ => {}
-                    }
+                if let Some((id, object)) = self.object_at(start) {
+                    each(id, start, &object);
                 }
             }
             if let Some(found) = rfind(&piece, b"trailer") {
@@ -320,6 +318,48 @@ impl File {
             }
             piece_start += PIECE;
         }
+        last_trailer
+    }
+
+    /// An object that is not where the table says: look for it in the
+    /// file itself. The file is gone through once, the first time.
+    fn found_by_scan(&self, id: ObjectId) -> Option<Object> {
+        if self.scanned.borrow().is_none() {
+            let mut places = HashMap::new();
+            self.scan(|id, start, _| {
+                places.insert(id, start);
+            });
+            *self.scanned.borrow_mut() = Some(places);
+        }
+        let start = *self.scanned.borrow().as_ref()?.get(&id)?;
+        self.object_at(start).map(|(_, object)| object)
+    }
+
+    /// The table is unusable: find every "N G obj" in the file. Later
+    /// definitions of a number replace earlier ones, as in an update.
+    fn rebuild(&mut self) {
+        self.entries.clear();
+        self.cache.borrow_mut().clear();
+        // What was decoded through the old table is not to be trusted.
+        self.packed.borrow_mut().clear();
+        let mut trailer: Option<Rc<Dict>> = None;
+        let mut streams = Vec::new();
+        let mut entries = HashMap::new();
+        let last_trailer = self.scan(|id, start, object| {
+            entries.insert(id, Entry::At(start));
+            if let Some(dict) = object.as_dict() {
+                match dict.get("Type").and_then(Object::as_name) {
+                    Some("ObjStm") => streams.push(id),
+                    // A cross-reference stream's dictionary is a trailer.
+                    Some("XRef") if dict.get("Root").is_some() => trailer = Some(Rc::clone(dict)),
+                    Some("Catalog") if trailer.is_none() => {
+                        trailer = Some(Rc::new(Dict(vec![("Root".into(), Object::Ref(id))])));
+                    }
+                    _ => {}
+                }
+            }
+        });
+        self.entries = entries;
         // The objects inside object streams are not found by scanning.
         let mut inside = Vec::new();
         for stream in streams {
@@ -406,7 +446,14 @@ impl File {
         }
         self.depth.set(self.depth.get() + 1);
         let object = match self.entries.get(&id) {
-            Some(&Entry::At(offset)) => self.object_at(offset).map(|(_, object)| object),
+            // One entry of a table can be wrong where the others are
+            // right: what lies there is then another object, or none.
+            // The object is looked for in the file; if it is nowhere,
+            // what the table points at is taken as it is.
+            Some(&Entry::At(offset)) => match self.object_at(offset) {
+                Some((found, object)) if found == id => Some(object),
+                other => self.found_by_scan(id).or(other.map(|(_, object)| object)),
+            },
             Some(&Entry::In { stream, index }) => self.packed(stream).and_then(|packed| {
                 let start = *packed.offsets.get(index)?;
                 Lexer::new(&packed.data, start).object()
@@ -431,9 +478,14 @@ impl File {
         let Some(&Entry::At(offset)) = self.entries.get(&id) else {
             return None;
         };
-        let (_, Object::Stream(dict, start)) = self.object_at(offset)? else {
+        // An object stream is only the object of that number: a wrong
+        // entry must not pass another stream off as it.
+        let (found, Object::Stream(dict, start)) = self.object_at(offset)? else {
             return None;
         };
+        if found != id {
+            return None;
+        }
         let data = self.stream_data(&dict, start)?;
         let count = self.int(dict.get("N")?)?.clamp(0, 1_000_000) as usize;
         let first = usize::try_from(self.int(dict.get("First")?)?).ok()?;
@@ -665,6 +717,84 @@ pub(crate) mod tests {
         let file = File::load(text.into_bytes()).unwrap();
         let pages = file.dict(file.root().unwrap().get("Pages").unwrap()).unwrap();
         assert_eq!(file.value(&pages, "Count"), Object::Int(3));
+    }
+
+    /// `build`, and then an update: object `changed` again with a new
+    /// body, in a second table that points back at the first.
+    fn updated(objects: &[&[u8]], changed: usize, body: &str) -> (Vec<u8>, usize) {
+        let mut out = build(objects);
+        let first_table = String::from_utf8_lossy(&out).rfind("xref\n0 ").unwrap();
+        let at = out.len();
+        out.extend(format!("{changed} 0 obj\n{body}\nendobj\n").as_bytes());
+        let table = out.len();
+        out.extend(format!("xref\n{changed} 1\n{at:010} 00000 n \n").as_bytes());
+        let size = objects.len() + 1;
+        out.extend(
+            format!(
+                "trailer\n<< /Size {size} /Root 1 0 R /Prev {first_table} >>\nstartxref\n{table}\n%%EOF\n"
+            )
+            .as_bytes(),
+        );
+        (out, first_table)
+    }
+
+    #[test]
+    fn an_older_table_that_cannot_be_read_is_made_anew() {
+        let objects: [&[u8]; 2] = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Count 4 >>"];
+        let (data, first_table) = updated(&objects, 1, "<< /Type /Catalog /Pages 2 0 R /Lang (en) >>");
+        let count = |data: Vec<u8>| {
+            let file = File::load(data).unwrap();
+            let pages = file.dict(file.root()?.get("Pages")?)?;
+            Some(file.value(&pages, "Count"))
+        };
+        assert_eq!(count(data.clone()), Some(Object::Int(4)));
+        // The newest table has the catalog and points at the older one
+        // some bytes off: the pages are only in the older one.
+        let text = String::from_utf8(data).unwrap();
+        for wrong in [first_table + 3, first_table - 5, first_table + 11] {
+            let damaged = text.replace(&format!("/Prev {first_table}"), &format!("/Prev {wrong}"));
+            assert_eq!(count(damaged.into_bytes()), Some(Object::Int(4)), "/Prev {wrong}");
+        }
+    }
+
+    #[test]
+    fn one_wrong_entry_of_a_table_is_put_right() {
+        // Forty objects; the entry of one of them points into another.
+        let mut bodies = vec!["<< /Type /Catalog /Pages 2 0 R >>".to_string()];
+        bodies.extend((2..=40).map(|number| format!("<< /Number {number} >>")));
+        let bodies: Vec<&[u8]> = bodies.iter().map(|body| body.as_bytes()).collect();
+        let good = build(&bodies);
+        let text = String::from_utf8(good).unwrap();
+        let (at_23, at_24) = (text.find("23 0 obj").unwrap(), text.find("24 0 obj").unwrap());
+        for wrong in [at_24, at_23 + 4, 3] {
+            let damaged = text.replace(&format!("{at_23:010} 00000 n"), &format!("{wrong:010} 00000 n"));
+            assert_ne!(damaged, text);
+            // The same each time the file is opened.
+            for _ in 0..8 {
+                let file = File::load(damaged.clone().into_bytes()).unwrap();
+                for number in 2..=40 {
+                    let object = file.get(number);
+                    assert_eq!(file.value(object.as_dict().unwrap(), "Number"), Object::Int(number.into()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_rebuilt_table_does_not_keep_what_the_wrong_one_decoded() {
+        let mut file = File::load(build(&[b"<< /Type /Catalog >>"])).unwrap();
+        file.packed.borrow_mut().insert(7, Rc::new(Packed { data: b"junk".to_vec(), offsets: vec![0] }));
+        file.rebuild();
+        assert!(file.packed.borrow().is_empty());
+        assert!(file.root().is_some());
+        // An object stream is not taken from an entry that points at
+        // another object.
+        let other = stream("/Type /ObjStm /N 1 /First 4", b"9 0 << /Stolen true >>");
+        let mut file = File::load(build(&[b"<< /Type /Catalog >>", &other])).unwrap();
+        let at = *file.entries.get(&2).unwrap();
+        file.entries.insert(5, at);
+        assert!(file.packed(5).is_none());
+        assert!(file.packed(2).is_some());
     }
 
     #[test]
