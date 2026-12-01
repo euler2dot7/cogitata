@@ -65,6 +65,12 @@ pub enum Command {
     Search,
     /// Copy the selected text.
     Copy,
+    /// Choices of the menu of the right mouse button, about what was
+    /// under the pointer when it came up: look for the selected text;
+    /// go where the link leads; copy the address the link leads to.
+    SearchSelection,
+    FollowLink,
+    CopyLink,
     /// Open the menu of how the book is laid out.
     ViewMenu,
     /// Choices of that menu (and of the bar), each a state rather than
@@ -178,6 +184,7 @@ pub const HELP: &[HelpSection] = &[
             ("Click the pin", "Keep the side panel open beside the page"),
             ("Move to the bottom edge", "Chapters on the progress line; click to go"),
             ("Click a link", "Follow it"),
+            ("Right button", "A menu for what is under the pointer"),
             ("Pointer on a note's number", "The note in a box; the wheel moves it"),
             ("Click a note's number", "The note on a page of its own; Esc returns"),
             ("Double click", "Select a word"),

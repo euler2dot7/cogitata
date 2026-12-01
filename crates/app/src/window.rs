@@ -279,6 +279,10 @@ impl<F: FnMut(&Reader)> ApplicationHandler for App<F> {
                     ElementState::Released => self.reader.release(x, y),
                 }
             }
+            // The menu comes up as the button goes down, as menus do here.
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } => {
+                self.reader.context(self.pointer.x as f32, self.pointer.y as f32)
+            }
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Back, .. } => {
                 self.reader.execute(Command::Back)
             }

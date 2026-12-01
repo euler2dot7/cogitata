@@ -231,6 +231,9 @@ pub struct Reader {
     search_status: Option<String>,
     /// The menu, while it is open.
     menu: Option<Menu>,
+    /// Where on the page the menu of the right button came up: what
+    /// its choices are about.
+    aimed: Option<(f32, f32)>,
     /// The side panel when it stands beside the page (pinned): the
     /// page then has the rest of the window. `drawer` is the same
     /// panel when it lies over the page.
@@ -296,6 +299,7 @@ impl Reader {
             text_search: None,
             search_status: None,
             menu: None,
+            aimed: None,
             docked: None,
             docked_at: None,
             window: session.size(),
@@ -742,7 +746,7 @@ impl Reader {
         }
         let (Some(paged), Some(source)) = (self.pages.as_mut(), self.session.book().pages()) else {
             match kind {
-                EntryKind::Search => self.search_text(typed, true),
+                EntryKind::Search => self.search(typed),
                 EntryKind::Place => self.go_to_percent(&typed),
                 EntryKind::Page => {}
             }
@@ -750,12 +754,7 @@ impl Reader {
         };
         match kind {
             EntryKind::Place => {}
-            EntryKind::Search => {
-                let status = paged.search(source, &typed);
-                self.search_status = paged.searching().then(|| status.clone());
-                self.notice = Some(status);
-                self.lead_session();
-            }
+            EntryKind::Search => self.search(typed),
             EntryKind::Page => match typed.parse::<usize>() {
                 Ok(number) if (1..=paged.view.page_count()).contains(&number) => {
                     // "Back" returns to where the jump was made from.
@@ -767,6 +766,163 @@ impl Reader {
             },
         }
         Effect::Redraw
+    }
+
+    /// Look for words from here on, in the pages or in the text.
+    fn search(&mut self, query: String) {
+        let (Some(paged), Some(source)) = (self.pages.as_mut(), self.session.book().pages()) else {
+            return self.search_text(query, true);
+        };
+        let status = paged.search(source, &query);
+        self.search_status = paged.searching().then(|| status.clone());
+        self.notice = Some(status);
+        self.lead_session();
+    }
+
+    /// What is selected, on a fixed page or in the text.
+    fn selected_text(&mut self) -> Option<String> {
+        match (self.pages.as_mut(), self.session.book().pages()) {
+            (Some(paged), Some(source)) => paged.selected_text(source),
+            _ => self.session.selected_text(),
+        }
+    }
+
+    /// The highlight at a point of the page.
+    fn highlight_at(&mut self, x: f32, y: f32) -> Option<AnnotationId> {
+        if self.pages.is_none() {
+            return self.session.annotation_at(x, y).map(|annotation| annotation.id);
+        }
+        let highlights = self.page_highlights(&Theme::LIGHT);
+        let (paged, source) = (self.pages.as_mut()?, self.session.book().pages()?);
+        let (page, at) = paged.char_at(source, x, y)?;
+        let on = |(_, s, _): &&(AnnotationId, Stretch, Color)| s.page == page && (s.from..s.to).contains(&at);
+        highlights.iter().find(on).map(|(id, ..)| *id)
+    }
+
+    /// The address a link at a point of the page leads to, if it leads
+    /// out of the book; and whether there is a link there at all.
+    fn link_at(&self, x: f32, y: f32) -> Option<Option<String>> {
+        match (&self.pages, self.session.book().pages()) {
+            (Some(paged), Some(source)) => match paged.link_at(source, x, y)? {
+                PageAim::Url(url) => Some(Some(url)),
+                PageAim::Page(_) => Some(None),
+            },
+            _ => match self.session.link_at(x, y)? {
+                cogitata_model::LinkTarget::External(url) => Some(Some(url.clone())),
+                cogitata_model::LinkTarget::Internal(_) => Some(None),
+            },
+        }
+    }
+
+    // ----- The menu of the right button ------------------------------------
+
+    /// The secondary button was pressed at a point of the window: a
+    /// menu comes up there with what can be done to what is under the
+    /// pointer - a selection, a highlight, a link - and to the page.
+    pub fn context(&mut self, x: f32, y: f32) -> Effect {
+        // Not over a panel, a note or the help, nor while something is typed.
+        if self.covered() || self.entry.is_some() || x < self.panel_reach() {
+            return Effect::None;
+        }
+        let (x, y) = (x - self.dock(), y);
+        self.notice = None;
+        self.note_box = None;
+        self.note_due = None;
+        let item = |label, keys, command, new_group| MenuItem { label, keys, on: false, command, new_group };
+        let mut items = Vec::new();
+        let selected = match &self.pages {
+            Some(paged) => paged.has_selection(),
+            None => self.session.selection().is_some(),
+        };
+        let highlight = if selected { None } else { self.highlight_at(x, y) };
+        if selected {
+            items.extend([
+                item("Copy", "Ctrl+C", Command::Copy, false),
+                item("Highlight", "H", Command::Highlight, false),
+                item("Highlight with a note", "M", Command::Note, false),
+                item("Search for this text", "", Command::SearchSelection, false),
+            ]);
+        } else if let Some(id) = highlight {
+            // As a click on it does: it is the one the keys act on.
+            self.focused = Some(id);
+            let noted = self.session.annotations().get(id).is_some_and(|annotation| annotation.has_note());
+            items.extend([
+                item("Change the colour", "H", Command::Highlight, false),
+                item(if noted { "Edit the note" } else { "Write a note" }, "M", Command::Note, false),
+                item("Copy the text", "Ctrl+C", Command::Copy, false),
+                item("Remove the highlight", "Del", Command::Delete, false),
+            ]);
+        } else {
+            self.focused = None;
+        }
+        if let Some(address) = self.link_at(x, y) {
+            items.push(item("Follow the link", "", Command::FollowLink, !items.is_empty()));
+            if address.is_some() {
+                items.push(item("Copy the address", "", Command::CopyLink, false));
+            }
+        }
+        let bookmarked = self.session.bookmark_in_view().is_some();
+        let bookmark = if bookmarked { "Remove the bookmark" } else { "Bookmark this page" };
+        items.push(item(bookmark, "B", Command::Bookmark, !items.is_empty()));
+        if self.session.can_go_back() {
+            items.push(item("Back", "Backspace", Command::Back, false));
+        }
+        if self.session.can_go_forward() {
+            items.push(item("Forward", "Shift+Backspace", Command::Forward, false));
+        }
+        let go_to = if self.pages.is_some() { "Go to a page" } else { "Go to a place" };
+        items.extend([
+            item("Contents", "T", Command::Contents, true),
+            item("Search", "/", Command::Search, false),
+            item(go_to, "G", Command::GoToPage, false),
+            item("View and more", "V", Command::ViewMenu, false),
+        ]);
+        self.bar.hide();
+        self.aimed = Some((x, y));
+        self.menu = Some(Menu::at(items, x, y));
+        Effect::Redraw
+    }
+
+    /// Choices of that menu which are about the place it came up at.
+    /// `None`: the command is not one of them.
+    fn run_at_aim(&mut self, command: Command) -> Option<Effect> {
+        match command {
+            Command::SearchSelection => {
+                // A line of it at most: words, not a passage.
+                let text = self.selected_text().unwrap_or_default();
+                let words: String = text.lines().next().unwrap_or_default().trim().chars().take(80).collect();
+                match words.is_empty() {
+                    true => self.notice = Some("Select text with the mouse first".into()),
+                    false => self.search(words),
+                }
+            }
+            Command::FollowLink => {
+                let (x, y) = self.aimed?;
+                self.follow_at(x, y);
+            }
+            Command::CopyLink => {
+                let (x, y) = self.aimed?;
+                let address = self.link_at(x, y).flatten();
+                match address {
+                    Some(address) => self.copy(Some(address)),
+                    None => self.notice = Some("That link leads to a place in the book".into()),
+                }
+            }
+            _ => return None,
+        }
+        Some(Effect::Redraw)
+    }
+
+    /// Go where the link at a point of the page leads, as a click on
+    /// it does.
+    fn follow_at(&mut self, x: f32, y: f32) {
+        if self.pages.is_some() {
+            self.click_on_page(x, y);
+        } else if !self.open_note_page(x, y) {
+            if let Activation::External(url) = self.session.activate(x, y) {
+                self.notice = Some(format!("External link: {url}"));
+            }
+        }
     }
 
     /// Go to a place in a book of text, typed as a share of the book in
@@ -920,6 +1076,9 @@ impl Reader {
                 return Effect::Redraw;
             }
         }
+        if let Some(effect) = self.run_at_aim(command) {
+            return effect;
+        }
         // Choices that mean the same for every kind of book.
         match command {
             Command::ViewMenu => {
@@ -1022,6 +1181,7 @@ impl Reader {
             // Handled before this point.
             Command::ViewMenu | Command::SetTheme(_) | Command::Pages(_) => {}
             Command::Right | Command::Left => {}
+            Command::SearchSelection | Command::FollowLink | Command::CopyLink => {}
             Command::GoToPage => self.entry = Some((EntryKind::Place, String::new())),
             Command::Trim | Command::Cover => self.notice = Some("That is for PDF pages".into()),
             Command::Search => self.entry = Some((EntryKind::Search, String::new())),
@@ -1663,7 +1823,9 @@ impl Reader {
         // A press on the page dismisses the bar shown at start-up.
         let dismissed = !self.bar.contains(y) && self.drawer.is_none() && self.bar.hide();
         self.selecting = false;
-        let aside = self.covered() || self.bar.contains(y);
+        // (A press while a menu is open is for the menu, or closes it:
+        // what is selected stays, for the menu's choice to act on.)
+        let aside = self.covered() || self.bar.contains(y) || self.menu.is_some();
         if let (Some(paged), Some(source), false) = (self.pages.as_mut(), self.session.book().pages(), aside)
         {
             // On text, a drag selects; beside it, it moves the page.
@@ -1697,7 +1859,7 @@ impl Reader {
                 self.dragging && self.note_text().is_some_and(|(text, session)| text.drag(session, x, y));
             return if changed { Effect::Redraw } else { Effect::None };
         }
-        if self.covered() {
+        if self.covered() || self.menu.is_some() {
             return Effect::None;
         }
         self.dragging |= (x - x0).abs().max((y - y0).abs()) >= DRAG_THRESHOLD;
@@ -1935,7 +2097,6 @@ impl Reader {
             now.duration_since(at) < DOUBLE_CLICK && (x - x0).abs().max((y - y0).abs()) < DRAG_THRESHOLD
         });
         self.last_click = Some((now, x, y));
-        let highlights = self.page_highlights(&Theme::LIGHT);
         let (Some(paged), Some(source)) = (self.pages.as_mut(), self.session.book().pages()) else {
             return Effect::None;
         };
@@ -1957,11 +2118,7 @@ impl Reader {
             return self.selection_made();
         }
         let was_focused = self.focused.take().is_some();
-        let hit = paged.char_at(source, x, y).and_then(|(page, at)| {
-            let on =
-                |(_, s, _): &&(AnnotationId, Stretch, Color)| s.page == page && (s.from..s.to).contains(&at);
-            highlights.iter().find(on).map(|(id, ..)| *id)
-        });
+        let hit = self.highlight_at(x, y);
         if hit.is_some() || was_focused || had_selection {
             self.focused = hit;
             return Effect::Redraw;
@@ -3518,6 +3675,86 @@ mod tests {
         fn copy(&self, text: &str, selection: clipboard::Selection) -> bool {
             self.0.borrow_mut().push((selection, text.to_owned()));
             true
+        }
+    }
+
+    /// Click the item of the open menu that says `label`.
+    fn choose(reader: &mut Reader, label: &str) {
+        paint(reader);
+        let menu = reader.menu.as_ref().expect("a menu is open");
+        let item = menu.labels().iter().position(|&known| known == label).expect(label);
+        let mut points = (0..WINDOW.0).step_by(6).flat_map(|x| (0..WINDOW.1).step_by(6).map(move |y| (x, y)));
+        let (x, y) = points.find(|&(x, y)| menu.hit(x as f32, y as f32) == MenuHit::Item(item)).unwrap();
+        reader.press(x as f32, y as f32);
+        reader.release(x as f32, y as f32);
+    }
+
+    #[test]
+    fn the_right_button_brings_a_menu_for_what_is_under_the_pointer() {
+        use clipboard::Selection::Clipboard as ForPasting;
+        let prose =
+            reader_of(Box::new(Prose(Metadata::default())), Zoom::FitPage, PageMode::One, 320.0, false);
+        let sheets = reader_of(Box::new(Sheets::new(40)), Zoom::FitPage, PageMode::One, 320.0, false);
+        for (mut reader, expected) in [(prose, "Paragraph 0."), (sheets, "page 1 line 0")] {
+            let copies = Copies::default();
+            let copied = Rc::clone(&copies.0);
+            reader.set_clipboard(Box::new(copies));
+            paint(&mut reader);
+            let labels = |reader: &Reader| reader.menu.as_ref().map(Menu::labels).unwrap_or_default();
+            let (x, y) = match reader.pages.as_ref() {
+                Some(paged) => {
+                    let frame = paged.view.visible()[0];
+                    (frame.origin.0 + 51.0 * frame.scale, frame.origin.1 + 110.0 * frame.scale)
+                }
+                None => (reader.session.text_area().x + 2.0, reader.session.text_area().y + 12.0),
+            };
+            // On the bare page: what can be done to the page.
+            assert_eq!(reader.context(x + 20.0, y + 300.0), Effect::Redraw);
+            assert_eq!(labels(&reader)[..2], ["Bookmark this page", "Contents"]);
+            choose(&mut reader, "Bookmark this page");
+            assert!(reader.menu.is_none() && reader.session.bookmark_in_view().is_some());
+            reader.context(x + 20.0, y + 300.0);
+            assert_eq!(labels(&reader)[0], "Remove the bookmark");
+            reader.execute(Command::Cancel);
+            assert!(reader.menu.is_none());
+            // On a selection: what can be done with it. The press on
+            // the menu leaves the selection as it is.
+            reader.press(x, y);
+            reader.pointer_moved(x + 60.0, y);
+            reader.pointer_moved(x + 500.0, y);
+            reader.release(x + 500.0, y);
+            reader.context(x + 30.0, y);
+            assert_eq!(
+                labels(&reader)[..4],
+                ["Copy", "Highlight", "Highlight with a note", "Search for this text"]
+            );
+            choose(&mut reader, "Copy");
+            assert_eq!(copied.borrow().last(), Some(&(ForPasting, expected.to_owned())));
+            assert_eq!(reader.selected_text().as_deref(), Some(expected));
+            reader.context(x + 30.0, y);
+            choose(&mut reader, "Search for this text");
+            assert!(reader.search_status.is_some(), "{:?}", reader.notice);
+            reader.execute(Command::Cancel);
+            // A highlight is made of it, and the menu on that is its own.
+            reader.execute(Command::First);
+            paint(&mut reader);
+            reader.press(x, y);
+            reader.pointer_moved(x + 60.0, y);
+            reader.pointer_moved(x + 500.0, y);
+            reader.release(x + 500.0, y);
+            reader.context(x + 30.0, y);
+            choose(&mut reader, "Highlight");
+            assert_eq!(reader.session.annotations().iter().filter(|a| !a.is_bookmark()).count(), 1);
+            reader.execute(Command::Cancel);
+            paint(&mut reader);
+            reader.context(x + 30.0, y);
+            assert_eq!(labels(&reader)[..2], ["Change the colour", "Write a note"]);
+            choose(&mut reader, "Remove the highlight");
+            assert_eq!(reader.session.annotations().iter().filter(|a| !a.is_bookmark()).count(), 0);
+            // Over the help there is no menu.
+            reader.execute(Command::Help);
+            assert_eq!(reader.context(x, y), Effect::None);
+            assert!(reader.menu.is_none());
         }
     }
 

@@ -61,7 +61,7 @@ cargo build --release -p cogitata --no-default-features --features tui   # the t
 | ? or F1 | show all keys |
 | Q | quit |
 
-Mouse: move to the top edge for the bar (sidebar, bookmark, text size, theme, help); click links; move to the left or right edge for a see-through band with an arrow, and click it to turn the page; drag over text
+Mouse: the right button brings a menu for what is under the pointer - a selection (copy, highlight, note, search for it), a highlight (colour, note, copy, remove), a link (follow, copy its address) - and for the page (bookmark, back, forward, contents, search, go to); move to the top edge for the bar (sidebar, bookmark, text size, theme, help); click links; move to the left or right edge for a see-through band with an arrow, and click it to turn the page; drag over text
 to select it - held at the top or bottom edge of the window, the text moves on and the
 selection with it, to the end of the chapter. What is selected can be pasted elsewhere
 with the middle mouse button, and Ctrl+C copies it (through `xclip`, `xsel` or, under
