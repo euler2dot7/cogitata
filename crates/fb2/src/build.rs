@@ -20,8 +20,8 @@ use std::collections::HashMap;
 
 use cogitata_markup::NodeRef;
 use cogitata_model::{
-    Align, Baseline, Block, BlockStyle, Chapter, FontFamily, ImageRef, Inline, LinkId, LinkTarget, Paragraph,
-    Target, TextRun, TextStyle, TocEntry,
+    Align, Baseline, Block, BlockStyle, CellPlacer, Chapter, FontFamily, ImageRef, Inline, LinkId,
+    LinkTarget, Paragraph, Target, TextRun, TextStyle, TocEntry,
 };
 
 /// Sections above this depth start a chapter of their own.
@@ -332,11 +332,7 @@ impl Builder {
             "stanza" => self.group(node, flow, depth),
             "text-author" | "date" => self.paragraph(node, flow.aligned(Align::Right).italic()),
             "image" => self.image_block(node),
-            "table" => {
-                for row in node.descendants().filter(|e| e.local_name() == "tr") {
-                    self.table_row(row, flow.lines());
-                }
-            }
+            "table" => self.table(node, flow.lines()),
             // A section in an unexpected place: keep its text where it is.
             "section" => self.section(node, depth.max(SPLIT_DEPTH), &mut Vec::new()),
             _ => self.paragraph(node, flow),
@@ -364,18 +360,38 @@ impl Builder {
         self.push_line(line, flow.block);
     }
 
-    /// Tables are shown one row per line, the cells separated by a dot.
-    fn table_row(&mut self, row: NodeRef<'_>, flow: Flow) {
-        let mut line = Line::default();
-        for (index, cell) in row.elements().enumerate() {
-            let mut style = flow.text;
-            style.bold |= cell.local_name() == "th";
-            if index > 0 && line.content {
-                self.text(" · ", flow.text, None, &mut line);
-            }
-            self.inlines(cell, style, None, &mut line);
+    /// A table: each cell is a paragraph that says where in the table
+    /// it stands. The layout makes a grid of them.
+    fn table(&mut self, node: NodeRef<'_>, flow: Flow) {
+        if let Some(id) = node.attr("id") {
+            self.mark(id);
         }
-        self.push_line(line, flow.block);
+        let mut placer = CellPlacer::default();
+        for row in node.descendants().filter(|e| e.local_name() == "tr") {
+            placer.next_row();
+            for cell in row.elements().filter(|e| matches!(e.local_name(), "td" | "th")) {
+                let number = |name: &str| cell.attr(name).and_then(|value| value.trim().parse().ok());
+                let header = cell.local_name() == "th";
+                let place =
+                    placer.place(number("colspan").unwrap_or(1), number("rowspan").unwrap_or(1), header);
+                let mut style = flow.text;
+                style.bold |= header;
+                let mut block = flow.block;
+                block.cell = Some(place);
+                block.align = match cell.attr("align") {
+                    Some("right") => Align::Right,
+                    Some("center") => Align::Center,
+                    _ => Align::Left,
+                };
+                if let Some(id) = cell.attr("id") {
+                    self.mark(id);
+                }
+                let mut line = Line::default();
+                self.inlines(cell, style, None, &mut line);
+                self.push_line(line, block);
+            }
+        }
+        self.gap = self.gap.max(0.4);
     }
 
     fn image_block(&mut self, node: NodeRef<'_>) {

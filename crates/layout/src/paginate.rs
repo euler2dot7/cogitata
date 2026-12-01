@@ -37,32 +37,41 @@ pub(crate) fn run(
         anchors: HashMap::new(),
         pending_anchors: Vec::new(),
     };
-    for (index, block) in chapter.blocks.iter().enumerate() {
+    let mut index = 0;
+    while let Some(block) = chapter.blocks.get(index) {
+        // The paragraphs of a table are laid out together.
+        let cells = crate::table::cells_from(&chapter.blocks[index..], index as u32);
+        if !cells.is_empty() {
+            index += cells.len();
+            paginator.table(&cells, fonts, images, hyphenator);
+            continue;
+        }
         match block {
             Block::Paragraph(paragraph) => {
                 paginator.paragraph(index as u32, paragraph, fonts, images, hyphenator)
             }
             Block::Rule => paginator.rule(index as u32),
         }
+        index += 1;
     }
     paginator.finish()
 }
 
-struct Paginator<'a> {
-    config: &'a LayoutConfig,
-    pages: Vec<Page>,
+pub(crate) struct Paginator<'a> {
+    pub(crate) config: &'a LayoutConfig,
+    pub(crate) pages: Vec<Page>,
     /// The page being filled.
-    page: Page,
-    page_used: bool,
+    pub(crate) page: Page,
+    pub(crate) page_used: bool,
     /// A page break still to be made; see [`LayoutConfig::break_at`].
     break_at: Option<Position>,
     /// Top of the next line on the current page.
-    y: f32,
+    pub(crate) y: f32,
     /// Bottom margin of the previous block, in pixels.
-    margin_below: f32,
+    pub(crate) margin_below: f32,
     anchors: HashMap<Box<str>, u32>,
     /// Anchors waiting for the next line to learn their page.
-    pending_anchors: Vec<Box<str>>,
+    pub(crate) pending_anchors: Vec<Box<str>>,
 }
 
 impl Paginator<'_> {
@@ -77,7 +86,7 @@ impl Paginator<'_> {
 
     /// Vertical gap before a block: margins of adjacent blocks collapse to
     /// the larger one, and there is no gap at the top of a page.
-    fn block_gap(&mut self, margin_top_px: f32) {
+    pub(crate) fn block_gap(&mut self, margin_top_px: f32) {
         if self.page_used {
             self.y += self.margin_below.max(margin_top_px);
         }
@@ -86,7 +95,7 @@ impl Paginator<'_> {
 
     /// Claim vertical space for a line and return its top. Starts a new
     /// page when the line does not fit.
-    fn reserve(&mut self, height: f32, start: Position) -> f32 {
+    pub(crate) fn reserve(&mut self, height: f32, start: Position) -> f32 {
         // Half a pixel of tolerance so rounding never orphans a line.
         let requested = self.break_at.is_some_and(|at| start >= at);
         if requested {
@@ -118,7 +127,7 @@ impl Paginator<'_> {
         self.margin_below = spacing;
     }
 
-    fn paragraph(
+    pub(crate) fn paragraph(
         &mut self,
         block: u32,
         paragraph: &Paragraph,
@@ -168,12 +177,33 @@ impl Paginator<'_> {
         self.margin_below = style.margin_bottom * em;
     }
 
-    /// Position the atoms of one line and add them to the current page.
+    /// Position the atoms of one line and add them to the current page,
+    /// below what is there.
     fn line(&mut self, block: u32, atoms: &[Atom], span: LineSpan, x: f32, available: f32, align: Align) {
+        let height = line_height(&atoms[span.start..span.end]);
+        let start = match atoms[span.start].content {
+            Content::Text { inline, start, .. } => Position { block, inline, byte: start },
+            Content::Image { inline } => Position { block, inline, byte: 0 },
+        };
+        let top = self.reserve(height, start);
+        self.line_at(block, atoms, span, (x, top), available, align);
+    }
+
+    /// Position the atoms of one line with its top left corner at
+    /// `corner`, and add them to the current page.
+    pub(crate) fn line_at(
+        &mut self,
+        block: u32,
+        atoms: &[Atom],
+        span: LineSpan,
+        (x, top): (f32, f32),
+        available: f32,
+        align: Align,
+    ) {
         let atoms = &atoms[span.start..span.end];
         let mut natural = 0.0;
         let mut gaps = 0u32;
-        let (mut ascent, mut descent, mut line_height) = (0.0f32, 0.0f32, 0.0f32);
+        let (mut ascent, mut descent) = (0.0f32, 0.0f32);
         for (index, atom) in atoms.iter().enumerate() {
             if index > 0 {
                 natural += atom.space;
@@ -182,15 +212,8 @@ impl Paginator<'_> {
             natural += atom.width;
             ascent = ascent.max(atom.ascent + atom.shift);
             descent = descent.max(atom.descent - atom.shift);
-            line_height = line_height.max(atom.line_height);
         }
-        let height = line_height.max(ascent + descent);
-        let first = &atoms[0];
-        let start = match first.content {
-            Content::Text { inline, start, .. } => Position { block, inline, byte: start },
-            Content::Image { inline } => Position { block, inline, byte: 0 },
-        };
-        let top = self.reserve(height, start);
+        let height = line_height(atoms);
         // Centre the text's ascent+descent box within the line box.
         let baseline = top + (height - ascent - descent) / 2.0 + ascent;
 
@@ -288,4 +311,15 @@ impl Paginator<'_> {
         }
         ChapterLayout { pages: self.pages, anchors: self.anchors }
     }
+}
+
+/// How much room down the page a line of these atoms takes.
+pub(crate) fn line_height(atoms: &[Atom]) -> f32 {
+    let (mut ascent, mut descent, mut line_height) = (0.0f32, 0.0f32, 0.0f32);
+    for atom in atoms {
+        ascent = ascent.max(atom.ascent + atom.shift);
+        descent = descent.max(atom.descent - atom.shift);
+        line_height = line_height.max(atom.line_height);
+    }
+    line_height.max(ascent + descent)
 }

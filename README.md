@@ -8,6 +8,8 @@ This is the book reader cogitata with backends for PDF (`crates/pdf`) and DjVu
 * Opens a book and shows the first page in about 20 ms; turns a page in about 1 ms.
 * Uses 10-30 MB of memory, whatever the size of the book.
 * One 6 MB binary, text typeface included. No web engine, no GPU, no network access at all.
+* Tables of EPUB and FB2 books as grids, in the window and in the terminal: the columns
+  share the width of the page, text wraps in its cell, a page ends between two rows.
 * Table of contents, internal links and footnotes with "back", font scaling that keeps
   your place, light / sepia / dark themes, highlights and notes, hyphenation
   (Russian, Ukrainian, Belarusian, Bulgarian, Italian, Spanish, Portuguese, Romanian, Latin,
@@ -383,6 +385,6 @@ per file, `-- --text file.pdf 3` a chapter as the reader will show it, and
 
 ## Not implemented yet
 
-Tables as grids (cells are shown one below another), fixed-layout books, embedded
-book fonts, right-to-left and vertical text,
+Cells of a table that go down over several rows (the cell is in its first row only),
+fixed-layout books, embedded book fonts, right-to-left and vertical text,
 MathML, DRM-protected books, and formats other than EPUB, FB2 and PDF.

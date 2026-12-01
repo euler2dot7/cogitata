@@ -354,3 +354,200 @@ fn a_requested_break_puts_any_line_at_the_top_of_a_page() {
     assert_eq!(l.pages[2].start, natural.pages[1].line_starts[2]);
     assert_eq!(l.page_at(third_line), 1);
 }
+
+mod tables {
+    use cogitata_model::Cell;
+
+    use super::*;
+    use crate::Rect;
+
+    fn cell(row: u16, column: u16, text: &str) -> Block {
+        spanning(row, column, 1, text)
+    }
+
+    fn spanning(row: u16, column: u16, span: u16, text: &str) -> Block {
+        let style = BlockStyle {
+            cell: Some(Cell { row, column, span, header: false }),
+            align: Align::Justify,
+            ..BlockStyle::default()
+        };
+        paragraph(vec![super::text(text)], style)
+    }
+
+    /// 40 characters to a line; a row of one line of text is 16 pixels
+    /// and the line of the grid above it: 5 rows to a page.
+    const WIDE: LayoutConfig =
+        LayoutConfig { width: 200.0, height: 90.0, base_px: 10.0, line_height: 1.0, break_at: None };
+
+    fn wide(chapter: &Chapter) -> ChapterLayout {
+        layout_chapter(chapter, &WIDE, &Fixed, &Images, &NoHyphenation)
+    }
+
+    fn across(page: &Page) -> Vec<f32> {
+        page.rules.iter().filter(|rule| rule.h == 1.0).map(|rule| rule.y).collect()
+    }
+
+    fn down(page: &Page) -> Vec<(f32, f32, f32)> {
+        page.rules.iter().filter(|rule| rule.w == 1.0).map(|rule| (rule.x, rule.y, rule.h)).collect()
+    }
+
+    #[test]
+    fn a_small_table_is_a_grid_in_the_middle_of_the_page() {
+        let chapter = chapter(vec![
+            paragraph(vec![text("before")], BlockStyle::default()),
+            cell(0, 0, "a"),
+            cell(0, 1, "bbbb"),
+            cell(1, 0, "cc"),
+            cell(1, 1, "d"),
+            paragraph(vec![text("after")], BlockStyle::default()),
+        ]);
+        let layout = wide(&chapter);
+        let page = &layout.pages[0];
+        // The columns are as wide as their widest cells (10 and 20), each
+        // with 5 at both sides and a line on the left; a last line on
+        // the right: 53 in all, from 73. The table begins 8 below the
+        // paragraph before it.
+        assert_eq!(
+            items(&chapter, page),
+            [
+                ("before".to_string(), 0.0, 8.0),
+                ("a".to_string(), 79.0, 30.0),
+                ("bbbb".to_string(), 100.0, 30.0),
+                ("cc".to_string(), 79.0, 47.0),
+                ("d".to_string(), 100.0, 47.0),
+                ("after".to_string(), 0.0, 69.0),
+            ]
+        );
+        // One line above each row and one below the last; the lines
+        // between the columns, row by row.
+        assert_eq!(across(page), [18.0, 35.0, 52.0]);
+        assert!(page.rules.iter().filter(|rule| rule.h == 1.0).all(|rule| (rule.x, rule.w) == (73.0, 53.0)));
+        let lines = [73.0, 94.0, 125.0];
+        assert_eq!(down(page), [lines.map(|x| (x, 18.0, 18.0)), lines.map(|x| (x, 35.0, 18.0))].concat());
+        // A row is one line for scrolling.
+        assert_eq!(page.line_starts.iter().map(|start| start.block).collect::<Vec<_>>(), [0, 1, 3, 5]);
+        assert_eq!(page.cells.len(), 4);
+        assert_eq!(page.cells[1], Rect { x: 94.0, y: 18.0, w: 31.0, h: 17.0 });
+    }
+
+    #[test]
+    fn a_wide_column_takes_the_room_that_is_left_and_its_text_wraps() {
+        let chapter = chapter(vec![
+            cell(0, 0, "ab"),
+            cell(0, 1, "one two three four five six"),
+            cell(1, 0, "c"),
+            // Two paragraphs in one cell stand one below the other.
+            cell(1, 1, "seven"),
+            cell(1, 1, "eight"),
+        ]);
+        let tall = LayoutConfig { height: 90.0, ..CONFIG };
+        let layout = layout_chapter(&chapter, &tall, &Fixed, &Images, &NoHyphenation);
+        let page = &layout.pages[0];
+        // The page is 100 wide: 77 for the text of the two columns. The
+        // first has what it wants (10), the second the rest (67: 13
+        // characters to a line).
+        assert_eq!(
+            items(&chapter, page),
+            [
+                ("ab".to_string(), 6.0, 12.0),
+                ("one two three".to_string(), 27.0, 12.0),
+                ("four five six".to_string(), 27.0, 22.0),
+                ("c".to_string(), 6.0, 39.0),
+                ("seven".to_string(), 27.0, 39.0),
+                ("eight".to_string(), 27.0, 49.0),
+            ]
+        );
+        assert_eq!(across(page), [0.0, 27.0, 54.0]);
+        assert_eq!(down(page)[..3], [(0.0, 0.0, 28.0), (21.0, 0.0, 28.0), (99.0, 0.0, 28.0)]);
+
+        // A point in the first column, as low as the second line of the
+        // second: the text of the first column is meant.
+        let at = |x: f32, y: f32| page.position_at(x, y, &chapter, &Fixed).unwrap();
+        assert_eq!(at(18.0, 20.0), Position { block: 0, inline: 0, byte: 2 });
+        assert_eq!(at(28.0, 20.0), Position { block: 1, inline: 0, byte: 14 });
+        assert_eq!(at(28.0, 8.0), Position { block: 1, inline: 0, byte: 0 });
+        // A selection from one cell into the next is two pieces, though
+        // their lines are at one height.
+        let rects = page.range_rects(
+            Position { block: 0, inline: 0, byte: 1 },
+            Position { block: 1, inline: 0, byte: 3 },
+            &chapter,
+            &Fixed,
+        );
+        assert_eq!(
+            rects,
+            [Rect { x: 11.0, y: 4.0, w: 5.0, h: 10.0 }, Rect { x: 27.0, y: 4.0, w: 15.0, h: 10.0 }]
+        );
+    }
+
+    #[test]
+    fn a_page_ends_between_two_rows() {
+        let rows = 7;
+        let cells = (0..rows).flat_map(|row| [cell(row, 0, "left"), cell(row, 1, "right")]).collect();
+        let chapter = chapter(cells);
+        let layout = wide(&chapter);
+        // Five rows of 17 and the last line of the grid make 86 of 90.
+        assert_eq!(layout.pages.len(), 2);
+        assert_eq!(layout.pages[0].texts.len(), 10);
+        assert_eq!(across(&layout.pages[0]), [0.0, 17.0, 34.0, 51.0, 68.0, 85.0]);
+        // The next page begins with the sixth row, and a line above it.
+        assert_eq!(layout.pages[1].start, Position { block: 10, inline: 0, byte: 0 });
+        assert_eq!(across(&layout.pages[1]), [0.0, 17.0, 34.0]);
+        assert_eq!(layout.page_at(Position { block: 11, inline: 0, byte: 2 }), 1);
+        assert_eq!(layout.page_at(Position { block: 9, inline: 0, byte: 0 }), 0);
+        // Scrolled to the third row: the pages are counted from there.
+        let scrolled = LayoutConfig { break_at: Some(Position { block: 4, inline: 0, byte: 0 }), ..WIDE };
+        let layout = layout_chapter(&chapter, &scrolled, &Fixed, &Images, &NoHyphenation);
+        assert_eq!(layout.pages.iter().map(|page| page.start.block).collect::<Vec<_>>(), [0, 4]);
+    }
+
+    #[test]
+    fn a_cell_over_two_columns_has_no_line_through_it() {
+        let chapter = chapter(vec![
+            spanning(0, 0, 2, "a heading over both"),
+            cell(1, 0, "x"),
+            cell(1, 1, "y"),
+            // A row without its first cell: the grid is whole all the same.
+            cell(2, 1, "z"),
+        ]);
+        let layout = wide(&chapter);
+        let page = &layout.pages[0];
+        // The heading wants 95: more than the two columns (5 and 5) and
+        // what is between them (11), so each gets 37 more. The table is
+        // 107 wide, from 46.
+        assert_eq!(items(&chapter, page)[0], ("a heading over both".to_string(), 52.0, 12.0));
+        assert_eq!(items(&chapter, page)[1].1, 52.0);
+        assert_eq!(items(&chapter, page)[2].1, 105.0);
+        let edges = |row_top: f32| -> Vec<f32> {
+            down(page).into_iter().filter(|line| line.1 == row_top).map(|line| line.0).collect()
+        };
+        assert_eq!(edges(0.0), [46.0, 152.0]);
+        assert_eq!(edges(17.0), [46.0, 99.0, 152.0]);
+        assert_eq!(edges(34.0), [46.0, 99.0, 152.0]);
+    }
+
+    #[test]
+    fn what_cannot_be_a_grid_is_text() {
+        // Twelve columns in 20 characters.
+        let many = chapter((0..12).map(|column| cell(0, column, "ab")).collect());
+        let as_text = super::layout(&many);
+        assert!(as_text.pages[0].rules.is_empty() && as_text.pages[0].cells.is_empty());
+        assert_eq!(as_text.pages.len(), 3, "a line each, five to a page");
+        // A row that is longer than a page.
+        let long = "word ".repeat(40);
+        let with_long =
+            chapter(vec![cell(0, 0, "ab"), cell(0, 1, &long), cell(1, 0, "cd"), cell(1, 1, "ef")]);
+        let layout = super::layout(&with_long);
+        let last = layout.pages.last().unwrap();
+        assert!(layout.pages.len() > 2);
+        assert!(layout.pages[0].rules.is_empty());
+        // The row after it is a grid again.
+        assert_eq!(strings(&with_long, last)[strings(&with_long, last).len() - 2..], ["cd", "ef"]);
+        assert_eq!(last.rules.iter().filter(|rule| rule.h == 1.0).count(), 2);
+        // Two tables one after the other: the rows begin again.
+        let chapter =
+            chapter(vec![cell(0, 0, "one"), cell(1, 0, "two"), cell(0, 0, "other"), cell(0, 1, "table")]);
+        let page = &wide(&chapter).pages[0];
+        assert_eq!(across(page), [0.0, 17.0, 34.0, 43.0, 60.0]);
+    }
+}

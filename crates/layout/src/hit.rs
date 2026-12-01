@@ -46,13 +46,18 @@ impl Page {
         chapter: &Chapter,
         fonts: &dyn FontMetrics,
     ) -> Option<Position> {
+        // In a cell of a table, only the text of that cell is meant:
+        // the lines of the cells beside it are as near.
+        let cell = self.cells.iter().find(|cell| cell.contains(x, y));
+        let meant = |item: &&TextItem| cell.is_none_or(|cell| cell.contains(item.x, item.top));
         let nearest = self
             .texts
             .iter()
+            .filter(meant)
             .min_by(|a, b| distance(y, a.top, a.height).total_cmp(&distance(y, b.top, b.height)))?;
         let line_top = nearest.top;
         let mut result = None;
-        for item in self.texts.iter().filter(|item| item.top == line_top) {
+        for item in self.texts.iter().filter(meant).filter(|item| item.top == line_top) {
             if x < item.x {
                 // In the gap before this item (or left of the line).
                 return result.or(Some(position(item, item.start)));
@@ -96,6 +101,7 @@ impl Page {
         // Whether the previous item was covered right up to its end, so the
         // space between it and the next item belongs to the range too.
         let mut continues = false;
+        let mut block = None;
         for item in &self.texts {
             let (item_start, item_end) = (position(item, item.start), position(item, item.end));
             if item_end <= start || item_start >= end {
@@ -115,10 +121,17 @@ impl Page {
             };
             let (x0, x1) = (item.x + x0, item.x + x1);
             match rects.last_mut() {
-                Some(last) if continues && from == item.start && last.y == item.top => last.w = x1 - last.x,
+                // (Not from one paragraph to another: two cells of a
+                // table have lines at one height.)
+                Some(last)
+                    if continues && from == item.start && last.y == item.top && block == Some(item.block) =>
+                {
+                    last.w = x1 - last.x
+                }
                 _ => rects.push(Rect { x: x0, y: item.top, w: x1 - x0, h: item.height }),
             }
             continues = to == item.end;
+            block = Some(item.block);
         }
         rects
     }

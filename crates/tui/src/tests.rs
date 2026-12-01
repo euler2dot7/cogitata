@@ -433,3 +433,90 @@ fn the_loop_draws_reads_and_leaves() {
     crate::run(&mut reader, &mut console, ColorDepth::Indexed).unwrap();
     assert_eq!(console.waits, [Some(crate::SIZE_CHECK), None, None]);
 }
+
+/// One chapter: a sentence, a table of three columns and three rows
+/// (the last cell of the first row is long), a sentence.
+struct TableBook(Metadata);
+
+impl BookSource for TableBook {
+    fn metadata(&self) -> &Metadata {
+        &self.0
+    }
+
+    fn toc(&self) -> &[TocEntry] {
+        &[]
+    }
+
+    fn chapter_count(&self) -> usize {
+        1
+    }
+
+    fn chapter(&self, _: usize) -> Result<Chapter> {
+        let cell = |row, column, header, content: &str| {
+            let cell = cogitata_model::Cell { row, column, span: 1, header };
+            let style = BlockStyle { cell: Some(cell), ..BlockStyle::default() };
+            Block::Paragraph(Paragraph { style, inlines: vec![text(content)] })
+        };
+        let plain = |content: &str| {
+            Block::Paragraph(Paragraph { inlines: vec![text(content)], ..Paragraph::default() })
+        };
+        let blocks = vec![
+            plain("Before."),
+            cell(0, 0, true, "Name"),
+            cell(0, 1, true, "Born"),
+            cell(0, 2, true, "Work"),
+            cell(1, 0, false, "Descartes"),
+            cell(1, 1, false, "1596"),
+            cell(1, 2, false, "Meditations on First Philosophy and other works"),
+            cell(2, 0, false, "Hume"),
+            cell(2, 1, false, "1711"),
+            cell(2, 2, false, "Treatise"),
+            plain("After."),
+        ];
+        Ok(Chapter { blocks, links: Vec::new() })
+    }
+
+    fn chapter_weight(&self, _: usize) -> u64 {
+        100
+    }
+
+    fn resource(&self, path: &str) -> Result<Vec<u8>> {
+        Err(BookError::NotFound(path.into()))
+    }
+}
+
+#[test]
+fn a_table_is_a_grid_of_box_characters() {
+    let book = TableBook(Metadata { title: "Tables".into(), ..Metadata::default() });
+    let session = Session::open(
+        Box::new(Plain::new(Box::new(book))),
+        Rc::new(CellMetrics),
+        Reader::initial_settings(),
+        (50, 16),
+        None,
+    );
+    let mut reader = Reader::new(session, Preferences::default(), (50, 16));
+    let screen = screen(&mut reader);
+    let shown: Vec<&str> = screen[..13].iter().map(|row| row.trim_end()).collect();
+    // The columns are as wide as their text where the page has the
+    // room; the long cell takes what is left and wraps. Headings stand
+    // in the middle of their cells.
+    assert_eq!(
+        shown,
+        [
+            "  Before.",
+            "",
+            "  ┌───────────┬──────┬─────────────────────────┐",
+            "  │    Name   │ Born │           Work          │",
+            "  ├───────────┼──────┼─────────────────────────┤",
+            "  │ Descartes │ 1596 │ Meditations on First    │",
+            "  │           │      │ Philosophy and other    │",
+            "  │           │      │ works                   │",
+            "  ├───────────┼──────┼─────────────────────────┤",
+            "  │ Hume      │ 1711 │ Treatise                │",
+            "  └───────────┴──────┴─────────────────────────┘",
+            "",
+            "  After.",
+        ]
+    );
+}

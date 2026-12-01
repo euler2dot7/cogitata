@@ -21,6 +21,7 @@
 mod hit;
 mod paginate;
 mod paragraph;
+mod table;
 
 use std::collections::HashMap;
 
@@ -142,6 +143,9 @@ pub struct Page {
     pub images: Vec<ImageItem>,
     pub rules: Vec<Rect>,
     pub links: Vec<LinkArea>,
+    /// The cells of tables on the page: the text of a cell is found
+    /// from a point in it, not from the nearest line of the page.
+    pub cells: Vec<Rect>,
 }
 
 impl Page {

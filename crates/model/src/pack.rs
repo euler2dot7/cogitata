@@ -12,8 +12,8 @@
 //! written to disk - so it has no version and need not stay the same.
 
 use crate::{
-    Align, Baseline, Block, BlockStyle, Chapter, FontFamily, ImageRef, Inline, LinkId, LinkTarget, Paragraph,
-    Target, TextRun, TextStyle,
+    Align, Baseline, Block, BlockStyle, Cell, Chapter, FontFamily, ImageRef, Inline, LinkId, LinkTarget,
+    Paragraph, Target, TextRun, TextStyle,
 };
 
 /// The chapter as bytes.
@@ -124,11 +124,23 @@ impl Writer {
             Align::Center => 2,
             Align::Justify => 3,
         };
-        self.byte(align | u8::from(style.break_before) << 2 | u8::from(style.keep_with_next) << 3);
+        let cell = style.cell;
+        self.byte(
+            align
+                | u8::from(style.break_before) << 2
+                | u8::from(style.keep_with_next) << 3
+                | u8::from(cell.is_some()) << 4
+                | u8::from(cell.is_some_and(|cell| cell.header)) << 5,
+        );
         for value in
             [style.text_indent, style.margin_top, style.margin_bottom, style.margin_left, style.margin_right]
         {
             self.real(value);
+        }
+        if let Some(cell) = cell {
+            for value in [cell.row, cell.column, cell.span] {
+                self.number(usize::from(value));
+            }
         }
     }
 
@@ -233,7 +245,7 @@ impl Reader<'_> {
             2 => Align::Center,
             _ => Align::Justify,
         };
-        Some(BlockStyle {
+        let mut style = BlockStyle {
             align,
             break_before: flags & 4 != 0,
             keep_with_next: flags & 8 != 0,
@@ -242,7 +254,14 @@ impl Reader<'_> {
             margin_bottom: self.real()?,
             margin_left: self.real()?,
             margin_right: self.real()?,
-        })
+            cell: None,
+        };
+        if flags & 16 != 0 {
+            let mut number = || self.number().and_then(|value| u16::try_from(value).ok());
+            let (row, column, span) = (number()?, number()?, number()?);
+            style.cell = Some(Cell { row, column, span, header: flags & 32 != 0 });
+        }
+        Some(style)
     }
 
     fn inline(&mut self) -> Option<Inline> {
@@ -311,6 +330,7 @@ mod tests {
                 margin_right: 0.25,
                 break_before: true,
                 keep_with_next: false,
+                cell: Some(Cell { row: 300, column: 2, span: 3, header: true }),
             },
             inlines: vec![
                 Inline::Anchor("n1".into()),

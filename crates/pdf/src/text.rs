@@ -525,6 +525,7 @@ pub(crate) fn build_chapter(mut pages: Vec<(usize, PageText)>) -> Chapter {
             margin_top: if heading { 1.1 } else { 0.6 },
             margin_bottom: if heading { 0.3 } else { 0.0 },
             keep_with_next: heading,
+            cell: None,
             ..BlockStyle::default()
         };
         blocks.push(Block::Paragraph(Paragraph { style, inlines: paragraph.inlines }));

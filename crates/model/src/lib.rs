@@ -20,8 +20,8 @@ pub mod paged;
 
 pub use book::{BookSource, Metadata, PageAim, PageLink, PageRun, PageSource, TocEntry};
 pub use content::{
-    Align, Baseline, Block, BlockStyle, Chapter, FontFamily, ImageRef, Inline, LinkId, LinkTarget, Paragraph,
-    TextRun, TextStyle,
+    Align, Baseline, Block, BlockStyle, Cell, CellPlacer, Chapter, FontFamily, ImageRef, Inline, LinkId,
+    LinkTarget, Paragraph, TextRun, TextStyle,
 };
 pub use error::{BookError, Result};
 pub use locator::{Locator, Position, Target};

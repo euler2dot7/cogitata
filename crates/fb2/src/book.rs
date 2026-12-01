@@ -735,6 +735,50 @@ mod tests {
     }
 
     #[test]
+    fn the_cells_of_a_table_say_where_they_stand() {
+        let book = r##"<FictionBook><body><section><p>Before.</p>
+            <table id="t"><tr><th>Name</th><th colspan="2">Years</th></tr>
+            <tr><td rowspan="2">Ann</td><td align="right">1901</td><td>1950</td></tr>
+            <tr><td></td><td>and <strong>after</strong></td></tr></table>
+            <p>After.</p></section></body></FictionBook>"##;
+        let book = Fb2Book::from_bytes(book.as_bytes()).unwrap();
+        let chapter = book.chapter(0).unwrap();
+        let cells: Vec<Option<(u16, u16, u16, bool)>> = chapter
+            .blocks
+            .iter()
+            .map(|block| match block {
+                Block::Paragraph(p) => {
+                    p.style.cell.map(|cell| (cell.row, cell.column, cell.span, cell.header))
+                }
+                Block::Rule => None,
+            })
+            .collect();
+        assert_eq!(
+            show(&chapter),
+            ["Before.", "#t:Name", "Years", "Ann", "1901", "1950", "and after", "After."]
+        );
+        // "Ann" goes down two rows: the last row begins beside it, and
+        // its empty cell takes a column all the same.
+        assert_eq!(
+            cells,
+            [
+                None,
+                Some((0, 0, 1, true)),
+                Some((0, 1, 2, true)),
+                Some((1, 0, 1, false)),
+                Some((1, 1, 1, false)),
+                Some((1, 2, 1, false)),
+                Some((2, 2, 1, false)),
+                None
+            ]
+        );
+        let Block::Paragraph(year) = &chapter.blocks[4] else { panic!() };
+        assert_eq!((year.style.align, year.style.text_indent), (Align::Right, 0.0));
+        let Block::Paragraph(name) = &chapter.blocks[1] else { panic!() };
+        assert!(matches!(&name.inlines[1], Inline::Text(run) if run.style.bold));
+    }
+
+    #[test]
     fn rejects_what_is_not_fb2() {
         assert!(Fb2Book::from_bytes(b"<html><body>no</body></html>").is_err());
         assert!(Fb2Book::from_bytes(b"<FictionBook><body></body></FictionBook>").is_err());

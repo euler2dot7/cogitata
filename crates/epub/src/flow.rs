@@ -11,7 +11,8 @@ use std::rc::Rc;
 use cogitata_css::{cascade, parse_declarations, Element, Stylesheet};
 use cogitata_markup::NodeRef;
 use cogitata_model::{
-    Baseline, Block, BlockStyle, Chapter, ImageRef, Inline, LinkId, LinkTarget, Paragraph, TextRun, TextStyle,
+    Baseline, Block, BlockStyle, Cell, CellPlacer, Chapter, ImageRef, Inline, LinkId, LinkTarget, Paragraph,
+    TextRun, TextStyle,
 };
 
 use crate::style::{Display, Style};
@@ -42,6 +43,7 @@ pub(crate) fn build_chapter(
         pending_margin: 0.0,
         pending_break: false,
         pending_anchors: Vec::new(),
+        table: None,
     };
     let body = root.find("body").unwrap_or(root);
     let base = Style::root();
@@ -89,6 +91,8 @@ struct Frame {
     margin_left: f32,
     margin_right: f32,
     keep_with_next: bool,
+    /// The cell of a table that the paragraphs are in.
+    cell: Option<Cell>,
 }
 
 /// State passed down through inline nesting.
@@ -121,6 +125,9 @@ struct Builder<'a> {
     pending_break: bool,
     /// Anchors seen while no paragraph was open.
     pending_anchors: Vec<Box<str>>,
+    /// The table being read: where its next cell goes. A table inside a
+    /// cell is not a grid of its own; its text is text of that cell.
+    table: Option<CellPlacer>,
 }
 
 impl<'a> Builder<'a> {
@@ -202,14 +209,33 @@ impl<'a> Builder<'a> {
             self.pending_anchors.push(id.into());
         }
         let outer = *self.frames.last().expect("frames is never empty");
-        self.frames.push(Frame {
+        let mut frame = Frame {
             align: style.align,
             text_indent: style.text_indent,
             margin_left: outer.margin_left + style.space_left(),
             margin_right: outer.margin_right + style.space_right(),
             keep_with_next: style.keep_with_next,
-        });
+            cell: outer.cell,
+        };
         let blocks_before = self.chapter.blocks.len();
+        // A table, when not inside a cell of another.
+        let table = tag == "table" && outer.cell.is_none() && self.table.is_none();
+        if table {
+            self.table = Some(CellPlacer::default());
+        }
+        if let (Some(placer), None) = (self.table.as_mut(), outer.cell) {
+            let number = |name: &str| node.attr(name).and_then(|value| value.trim().parse().ok());
+            match tag {
+                "tr" => placer.next_row(),
+                "td" | "th" => {
+                    let (across, down) = (number("colspan").unwrap_or(1), number("rowspan").unwrap_or(1));
+                    frame.cell = Some(placer.place(across, down, tag == "th"));
+                    frame.text_indent = 0.0;
+                }
+                _ => {}
+            }
+        }
+        self.frames.push(frame);
 
         if style.display == Display::ListItem {
             let marker = match inherited.list {
@@ -223,6 +249,10 @@ impl<'a> Builder<'a> {
         self.children(node, &style, inherited);
         self.close_paragraph();
         self.frames.pop();
+        if table {
+            self.table = None;
+            self.settle_table(blocks_before);
+        }
 
         // Bottom margin: attach to the last paragraph this element produced,
         // or carry it forward if the element produced nothing.
@@ -235,6 +265,22 @@ impl<'a> Builder<'a> {
             _ => self.pending_margin = self.pending_margin.max(bottom),
         }
         self.pending_break |= style.break_after;
+    }
+
+    /// A table has been read; its paragraphs are the blocks from
+    /// `first` on. One with a single column is not shown as a grid: such
+    /// tables are a way to put a frame or a picture on a page, and their
+    /// text reads best as text.
+    fn settle_table(&mut self, first: usize) {
+        let cells = self.chapter.blocks[first..].iter_mut().filter_map(|block| match block {
+            Block::Paragraph(paragraph) => Some(&mut paragraph.style.cell),
+            Block::Rule => None,
+        });
+        let mut cells: Vec<&mut Option<Cell>> = cells.collect();
+        let columns = cells.iter().filter_map(|cell| cell.map(|cell| cell.column + cell.span)).max();
+        if columns.is_some_and(|columns| columns < 2) {
+            cells.iter_mut().for_each(|cell| **cell = None);
+        }
     }
 
     fn text(&mut self, text: &str, style: &Style, link: Option<LinkId>) {
@@ -346,6 +392,7 @@ impl<'a> Builder<'a> {
                 margin_right: frame.margin_right,
                 break_before: std::mem::take(&mut self.pending_break),
                 keep_with_next: frame.keep_with_next,
+                cell: frame.cell,
             };
             let inlines = self.pending_anchors.drain(..).map(Inline::Anchor).collect();
             // Whitespace state was reset when the previous paragraph was
@@ -503,6 +550,44 @@ mod tests {
         assert_eq!(p.iter().map(|p| show(p)).collect::<Vec<_>>(), ["3.\u{a0}a", "4.\u{a0}b", "•\u{a0}c"]);
         assert_eq!(p[0].style.margin_left, 1.5);
         assert_eq!(p[2].style.margin_left, 3.0);
+    }
+
+    #[test]
+    fn the_cells_of_a_table_say_where_they_stand() {
+        let html = "<table><caption>Prices</caption><thead><tr><th>Thing</th><th colspan='2'>Price</th></tr></thead>\
+            <tr><td rowspan='2'><p>Tea</p><p>green</p></td><td>1</td><td>2</td></tr>\
+            <tr><td>3</td><td><table><tr><td>in</td><td>side</td></tr></table></td></tr></table><p>After</p>";
+        let chapter = build(html, "");
+        type Place = (u16, u16, u16, bool);
+        let cells: Vec<(String, Option<Place>)> = paragraphs(&chapter)
+            .iter()
+            .map(|p| (show(p), p.style.cell.map(|cell| (cell.row, cell.column, cell.span, cell.header))))
+            .collect();
+        let cell = |text: &str, place| (text.to_string(), Some(place));
+        assert_eq!(
+            cells,
+            [
+                ("Prices".to_string(), None),
+                cell("[b]Thing", (0, 0, 1, true)),
+                cell("[b]Price", (0, 1, 2, true)),
+                // Two paragraphs in one cell, which goes down two rows.
+                cell("Tea", (1, 0, 1, false)),
+                cell("green", (1, 0, 1, false)),
+                cell("1", (1, 1, 1, false)),
+                cell("2", (1, 2, 1, false)),
+                // The next row begins beside it.
+                cell("3", (2, 1, 1, false)),
+                // A table in a cell is text of that cell.
+                cell("in", (2, 2, 1, false)),
+                cell("side", (2, 2, 1, false)),
+                ("After".to_string(), None),
+            ]
+        );
+        assert!(paragraphs(&chapter)[3].style.text_indent == 0.0);
+        // A table of one column is a frame, not a grid: plain text.
+        let framed = build("<table><tr><td><p>One</p></td></tr><tr><td>Two</td></tr></table>", "");
+        assert!(paragraphs(&framed).iter().all(|p| p.style.cell.is_none()));
+        assert_eq!(paragraphs(&framed).len(), 2);
     }
 
     #[test]
