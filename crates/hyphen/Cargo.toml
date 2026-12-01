@@ -1,9 +1,14 @@
 [package]
 name = "cogitata-hyphen"
-description = "Rule-based syllable hyphenation for languages with regular syllables"
+description = "Hyphenation: syllable rules for languages with regular syllables, patterns for the others"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[features]
+default = ["patterns"]
+# The pattern lists of English, German and French (0.4 MB in the program).
+patterns = []
 
 [dependencies]
 cogitata-layout.workspace = true

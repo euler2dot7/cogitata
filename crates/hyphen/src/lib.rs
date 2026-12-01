@@ -4,10 +4,10 @@
 //! rules instead of pattern dictionaries. That works well for languages
 //! whose spelling follows their syllables - the Slavic languages written
 //! in Cyrillic and the Romance languages - and needs no data files.
-//! English and German do not hyphenate by simple rules, so
-//! [`SyllableHyphenator::for_language`] returns `None` for them and their
-//! text is simply not hyphenated. A dictionary-based hyphenator can be
-//! added later as another implementation of the same trait.
+//! English, German and French do not hyphenate by simple rules, so
+//! [`SyllableHyphenator::for_language`] returns `None` for them: they
+//! are hyphenated by patterns (the module `patterns`, with the feature
+//! of that name). [`for_language`] gives the one that suits a language.
 //!
 //! The rules, for a break before letter `i`:
 //!
@@ -21,6 +21,25 @@
 //! or `ы`.
 
 use cogitata_layout::Hyphenator;
+
+#[cfg(feature = "patterns")]
+mod patterns;
+#[cfg(feature = "patterns")]
+pub use patterns::PatternHyphenator;
+
+/// The hyphenator for the language of a book, by its tag (`ru`, `en-GB`,
+/// `pt_BR`...). `None` if the language is not one that can be hyphenated
+/// here: its text is then not hyphenated.
+pub fn for_language(tag: &str) -> Option<Box<dyn Hyphenator>> {
+    if let Some(rules) = SyllableHyphenator::for_language(tag) {
+        return Some(Box::new(rules));
+    }
+    #[cfg(feature = "patterns")]
+    if let Some(patterns) = PatternHyphenator::for_language(tag) {
+        return Some(Box::new(patterns));
+    }
+    None
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Rules {
@@ -190,5 +209,13 @@ mod tests {
         for unsuitable in ["en", "en-US", "de", "fr", "zh", ""] {
             assert!(SyllableHyphenator::for_language(unsuitable).is_none(), "{unsuitable}");
         }
+        // Every language that can be hyphenated one way or the other.
+        for by_rules in ["ru", "it", "pt_BR"] {
+            assert!(for_language(by_rules).is_some(), "{by_rules}");
+        }
+        for by_patterns in ["en", "en-GB", "de", "fr-CA"] {
+            assert_eq!(for_language(by_patterns).is_some(), cfg!(feature = "patterns"), "{by_patterns}");
+        }
+        assert!(for_language("zh").is_none());
     }
 }

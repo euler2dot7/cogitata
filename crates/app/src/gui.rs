@@ -10,7 +10,6 @@ use cogitata_bundled_fonts::BundledFonts;
 use cogitata_djvu::DjvuBook;
 use cogitata_engine::{PageMode, Session};
 use cogitata_fonts::{CachedLocator, Chain, FontBackend, FontLocator, FontNames, FontSet, Fontconfig};
-use cogitata_hyphen::SyllableHyphenator;
 use cogitata_model::{BookSource, Target};
 use cogitata_pdf::{PdfBook, PdfPages};
 use cogitata_render::{encode_png, Canvas};
@@ -121,8 +120,8 @@ pub fn run(args: Args) -> Result<(), Error> {
     let language = book.metadata().language.clone().unwrap_or_default();
     let mut session =
         Session::open(book, Rc::clone(&fonts), settings, size, start).with_annotations(annotations);
-    if let Some(hyphenator) = SyllableHyphenator::for_language(&language) {
-        session = session.with_hyphenator(Box::new(hyphenator));
+    if let Some(hyphenator) = cogitata_hyphen::for_language(&language) {
+        session = session.with_hyphenator(hyphenator);
     }
     // An explicit position on the command line overrides the saved one.
     // The session goes there before the reader is made around it: the

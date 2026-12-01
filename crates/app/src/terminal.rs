@@ -6,7 +6,6 @@
 use std::rc::Rc;
 
 use cogitata_engine::{PageMode, Session};
-use cogitata_hyphen::SyllableHyphenator;
 use cogitata_model::Target;
 use cogitata_tui::{CellMetrics, ColorDepth, Console, Plain, Preferences, Reader, Terminal, THEMES};
 
@@ -61,8 +60,8 @@ pub fn run(args: Args) -> Result<(), Error> {
         None,
     )
     .with_annotations(annotations);
-    if let Some(hyphenator) = SyllableHyphenator::for_language(&language) {
-        session = session.with_hyphenator(Box::new(hyphenator));
+    if let Some(hyphenator) = cogitata_hyphen::for_language(&language) {
+        session = session.with_hyphenator(hyphenator);
     }
 
     let mut terminal =

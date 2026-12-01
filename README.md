@@ -10,7 +10,8 @@ This is the book reader cogitata with backends for PDF (`crates/pdf`) and DjVu
 * One 6 MB binary, text typeface included. No web engine, no GPU, no network access at all.
 * Table of contents, internal links and footnotes with "back", font scaling that keeps
   your place, light / sepia / dark themes, highlights and notes, hyphenation
-  (Russian, Ukrainian, Belarusian, Bulgarian, Italian, Spanish, Portuguese, Romanian, Latin).
+  (Russian, Ukrainian, Belarusian, Bulgarian, Italian, Spanish, Portuguese, Romanian, Latin,
+  English, German, French).
 * Remembers the font size, the theme and where you stopped in every book.
 * Reads EPUB and FB2 in a terminal as well ([In a terminal](#in-a-terminal)): the same
   place, bookmarks and notes as in the window, in 3 MB of memory. Built with the window,
@@ -177,7 +178,7 @@ others through a few traits, so any part can be replaced or reused on its own.
 | `epub` | `BookSource` for EPUB 2 and 3: package, contents, XHTML + CSS to model | model, zip, markup, css |
 | `fonts` | `FontMetrics` and `GlyphSource` traits; system fonts with caches and fallback | `ab_glyph` |
 | `layout` | Line breaking, justification, pagination, hit testing | model, fonts (traits only) |
-| `hyphen` | Syllable-rule hyphenation | layout (trait only) |
+| `hyphen` | Hyphenation: syllable rules, and the patterns of TeX for English, German and French | layout (trait only) |
 | `jpeg` | Baseline JPEG photographs decoded straight to a half, a quarter or an eighth of their size: headers, bits and codes, blocks, the scan, colour | nothing |
 | `render` | Painting pages, text and images into a pixel buffer | model, fonts, layout, jpeg, `image` |
 | `annotations` | Highlights and notes: data, collection, storage | model |
@@ -195,7 +196,7 @@ others through a few traits, so any part can be replaced or reused on its own.
 | Another book format (MOBI, plain text...) | `cogitata_model::BookSource` | `cogitata_epub::EpubBook`, `cogitata_fb2::Fb2Book` |
 | Another place books come from | `cogitata_epub::Container` | `ZipContainer`, `DirContainer` |
 | Another font source or text engine | `cogitata_fonts::FontLocator`, or `FontMetrics` + `GlyphSource` | `Fontconfig`, `CachedLocator`, `FontSet` |
-| Hyphenation for another language | `cogitata_layout::Hyphenator` | `cogitata_hyphen::SyllableHyphenator` |
+| Hyphenation for another language | `cogitata_layout::Hyphenator` | `cogitata_hyphen::SyllableHyphenator`, `PatternHyphenator` |
 | Another place to keep notes (sync, database) | `cogitata_annotations::AnnotationStore` | `FileStore`, `MemoryStore` |
 | Another user interface (GTK, Qt) | drive `cogitata_engine::Session`; one that does not paint pixels reads `Session::pages_in_view` | `crates/app/src/reader.rs`, `crates/tui/src/reader.rs` |
 | Another kind of terminal (a recording, a test, Windows) | `cogitata_tui::Console` | `cogitata_tui::Terminal` |
@@ -383,5 +384,5 @@ per file, `-- --text file.pdf 3` a chapter as the reader will show it, and
 ## Not implemented yet
 
 Tables as grids (cells are shown one below another), fixed-layout books, embedded
-book fonts, right-to-left and vertical text, hyphenation for English, German and French,
+book fonts, right-to-left and vertical text,
 MathML, DRM-protected books, and formats other than EPUB, FB2 and PDF.
