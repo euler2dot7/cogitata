@@ -82,6 +82,9 @@ pub enum Command {
     Pages(PageMode),
     TextWidth(bool),
     Fullscreen,
+    /// Show the books that can be opened: those read before, and the
+    /// folders to look for others in.
+    Open,
     /// Show or hide the list of keys.
     Help,
     Quit,
@@ -195,6 +198,8 @@ pub const HELP: &[HelpSection] = &[
     HelpSection {
         title: "General",
         entries: &[
+            ("O", "Open another book: those read before, or from a folder"),
+            ("Drop a file on the window", "Open it"),
             ("B", "Bookmark this page, or remove its bookmark"),
             ("?  or  F1", "This help"),
             ("Esc", "Close or cancel"),
@@ -243,6 +248,7 @@ pub fn command_for(key: KeyCode, shift: bool) -> Option<Command> {
         KeyCode::KeyV => ViewMenu,
         KeyCode::KeyW => Fit,
         KeyCode::KeyG => GoToPage,
+        KeyCode::KeyO => Open,
         KeyCode::F1 => Help,
         KeyCode::KeyF | KeyCode::F11 => Fullscreen,
         KeyCode::KeyQ => Quit,

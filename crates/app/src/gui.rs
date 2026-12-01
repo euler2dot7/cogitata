@@ -16,8 +16,9 @@ use cogitata_render::{encode_png, Canvas};
 
 use crate::book::{self, Format};
 use crate::cli::Args;
+use crate::library::Disk;
 use crate::reader::{Preferences, Reader, DEFAULT_FONT_PX};
-use crate::store::{book_key, font_cache, Store};
+use crate::store::{self, book_key, font_cache, Store};
 use crate::{command, pageview, pdf, sidebar, window, Error};
 
 /// Choose the backend for a file; everything else works with
@@ -74,16 +75,132 @@ fn open_fonts(system_only: bool) -> Rc<dyn FontBackend> {
     }
 }
 
-pub fn run(args: Args) -> Result<(), Error> {
-    let book = open_book(&args.book, args.text, args.system_fonts, args.password.as_deref().unwrap_or(""))
-        .map_err(|e| format!("{}: {e}", args.book.display()))?;
-    let fonts = open_fonts(args.system_fonts);
+/// What stays the same from one book to the next in a run of the
+/// window: the fonts, the state file, what the command line asked for
+/// every book. It makes the readers, and keeps what they leave.
+struct Shell {
+    fonts: Rc<dyn FontBackend>,
+    store: Option<Store>,
+    /// A PDF is read as text laid out anew, not as its pages.
+    pdf_as_text: bool,
+    system_fonts: bool,
+    /// The password given for a locked PDF.
+    password: String,
+    /// What the book in the window is stored under.
+    key: String,
+}
 
+impl Shell {
+    /// What a book's place is stored under. The page view and the text
+    /// view of a PDF count places differently: each remembers its own.
+    fn key_of(&self, file: &Path) -> String {
+        if self.pdf_as_text {
+            format!("{}#text", book_key(file))
+        } else {
+            book_key(file)
+        }
+    }
+
+    /// Open the book in a file for reading in a view of some size, at
+    /// the place it was left at.
+    fn session(
+        &self,
+        file: &Path,
+        preferences: &Preferences,
+        scale: f32,
+        size: (u32, u32),
+    ) -> Result<Session, Error> {
+        let book = open_book(file, self.pdf_as_text, self.system_fonts, &self.password)
+            .map_err(|e| format!("{}: {e}", file.display()))?;
+        let key = self.key_of(file);
+        let start = self.store.as_ref().and_then(|store| store.load().books.get(&key).copied());
+        let annotations = crate::open_annotations(&key)?;
+        let settings = Reader::view_settings(preferences, scale);
+        // Hyphenation rules follow the book's language, where we have any.
+        let language = book.metadata().language.clone().unwrap_or_default();
+        let mut session =
+            Session::open(book, Rc::clone(&self.fonts), settings, size, start).with_annotations(annotations);
+        if let Some(hyphenator) = cogitata_hyphen::for_language(&language) {
+            session = session.with_hyphenator(hyphenator);
+        }
+        Ok(session)
+    }
+
+    /// A reader around a session, which from now on is the one whose
+    /// state is kept.
+    fn reader(&mut self, session: Session, file: &Path, preferences: Preferences, scale: f32) -> Reader {
+        let mut reader = Reader::new(session, Rc::clone(&self.fonts), preferences, scale);
+        reader.set_fallback_title(book::title_of(file));
+        reader.set_file(&std::fs::canonicalize(file).unwrap_or_else(|_| file.to_owned()));
+        reader.set_library(Box::new(Disk::new(Store::standard())));
+        reader.follow_session();
+        self.key = self.key_of(file);
+        reader
+    }
+
+    /// The book was opened: it is the first of those read last.
+    fn remember(&self, file: &Path, reader: &Reader) {
+        let Some(store) = &self.store else { return };
+        let (path, title) = (book_key(file), reader.title());
+        if let Err(error) = store.update(|state| state.remember(&path, &title, store::now())) {
+            eprintln!("cogitata: could not save the list of recent books: {error}");
+        }
+    }
+}
+
+impl window::Host for Shell {
+    fn save(&mut self, reader: &Reader) {
+        // What is this window's own goes into the file as it is now:
+        // another reader may have written to it since this one read it.
+        let saved = self.store.as_ref().map(|store| {
+            store.update(|state| {
+                state.books.insert(self.key.clone(), reader.session().locator());
+                state.font_px = Some(reader.preferences().font_px);
+                state.theme = Some(reader.preferences().theme_name().to_owned());
+                state.pages = Some(reader.preferences().pages.name().to_owned());
+                state.zoom = Some(reader.preferences().zoom.name());
+                state.trim = Some(reader.preferences().trim);
+                state.cover = Some(reader.preferences().cover);
+                state.wide = Some(reader.preferences().wide);
+                state.sidebar_width = Some(reader.preferences().sidebar_width);
+                state.sidebar_pinned = Some(reader.preferences().sidebar_pinned);
+                state.sidebar_open = reader.sidebar_docked();
+            })
+        });
+        if let Some(Err(error)) = saved {
+            eprintln!("cogitata: could not save reading position: {error}");
+        }
+    }
+
+    fn open(&mut self, file: &Path, current: &Reader) -> Result<Reader, String> {
+        // The new book is read as this one is: the same text size,
+        // colours and pages, the panel beside it if it is there now.
+        let preferences = *current.preferences();
+        let session = self
+            .session(file, &preferences, current.scale(), current.window_size())
+            .map_err(|error| error.to_string())?;
+        let mut reader = self.reader(session, file, preferences, current.scale());
+        self.remember(file, &reader);
+        if current.sidebar_docked() {
+            reader.execute(command::Command::Sidebar);
+        }
+        Ok(reader)
+    }
+}
+
+pub fn run(args: Args) -> Result<(), Error> {
     let store = Store::standard();
     let mut state = store.as_ref().map(Store::load).unwrap_or_default();
-    // The page view and the text view of a PDF count places differently:
-    // each remembers its own.
-    let key = if args.text { format!("{}#text", book_key(&args.book)) } else { book_key(&args.book) };
+    // Without a book named: the one read last.
+    let file = crate::book_to_open(&args, &state, |_| true)?;
+    let mut shell = Shell {
+        fonts: open_fonts(args.system_fonts),
+        store,
+        pdf_as_text: args.text,
+        system_fonts: args.system_fonts,
+        password: args.password.clone().unwrap_or_default(),
+        key: String::new(),
+    };
 
     let theme = match &args.theme {
         Some(name) => {
@@ -113,17 +230,8 @@ pub fn run(args: Args) -> Result<(), Error> {
         cover: state.cover.unwrap_or(false),
     };
     let size = args.size.unwrap_or(window::INITIAL_SIZE);
-    let start = state.books.get(&key).copied();
 
-    let annotations = crate::open_annotations(&key)?;
-    let settings = Reader::view_settings(&preferences, 1.0);
-    // Hyphenation rules follow the book's language, where we have any.
-    let language = book.metadata().language.clone().unwrap_or_default();
-    let mut session =
-        Session::open(book, Rc::clone(&fonts), settings, size, start).with_annotations(annotations);
-    if let Some(hyphenator) = cogitata_hyphen::for_language(&language) {
-        session = session.with_hyphenator(hyphenator);
-    }
+    let mut session = shell.session(&file, &preferences, 1.0, size)?;
     // An explicit position on the command line overrides the saved one.
     // The session goes there before the reader is made around it: the
     // reader sets itself up for the page it starts on (it is that page
@@ -140,14 +248,7 @@ pub fn run(args: Args) -> Result<(), Error> {
             return Err("that chapter does not have so many pages".into());
         }
     }
-    let mut reader = Reader::new(session, fonts, preferences, 1.0);
-    reader.set_fallback_title(book::title_of(&args.book));
-
-    reader.follow_session();
-    // A panel that was pinned open is there again.
-    if state.sidebar_open && state.sidebar_pinned == Some(true) && args.render.is_none() {
-        reader.execute(command::Command::Sidebar);
-    }
+    let mut reader = shell.reader(session, &file, preferences, 1.0);
 
     if let Some(output) = &args.render {
         let mut pixels = vec![0u32; size.0 as usize * size.1 as usize];
@@ -158,26 +259,10 @@ pub fn run(args: Args) -> Result<(), Error> {
         return Ok(());
     }
 
-    window::run(reader, |reader| {
-        // What is this window's own goes into the file as it is now:
-        // another reader may have written to it since this one read it.
-        let saved = store.as_ref().map(|store| {
-            store.update(|state| {
-                state.books.insert(key.clone(), reader.session().locator());
-                state.font_px = Some(reader.preferences().font_px);
-                state.theme = Some(reader.preferences().theme_name().to_owned());
-                state.pages = Some(reader.preferences().pages.name().to_owned());
-                state.zoom = Some(reader.preferences().zoom.name());
-                state.trim = Some(reader.preferences().trim);
-                state.cover = Some(reader.preferences().cover);
-                state.wide = Some(reader.preferences().wide);
-                state.sidebar_width = Some(reader.preferences().sidebar_width);
-                state.sidebar_pinned = Some(reader.preferences().sidebar_pinned);
-                state.sidebar_open = reader.sidebar_docked();
-            })
-        });
-        if let Some(Err(error)) = saved {
-            eprintln!("cogitata: could not save reading position: {error}");
-        }
-    })
+    shell.remember(&file, &reader);
+    // A panel that was pinned open is there again.
+    if state.sidebar_open && state.sidebar_pinned == Some(true) {
+        reader.execute(command::Command::Sidebar);
+    }
+    window::run(reader, shell)
 }

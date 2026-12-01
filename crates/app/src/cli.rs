@@ -34,6 +34,7 @@ cogitata - a fast, small reader for EPUB and FB2 books, in the terminal
 
 USAGE:
     cogitata [OPTIONS] <BOOK>          (.epub, .fb2, .fb2.zip or .fbz)
+    cogitata [OPTIONS]                 the book read last
 
 OPTIONS:
     --theme <NAME>       terminal (its own colours, the default), light, sepia
@@ -83,6 +84,7 @@ cogitata - a fast, small reader for EPUB, FB2, PDF and DjVu books
 
 USAGE:
     cogitata [OPTIONS] <BOOK>          (.epub, .fb2, .fb2.zip, .fbz, .pdf or .djvu)
+    cogitata [OPTIONS]                 the book read last
 
     A PDF or DjVu book is shown as its pages, drawn by the reader itself.
     With --text a PDF's text is laid out like any other book instead.
@@ -123,6 +125,7 @@ KEYS:
     A                           highlights list   Del                           remove highlight
     V                           view menu         Home, End                     start / end of the book
     G                           go to, in percent Shift+Backspace               forward, after going back
+    O                           open a book       right mouse button            menu for what is under it
     Q                           quit
 
 PDF AND DJVU PAGES:
@@ -156,7 +159,8 @@ FILES:
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Args {
-    pub book: PathBuf,
+    /// The book to open; without one, the book read last is opened.
+    pub book: Option<PathBuf>,
     pub font_px: Option<f32>,
     pub theme: Option<String>,
     pub pages: Option<String>,
@@ -259,7 +263,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Parsed, Stri
     if args.terminal && args.window {
         return Err("--tui and --gui cannot both be asked for".into());
     }
-    args.book = book.ok_or("no book given")?;
+    args.book = book;
     Ok(Parsed::Run(args))
 }
 
@@ -279,7 +283,7 @@ mod tests {
         .unwrap() else {
             panic!("expected a run")
         };
-        assert_eq!(args.book, PathBuf::from("book.epub"));
+        assert_eq!(args.book, Some(PathBuf::from("book.epub")));
         assert_eq!(args.font_px, Some(21.5));
         assert_eq!(args.theme.as_deref(), Some("dark"));
         assert_eq!(args.pages.as_deref(), Some("2"));
@@ -291,6 +295,11 @@ mod tests {
             panic!("expected a run")
         };
         assert!(args.terminal && args.no_mouse && !args.window);
+        // Without a book: the one read last, which is found out later.
+        assert_eq!(
+            parse_str("--theme dark"),
+            Ok(Parsed::Run(Args { theme: Some("dark".into()), ..Args::default() }))
+        );
         assert!(usage().contains("cogitata [OPTIONS] <BOOK>"));
     }
 
@@ -299,7 +308,6 @@ mod tests {
         assert_eq!(parse_str("--help book.epub"), Ok(Parsed::Help));
         assert_eq!(parse_str("-V"), Ok(Parsed::Version));
         for bad in [
-            "",
             "a.epub b.epub",
             "--bogus a.epub",
             "--tui --gui a.epub",

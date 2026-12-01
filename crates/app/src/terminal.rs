@@ -15,20 +15,22 @@ use crate::store::{book_key, Store, TerminalState};
 use crate::Error;
 
 pub fn run(args: Args) -> Result<(), Error> {
-    if matches!(book::format(&args.book), Format::Pdf | Format::Djvu) {
+    let store = Store::standard();
+    let mut state = store.as_ref().map(Store::load).unwrap_or_default();
+    // Without a book named: the one read last, of those read here.
+    let path = crate::book_to_open(&args, &state, |path| book::format(path).is_text())?;
+    if matches!(book::format(&path), Format::Pdf | Format::Djvu) {
         let window = if cfg!(feature = "gui") { " (without --tui)" } else { "" };
         return Err(format!(
             "{}: the terminal reads EPUB and FB2; PDF and DjVu are pages to look at, and open in the window{window}",
-            args.book.display()
+            path.display()
         )
         .into());
     }
-    let book = book::open_text(&args.book).map_err(|e| format!("{}: {e}", args.book.display()))?;
+    let book = book::open_text(&path).map_err(|e| format!("{}: {e}", path.display()))?;
 
-    let store = Store::standard();
-    let mut state = store.as_ref().map(Store::load).unwrap_or_default();
     // The same key as the window's: one place in the book, one set of marks.
-    let key = book_key(&args.book);
+    let key = book_key(&path);
     let saved = state.terminal.take().unwrap_or_default();
 
     let theme = match &args.theme {
@@ -68,7 +70,11 @@ pub fn run(args: Args) -> Result<(), Error> {
         Terminal::enter(!args.no_mouse).map_err(|e| format!("this needs a terminal to read in ({e})"))?;
     let size = terminal.size().unwrap_or(size);
     let mut reader = Reader::new(session, preferences, size);
-    reader.set_fallback_title(book::title_of(&args.book));
+    reader.set_fallback_title(book::title_of(&path));
+    let title = match reader.session().metadata().title.trim() {
+        "" => book::title_of(&path),
+        title => title.to_owned(),
+    };
 
     // Where the book was left, now that the pages are the right size;
     // a place given on the command line comes before it.
@@ -107,6 +113,9 @@ pub fn run(args: Args) -> Result<(), Error> {
     };
     let saved = store.as_ref().map(|store| {
         store.update(|state| {
+            // (It is the book read last, for the list of them and for
+            // a start without a book named.)
+            state.remember(&key, &title, crate::store::now());
             state.books.insert(key, reader.session().locator());
             state.terminal = Some(terminal);
         })

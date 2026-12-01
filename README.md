@@ -36,6 +36,15 @@ cargo build --release -p cogitata --no-default-features --features gui   # the w
 cargo build --release -p cogitata --no-default-features --features tui   # the terminal only (0.9 MB)
 ```
 
+`cogitata` without a book opens the one read last. Another book is opened from inside the
+window with O: a screen lists the books read before (the latest first, with where each
+file is and how long ago it was read) and, under "Browse folders", the folders of the
+disk with the books in them. Up and Down move, Enter (or a click) opens, Backspace goes
+up a folder, Esc returns to the book. A file dropped on the window is opened too (where
+the window system passes drops on: under X11). The new book is shown as the last one
+was: the same text size, colours and pages, the side panel beside it if it was there.
+The place in the book left behind is kept first.
+
 `cogitata --help` lists all options, keys and files. The essentials:
 
 | Key | Action |
@@ -47,6 +56,7 @@ cargo build --release -p cogitata --no-default-features --features tui   # the t
 | Shift+B | sidebar: bookmarks |
 | A | sidebar: highlights and notes |
 | Tab | open the sidebar / next tab; Del removes the selected bookmark or highlight |
+| O | open another book: those read before, or one from a folder |
 | B | bookmark the page, or remove its bookmark |
 | Backspace; Shift+Backspace | back from a followed link or a jump; forward again. The "back" and "forward" buttons of a mouse do the same |
 | G number Enter | go to a place in the book, in percent |

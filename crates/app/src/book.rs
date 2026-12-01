@@ -18,21 +18,48 @@ pub enum Format {
     Djvu,
 }
 
+/// The endings of the names of the files that are books.
+const ENDINGS: [(&str, Format); 7] = [
+    (".fb2", Format::Fb2),
+    (".fb2.zip", Format::Fb2),
+    (".fbz", Format::Fb2),
+    (".djvu", Format::Djvu),
+    (".djv", Format::Djvu),
+    (".pdf", Format::Pdf),
+    (".epub", Format::Epub),
+];
+
+/// The format a file's name says it has, if it says one.
+pub fn named_format(path: &Path) -> Option<Format> {
+    let name = path.file_name()?.to_string_lossy().to_lowercase();
+    ENDINGS.iter().find(|(ending, _)| name.ends_with(ending)).map(|&(_, format)| format)
+}
+
 /// The format of a file, by its name. What is not known by name is
 /// taken for an EPUB, and opening it says if it is not.
 pub fn format(path: &Path) -> Format {
-    let name = path.file_name().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let ends = |endings: &[&str]| endings.iter().any(|ending| name.ends_with(ending));
     if path.is_dir() {
-        Format::Epub
-    } else if ends(&[".fb2", ".fb2.zip", ".fbz"]) {
-        Format::Fb2
-    } else if ends(&[".djvu", ".djv"]) {
-        Format::Djvu
-    } else if ends(&[".pdf"]) {
-        Format::Pdf
-    } else {
-        Format::Epub
+        return Format::Epub;
+    }
+    named_format(path).unwrap_or(Format::Epub)
+}
+
+impl Format {
+    /// What the format is called, in a few letters.
+    #[cfg(feature = "gui")]
+    pub fn label(self) -> &'static str {
+        match self {
+            Format::Epub => "EPUB",
+            Format::Fb2 => "FB2",
+            Format::Pdf => "PDF",
+            Format::Djvu => "DjVu",
+        }
+    }
+
+    /// Whether the terminal reader shows it: the formats made of text.
+    #[cfg(feature = "tui")]
+    pub fn is_text(self) -> bool {
+        matches!(self, Format::Epub | Format::Fb2)
     }
 }
 
@@ -65,6 +92,8 @@ mod tests {
         assert_eq!(format(Path::new("a.PDF")), Format::Pdf);
         assert_eq!(format(Path::new("a.epub")), Format::Epub);
         assert_eq!(format(Path::new("unnamed")), Format::Epub);
+        assert_eq!((named_format(Path::new("unnamed")), named_format(Path::new("notes.txt"))), (None, None));
+        assert_eq!(named_format(Path::new("/b/x.Epub")), Some(Format::Epub));
         assert_eq!(title_of(Path::new("/b/Hume_David-An_Enquiry.epub")), "Hume David An Enquiry");
     }
 }

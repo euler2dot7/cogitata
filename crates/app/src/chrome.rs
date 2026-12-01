@@ -15,7 +15,7 @@ const UI_ITALIC: FontKey = FontKey { family: Family::Sans, bold: false, italic: 
 /// Sizes in logical pixels; multiplied by the display scale when drawn.
 const STATUS_PX: f32 = 13.0;
 const ROW_PX: f32 = 15.0;
-const PANEL_PADDING: f32 = 28.0;
+pub const PANEL_PADDING: f32 = 28.0;
 const HELP_ROW_HEIGHT: f32 = 26.0;
 const HELP_MAX_WIDTH: f32 = 980.0;
 /// The help screen uses two columns from this panel width up.
@@ -188,7 +188,10 @@ pub fn draw_sheet(
 
 /// Clear the view and draw a panel's heading with a rule under it.
 /// Returns the panel's left edge, its width and the y of the rule.
-fn draw_panel_heading(
+/// The heading of a screen that has the whole window, with a rule under
+/// it. Returns the column the screen has (left edge, width) and where
+/// the rule is.
+pub fn draw_panel_heading(
     canvas: &mut Canvas<'_>,
     fonts: &dyn FontBackend,
     theme: &Theme,

@@ -6,6 +6,7 @@
 //! [`Canvas`]; it never talks to the window system, so it also drives the
 //! headless `--render` mode and can be tested without a display.
 
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -20,8 +21,10 @@ use crate::chrome::{surface, UI_FONT};
 use crate::clipboard::{self, Clipboard, SystemClipboard};
 use crate::command::{Command, HELP};
 use crate::icons::{fill_shape, in_ribbon, in_rounded_rect};
+use crate::library::{Library, Nowhere};
 use crate::menu::{Menu, MenuHit, MenuItem};
 use crate::notes::{NoteBox, NotePage, NoteText};
+use crate::opener::Opener;
 use crate::paged::{Paged, Stretch};
 use crate::pageview::{Arrangement, PageView, Zoom};
 use crate::progress::{Mark, ProgressLine};
@@ -99,6 +102,9 @@ pub enum Effect {
     None,
     Redraw,
     ToggleFullscreen,
+    /// Another book is to be opened in place of this one: the one
+    /// [`Reader::take_wanted`] names.
+    Open,
     Quit,
 }
 
@@ -197,6 +203,14 @@ pub struct Reader {
     editor: Option<NoteEditor>,
     /// The help screen, when open: the first row shown.
     help: Option<usize>,
+    /// The screen a book is opened from, when open.
+    opener: Option<Opener>,
+    /// Where books are found for that screen.
+    library: Box<dyn Library>,
+    /// The file of the book being read, if it is known.
+    file: Option<PathBuf>,
+    /// The book to be opened in place of this one.
+    wanted: Option<PathBuf>,
     /// The highlight whose note card is shown.
     focused: Option<AnnotationId>,
     /// Colour given to new highlights: the last one the user chose.
@@ -332,6 +346,10 @@ impl Reader {
             bar: TopBar::default(),
             editor: None,
             help: None,
+            opener: None,
+            library: Box::new(Nowhere),
+            file: None,
+            wanted: None,
             focused: None,
             color: HighlightColor::default(),
             press: None,
@@ -377,8 +395,45 @@ impl Reader {
         self.fallback_title = title;
     }
 
+    /// Where the books that can be opened from here are found.
+    pub fn set_library(&mut self, library: Box<dyn Library>) {
+        self.library = library;
+    }
+
+    /// The file the book was opened from.
+    pub fn set_file(&mut self, file: &Path) {
+        self.file = Some(file.to_owned());
+    }
+
+    /// The book that was asked for in place of this one, once.
+    pub fn take_wanted(&mut self) -> Option<PathBuf> {
+        self.wanted.take()
+    }
+
+    /// A file was dropped on the window: it is the book to open.
+    pub fn dropped(&mut self, file: PathBuf) -> Effect {
+        self.wanted = Some(file);
+        Effect::Open
+    }
+
+    /// Say something in the status line until the next input: what the
+    /// window has to report (a book that could not be opened).
+    pub fn notify(&mut self, message: String) {
+        self.opener = None;
+        self.notice = Some(message);
+    }
+
+    /// The display scale and the window's size, in pixels.
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    pub fn window_size(&self) -> (u32, u32) {
+        self.window
+    }
+
     /// What the book is called.
-    fn title(&self) -> String {
+    pub fn title(&self) -> String {
         let own = self.session.metadata().title.trim();
         match (own.is_empty(), self.fallback_title.is_empty()) {
             (false, _) => own.to_owned(),
@@ -423,7 +478,7 @@ impl Reader {
     /// How much of the window's left belongs to the docked panel for
     /// the pointer: none of it while the help has the whole window.
     fn panel_reach(&self) -> f32 {
-        if self.help.is_some() {
+        if self.help.is_some() || self.opener.is_some() {
             0.0
         } else {
             self.dock()
@@ -551,7 +606,8 @@ impl Reader {
             item("Light", "C", theme == 0, Command::SetTheme(0), true),
             item("Sepia", "C", theme == 1, Command::SetTheme(1), false),
             item("Dark", "C", theme == 2, Command::SetTheme(2), false),
-            item("Full screen", "F", false, Command::Fullscreen, true),
+            item("Open a book", "O", false, Command::Open, true),
+            item("Full screen", "F", false, Command::Fullscreen, false),
             item("Keys and mouse", "?", false, Command::Help, false),
         ]);
         // The bar is shown and stays while its menu is open.
@@ -875,6 +931,7 @@ impl Reader {
             item("Contents", "T", Command::Contents, true),
             item("Search", "/", Command::Search, false),
             item(go_to, "G", Command::GoToPage, false),
+            item("Open a book", "O", Command::Open, false),
             item("View and more", "V", Command::ViewMenu, false),
         ]);
         self.bar.hide();
@@ -1022,11 +1079,9 @@ impl Reader {
         self.notice = None;
         // The arrows to the sides turn pages, except in a list, which
         // has its own use for them.
-        let in_list = self.drawer.is_some()
-            && !(self.entry.is_some()
-                || self.editor.is_some()
-                || self.help.is_some()
-                || self.note_page.is_some());
+        let over =
+            self.entry.is_some() || self.editor.is_some() || self.help.is_some() || self.note_page.is_some();
+        let in_list = self.opener.is_some() || (self.drawer.is_some() && !over);
         let command = match command {
             Command::Right if !in_list => Command::PageDown,
             Command::Left if !in_list => Command::PageUp,
@@ -1037,6 +1092,9 @@ impl Reader {
         }
         if self.editor.is_some() {
             return self.execute_in_editor(command);
+        }
+        if self.opener.is_some() {
+            return self.execute_in_opener(command);
         }
         if self.help.is_some() {
             return self.execute_in_help(command);
@@ -1192,6 +1250,10 @@ impl Reader {
                 self.copy(text);
             }
             Command::Help => self.help = Some(0),
+            Command::Open => {
+                self.menu = None;
+                self.opener = Some(Opener::new(&*self.library, self.file.as_deref()));
+            }
             Command::Fullscreen => return Effect::ToggleFullscreen,
             Command::Quit => return Effect::Quit,
             Command::Cancel => {
@@ -1422,6 +1484,52 @@ impl Reader {
             _ => return Effect::None,
         }
         Effect::Redraw
+    }
+
+    /// The screen a book is opened from: the keys move in its list, go
+    /// into folders and out of them, and choose a book.
+    fn execute_in_opener(&mut self, command: Command) -> Effect {
+        let Some(opener) = &mut self.opener else {
+            return Effect::None;
+        };
+        let page = opener.page_len() as isize;
+        match command {
+            Command::LineDown => opener.move_by(1),
+            Command::LineUp => opener.move_by(-1),
+            Command::PageDown => opener.move_by(page),
+            Command::PageUp => opener.move_by(-page),
+            Command::First => opener.select(0),
+            Command::Last => opener.select(usize::MAX),
+            Command::Confirm | Command::Right => return self.enter_opener(),
+            // Out of a folder; out of the list, back to the book.
+            Command::Back | Command::Left => {
+                if !opener.leave(&*self.library) {
+                    self.opener = None;
+                }
+            }
+            Command::Cancel | Command::Open => self.opener = None,
+            Command::NextTheme => self.next_theme(),
+            Command::Fullscreen => return Effect::ToggleFullscreen,
+            Command::Quit => return Effect::Quit,
+            _ => return Effect::None,
+        }
+        Effect::Redraw
+    }
+
+    /// Go where the selected row of that screen leads: into a folder,
+    /// or to a book, which the window is then asked to open.
+    fn enter_opener(&mut self) -> Effect {
+        let Some(opener) = &mut self.opener else {
+            return Effect::None;
+        };
+        match opener.enter(&*self.library) {
+            Some(book) => {
+                self.opener = None;
+                self.wanted = Some(book);
+                Effect::Open
+            }
+            None => Effect::Redraw,
+        }
     }
 
     /// The help screen scrolls; any other key closes it.
@@ -1700,7 +1808,7 @@ impl Reader {
 
     /// The x of the side panel's right edge, if the panel is open.
     fn sidebar_edge(&self) -> Option<f32> {
-        if self.help.is_some() || self.editor.is_some() {
+        if self.help.is_some() || self.editor.is_some() || self.opener.is_some() {
             return None;
         }
         let open = self.drawer.as_ref().or(self.docked.as_ref())?;
@@ -1719,8 +1827,9 @@ impl Reader {
             self.resizing = true;
             return Effect::None;
         }
-        let dock = self.dock();
-        self.press_in_dock = x < self.panel_reach();
+        // (While a screen has the whole window, none of it is the panel's.)
+        let dock = self.panel_reach();
+        self.press_in_dock = x < dock;
         if self.press_in_dock {
             return Effect::None;
         }
@@ -1739,7 +1848,7 @@ impl Reader {
         if self.press_in_dock {
             return Effect::None;
         }
-        self.drag_page(x - self.dock(), y)
+        self.drag_page(x - self.panel_reach(), y)
     }
 
     /// Primary button released.
@@ -1750,7 +1859,7 @@ impl Reader {
         if std::mem::take(&mut self.press_in_dock) {
             return self.click_in_dock(x, y);
         }
-        self.release_page(x - self.dock(), y)
+        self.release_page(x - self.panel_reach(), y)
     }
 
     /// A click on the docked panel: a tab, a row to go to, the pin.
@@ -1779,8 +1888,8 @@ impl Reader {
     /// Pointer moved, no button held.
     pub fn hover(&mut self, x: f32, y: f32) -> Effect {
         self.pointer = (x, y);
-        let dock = self.dock();
-        let over_panel = x < self.panel_reach();
+        let dock = self.panel_reach();
+        let over_panel = x < dock;
         let panel = self
             .docked
             .as_mut()
@@ -1796,7 +1905,7 @@ impl Reader {
 
     /// Whether the pointer is over something clickable.
     pub fn is_clickable(&self, x: f32, y: f32) -> bool {
-        let dock = self.dock();
+        let dock = self.panel_reach();
         match &self.docked {
             Some(drawer) if x < self.panel_reach() => {
                 matches!(drawer.sidebar.hit(x, y), Hit::Tab(_) | Hit::Row(_) | Hit::Fold(_) | Hit::Pin)
@@ -2159,6 +2268,16 @@ impl Reader {
         if self.editor.is_some() {
             return Effect::None;
         }
+        if let Some(opener) = &mut self.opener {
+            // A click on a row goes where it leads.
+            return match opener.hit(x, y) {
+                Some(row) => {
+                    opener.select(row);
+                    self.enter_opener()
+                }
+                None => Effect::None,
+            };
+        }
         if self.help.take().is_some() || self.note_page.take().is_some() {
             return Effect::Redraw;
         }
@@ -2279,6 +2398,13 @@ impl Reader {
             return if rows != 0.0 { Effect::Redraw } else { Effect::None };
         }
 
+        if let Some(opener) = &mut self.opener {
+            let rows = wheel.pending.trunc();
+            wheel.pending -= rows;
+            opener.scroll_by((rows * WHEEL_LINES) as isize);
+            return if rows != 0.0 { Effect::Redraw } else { Effect::None };
+        }
+
         // A note in its box by the pointer moves, not the page under it.
         let (x, y) = (self.pointer.0 - reach, self.pointer.1);
         if let Some(note) = self.note_box.as_mut().filter(|note| note.holds(x, y)) {
@@ -2358,6 +2484,9 @@ impl Reader {
         if let Some(note) = self.note_box.as_ref().filter(|note| note.covers(x, y)) {
             return note.note_at(&self.session, x, y).is_some();
         }
+        if let Some(opener) = &self.opener {
+            return opener.hit(x, y).is_some();
+        }
         if self.editor.is_some() || self.help.is_some() {
             return false;
         }
@@ -2380,6 +2509,9 @@ impl Reader {
     /// when something visibly changed, so moving the mouse over the page
     /// costs nothing.
     fn hover_page(&mut self, x: f32, y: f32) -> Effect {
+        if let Some(opener) = &mut self.opener {
+            return if opener.hover(x, y) { Effect::Redraw } else { Effect::None };
+        }
         if self.editor.is_some() || self.help.is_some() || self.note_page.is_some() {
             return Effect::None;
         }
@@ -2423,7 +2555,8 @@ impl Reader {
         // The page number in the corner going away; a button's name
         // coming up - on the bar, which is not there under the panel or
         // the help.
-        let naming = if self.drawer.is_some() || self.help.is_some() { None } else { self.bar.tooltip_due() };
+        let covered = self.drawer.is_some() || self.help.is_some() || self.opener.is_some();
+        let naming = if covered { None } else { self.bar.tooltip_due() };
         // And the text moving on under a selection held at an edge.
         let moving = self.edge.map(|edge| edge.due);
         // And the note of a reference the pointer rests on, coming up.
@@ -2464,7 +2597,11 @@ impl Reader {
 
     /// Whether the sidebar, the help screen or the note editor is over the page.
     fn covered(&self) -> bool {
-        self.drawer.is_some() || self.editor.is_some() || self.help.is_some() || self.note_page.is_some()
+        self.drawer.is_some()
+            || self.editor.is_some()
+            || self.help.is_some()
+            || self.note_page.is_some()
+            || self.opener.is_some()
     }
 
     /// How much of a view `width` pixels wide is empty to the left and
@@ -2492,8 +2629,8 @@ impl Reader {
     // ----- Painting --------------------------------------------------------
 
     pub fn paint(&mut self, canvas: &mut Canvas<'_>) {
-        let dock = self.dock();
-        if dock <= 0.0 || self.help.is_some() {
+        let dock = self.panel_reach();
+        if dock <= 0.0 {
             return self.paint_page(canvas);
         }
         // The page is drawn into a buffer of its own size and set to
@@ -2521,6 +2658,10 @@ impl Reader {
         // standing, to be woken up for again and again.
         if self.indicator.1.is_some_and(|until| Instant::now() >= until) {
             self.indicator.1 = None;
+        }
+        if let Some(opener) = &mut self.opener {
+            opener.draw(canvas, &*fonts, &theme, self.scale);
+            return;
         }
         if let Some(scroll) = &mut self.help {
             draw_help(canvas, &*fonts, &theme, self.scale, HELP, scroll);
@@ -3676,6 +3817,84 @@ mod tests {
             self.0.borrow_mut().push((selection, text.to_owned()));
             true
         }
+    }
+
+    #[test]
+    fn a_book_is_chosen_from_those_read_before_or_from_a_folder_or_dropped_on_the_window() {
+        use crate::opener::tests::{read_before, Shelves};
+        use crate::opener::Aim;
+        let library = || Shelves {
+            recent: vec![
+                read_before("/home/me/books/a.epub", "Being read", 10, false),
+                read_before("/home/me/books/b.pdf", "Read before", 3_600, false),
+                read_before("/mnt/gone.fb2", "Gone", 86_400, true),
+            ],
+        };
+        // With the panel beside the page: the screen has the whole window.
+        let mut reader = reader(320.0, true);
+        reader.set_library(Box::new(library()));
+        reader.set_file(Path::new("/home/me/books/a.epub"));
+        reader.execute(Command::Contents);
+        assert!(reader.sidebar_docked());
+        assert_eq!(reader.execute(Command::Open), Effect::Redraw);
+        paint(&mut reader);
+        let titles = |reader: &Reader| -> Vec<String> {
+            reader.opener.as_ref().unwrap().listing().rows.iter().map(|row| row.title.clone()).collect()
+        };
+        assert_eq!(titles(&reader), ["Browse folders", "Read before", "Gone"]);
+        // Enter opens the book read before this one: the window is asked to.
+        assert_eq!(reader.execute(Command::Confirm), Effect::Open);
+        assert_eq!(reader.take_wanted(), Some(PathBuf::from("/home/me/books/b.pdf")));
+        assert!(reader.opener.is_none() && reader.take_wanted().is_none());
+        // A book whose file is gone is not opened.
+        reader.execute(Command::Open);
+        reader.execute(Command::Last);
+        assert_eq!(reader.execute(Command::Confirm), Effect::Redraw);
+        assert!(reader.opener.is_some() && reader.take_wanted().is_none());
+        // Into the folders with the keys, and out again; the page under
+        // the screen does not move meanwhile.
+        reader.execute(Command::First);
+        reader.execute(Command::Right);
+        assert_eq!(titles(&reader), ["Recent books", "Up", "old", "a.epub", "b.pdf"]);
+        reader.execute(Command::Right);
+        assert_eq!(titles(&reader), ["Recent books", "Up", "c.djvu"]);
+        reader.execute(Command::Left);
+        assert_eq!(reader.opener.as_ref().unwrap().selected(), 2, "the folder come out of");
+        reader.execute(Command::Last);
+        assert_eq!(reader.opener.as_ref().unwrap().selected(), 4);
+        assert_eq!(page(&reader), 0);
+        // A click on a row, anywhere in the window, panel or not.
+        paint(&mut reader);
+        let opener = reader.opener.as_ref().unwrap();
+        let mut points = (0..WINDOW.1).step_by(2).map(|y| (WINDOW.0 as f32 / 2.0, y as f32));
+        let (x, y) = points
+            .find(|&(x, y)| opener.hit(x, y).is_some_and(|row| opener.listing().rows[row].title == "a.epub"))
+            .unwrap();
+        assert!(reader.is_clickable(x, y) && !reader.is_clickable(x, 4.0));
+        reader.hover(x, y);
+        reader.press(x, y);
+        assert_eq!(reader.release(x, y), Effect::Open);
+        assert_eq!(reader.take_wanted(), Some(PathBuf::from("/home/me/books/a.epub")));
+        // The wheel moves the list; Esc and "back" out of the recent
+        // books return to the page.
+        reader.execute(Command::Open);
+        assert_eq!(reader.wheel(1.0, Instant::now()), Effect::Redraw);
+        assert_eq!(page(&reader), 0);
+        reader.execute(Command::Back);
+        assert!(reader.opener.is_none());
+        reader.execute(Command::Open);
+        assert_eq!(
+            reader.opener.as_ref().unwrap().listing().rows[0].aim,
+            Aim::Folder("/home/me/books".into())
+        );
+        reader.execute(Command::Cancel);
+        assert!(reader.opener.is_none() && reader.sidebar_docked());
+        // A file dropped on the window is asked for like any other; if
+        // it cannot be opened, that is said and the book stays.
+        assert_eq!(reader.dropped("/tmp/x.pdf".into()), Effect::Open);
+        assert_eq!(reader.take_wanted(), Some(PathBuf::from("/tmp/x.pdf")));
+        reader.notify("/tmp/x.pdf: not a PDF".into());
+        assert_eq!(reader.notice.as_deref(), Some("/tmp/x.pdf: not a PDF"));
     }
 
     /// Click the item of the open menu that says `label`.

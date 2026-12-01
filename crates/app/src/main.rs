@@ -21,9 +21,13 @@ mod gui;
 #[cfg(feature = "gui")]
 mod icons;
 #[cfg(feature = "gui")]
+mod library;
+#[cfg(feature = "gui")]
 mod menu;
 #[cfg(feature = "gui")]
 mod notes;
+#[cfg(feature = "gui")]
+mod opener;
 #[cfg(feature = "gui")]
 mod paged;
 #[cfg(feature = "gui")]
@@ -103,6 +107,17 @@ fn run(args: Args) -> Result<(), Error> {
         return Err("this cogitata was built for the terminal only: it has no window".into());
     }
     terminal::run(args)
+}
+
+/// The book to open: the one named on the command line, or else the
+/// one read last that this front end can show.
+fn book_to_open(
+    args: &Args,
+    state: &store::State,
+    suits: impl Fn(&std::path::Path) -> bool,
+) -> Result<std::path::PathBuf, Error> {
+    let last = || state.last_book(suits);
+    args.book.clone().or_else(last).ok_or_else(|| "no book given, and none was read before".into())
 }
 
 /// A book's highlights, notes and bookmarks, from where they are kept.

@@ -37,6 +37,20 @@ pub struct State {
     pub terminal: Option<TerminalState>,
     /// Reading position by book (canonical file path).
     pub books: BTreeMap<String, Locator>,
+    /// The books opened last, the latest first.
+    pub recent: Vec<RecentBook>,
+}
+
+/// How many books the list of those opened last holds.
+const RECENT_LIMIT: usize = 30;
+
+/// A book that was opened: where its file is, what it is called, and
+/// when it was last opened (seconds since 1970).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentBook {
+    pub path: String,
+    pub title: String,
+    pub opened: u64,
 }
 
 /// The terminal reader's own settings.
@@ -52,6 +66,22 @@ pub struct TerminalState {
 }
 
 impl State {
+    /// A book was opened now: it becomes the first of the recent ones.
+    pub fn remember(&mut self, path: &str, title: &str, now: u64) {
+        self.recent.retain(|book| book.path != path);
+        // (What cannot be written on one line of the file is tidied.)
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        self.recent.insert(0, RecentBook { path: path.to_owned(), title, opened: now });
+        self.recent.truncate(RECENT_LIMIT);
+    }
+
+    /// The book opened last whose file is still there and which `suits`
+    /// (the terminal does not show every format).
+    pub fn last_book(&self, suits: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+        let files = self.recent.iter().map(|book| PathBuf::from(&book.path));
+        files.into_iter().find(|path| suits(path) && path.exists())
+    }
+
     fn parse(text: &str) -> Self {
         let mut state = Self::default();
         for line in text.lines() {
@@ -82,10 +112,20 @@ impl State {
                         state.books.insert(path.to_owned(), locator);
                     }
                 }
+                ["recent", opened, path, title] => {
+                    if let Ok(opened) = opened.parse() {
+                        let (path, title) = (path.to_owned(), title.to_owned());
+                        state.recent.push(RecentBook { path, title, opened });
+                    }
+                }
                 // Unknown lines (from a newer version) are ignored.
                 _ => {}
             }
         }
+        // In the file they are in order; a file put together by hand
+        // may not be.
+        state.recent.sort_by_key(|book| std::cmp::Reverse(book.opened));
+        state.recent.truncate(RECENT_LIMIT);
         state
     }
 
@@ -131,8 +171,18 @@ impl State {
                 ));
             }
         }
+        for book in &self.recent {
+            if !book.path.contains(['\t', '\n']) {
+                out.push_str(&format!("recent\t{}\t{}\t{}\n", book.opened, book.path, book.title));
+            }
+        }
         out
     }
+}
+
+/// The time now, in seconds since 1970.
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
 /// Loads and saves a [`State`] file.
@@ -260,6 +310,7 @@ mod tests {
                 column: 80,
             }),
             books: BTreeMap::new(),
+            recent: Vec::new(),
         };
         let at = Locator { chapter: 3, position: Position { block: 14, inline: 2, byte: 77 } };
         state.books.insert("/books/Война и мир.epub".into(), at);
@@ -276,6 +327,25 @@ mod tests {
         assert_eq!(parsed.books.len(), 1);
         assert_eq!(parsed.books["/books/Война и мир.epub"], at);
         assert_eq!(State::parse(&text).font_px, Some(18.5));
+    }
+
+    #[test]
+    fn the_books_opened_last_are_kept_the_latest_first() {
+        let mut state = State::default();
+        state.remember("/books/a.epub", "A book", 100);
+        state.remember("/books/b.pdf", "Another\tbook\n of two lines", 200);
+        state.remember("/books/a.epub", "A book", 300);
+        let paths: Vec<&str> = state.recent.iter().map(|book| book.path.as_str()).collect();
+        assert_eq!(paths, ["/books/a.epub", "/books/b.pdf"], "one line a book, the latest first");
+        assert_eq!(state.recent[1].title, "Another book of two lines");
+        let again = State::parse(&state.serialize());
+        assert_eq!(again.recent, state.recent);
+        // No more than thirty are kept.
+        for n in 0..40 {
+            state.remember(&format!("/books/{n}.fb2"), "", 1000 + n);
+        }
+        assert_eq!((state.recent.len(), state.recent[0].path.as_str()), (30, "/books/39.fb2"));
+        assert_eq!(State::parse(&state.serialize()).recent, state.recent, "a book without a title too");
     }
 
     #[test]

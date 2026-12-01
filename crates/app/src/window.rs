@@ -3,6 +3,7 @@
 //! the only one that knows about winit and softbuffer.
 
 use std::num::NonZeroU32;
+use std::path::Path;
 use std::rc::Rc;
 
 use cogitata_render::Canvas;
@@ -35,7 +36,19 @@ struct Graphics {
     surface: Surface<Rc<Window>, Rc<Window>>,
 }
 
-struct App<F: FnMut(&Reader)> {
+/// What the window asks of the program around it: to keep what is to
+/// be kept, and to open books. The window shows a reader and does not
+/// know where readers come from.
+pub trait Host {
+    /// The reader's state is worth keeping now (on quit, on focus
+    /// loss, before another book takes this one's place).
+    fn save(&mut self, reader: &Reader);
+    /// A reader of the book in a file, to take the place of `current`,
+    /// set up as that one is; or why the book cannot be opened.
+    fn open(&mut self, file: &Path, current: &Reader) -> Result<Reader, String>;
+}
+
+struct App<H: Host> {
     reader: Reader,
     graphics: Option<Graphics>,
     modifiers: ModifiersState,
@@ -45,14 +58,12 @@ struct App<F: FnMut(&Reader)> {
     focused_at: Option<std::time::Instant>,
     /// Print how long each frame took to draw (`COGITATA_TRACE=1`).
     trace: bool,
-    /// Called when the reading state should be persisted.
-    save: F,
+    host: H,
     error: Option<Error>,
 }
 
-/// Open a window and run until the user quits. `save` is called whenever
-/// the reader's state is worth persisting (on quit and on focus loss).
-pub fn run(reader: Reader, save: impl FnMut(&Reader)) -> Result<(), Error> {
+/// Open a window and run until the user quits.
+pub fn run(reader: Reader, host: impl Host) -> Result<(), Error> {
     let event_loop = EventLoop::new()?;
     let mut app = App {
         reader,
@@ -62,14 +73,36 @@ pub fn run(reader: Reader, save: impl FnMut(&Reader)) -> Result<(), Error> {
         button_down: false,
         focused_at: None,
         trace: std::env::var_os("COGITATA_TRACE").is_some(),
-        save,
+        host,
         error: None,
     };
     event_loop.run_app(&mut app)?;
     app.error.map_or(Ok(()), Err)
 }
 
-impl<F: FnMut(&Reader)> App<F> {
+impl<H: Host> App<H> {
+    /// Another book takes the place of the one in the window; if it
+    /// cannot be opened, the one in the window stays and says why.
+    fn open(&mut self, file: &Path) {
+        // Where this one was left is kept first.
+        self.host.save(&self.reader);
+        match self.host.open(file, &self.reader) {
+            Ok(reader) => {
+                self.reader = reader;
+                if let Some(graphics) = &self.graphics {
+                    let size = graphics.window.inner_size();
+                    self.reader.resize(size.width, size.height);
+                    graphics.window.set_title(&format!("{} — cogitata", self.reader.window_title()));
+                }
+                self.reader.show_bar();
+            }
+            Err(message) => self.reader.notify(message),
+        }
+        if let Some(graphics) = &self.graphics {
+            graphics.window.request_redraw();
+        }
+    }
+
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Error> {
         let attributes = Window::default_attributes()
             .with_title(format!("{} — cogitata", self.reader.window_title()))
@@ -113,10 +146,17 @@ impl<F: FnMut(&Reader)> App<F> {
     }
 
     fn apply(&mut self, effect: Effect, event_loop: &ActiveEventLoop) {
+        if effect == Effect::Open {
+            if let Some(file) = self.reader.take_wanted() {
+                self.open(&file);
+            }
+            return;
+        }
         let Some(graphics) = &self.graphics else {
             return;
         };
         match effect {
+            Effect::Open => {}
             Effect::None => {}
             Effect::Redraw => graphics.window.request_redraw(),
             Effect::ToggleFullscreen => {
@@ -127,7 +167,7 @@ impl<F: FnMut(&Reader)> App<F> {
                 graphics.window.set_fullscreen(next);
             }
             Effect::Quit => {
-                (self.save)(&self.reader);
+                self.host.save(&self.reader);
                 event_loop.exit();
             }
         }
@@ -149,7 +189,7 @@ impl<F: FnMut(&Reader)> App<F> {
     }
 }
 
-impl<F: FnMut(&Reader)> ApplicationHandler for App<F> {
+impl<H: Host> ApplicationHandler for App<H> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.graphics.is_none() {
             if let Err(error) = self.create_window(event_loop) {
@@ -209,9 +249,10 @@ impl<F: FnMut(&Reader)> ApplicationHandler for App<F> {
                 Effect::Redraw
             }
             WindowEvent::Focused(false) => {
-                (self.save)(&self.reader);
+                self.host.save(&self.reader);
                 Effect::None
             }
+            WindowEvent::DroppedFile(file) => self.reader.dropped(file),
             WindowEvent::Focused(true) => {
                 self.focused_at = Some(std::time::Instant::now());
                 Effect::None

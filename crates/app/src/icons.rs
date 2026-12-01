@@ -24,6 +24,14 @@ pub enum Icon {
     More,
     /// A pin, pushed in (solid) or not.
     Pin { solid: bool },
+    /// A folder.
+    Folder,
+    /// A sheet with lines on it: a book's file.
+    Page,
+    /// An arrow up: the folder this one is in.
+    Up,
+    /// An arrow to the left: back to a list.
+    Back,
 }
 
 /// Paint the shape `inside` in the box at (`x`, `y`) of `width` x `height`
@@ -99,6 +107,24 @@ pub fn draw_icon(canvas: &mut Canvas<'_>, icon: Icon, (cx, cy): (f32, f32), scal
                 let head = (x - 10.0).hypot(y - 7.6);
                 let needle = (x - 10.0).abs() <= 0.7 && (11.0..=17.0).contains(&y);
                 (head <= 4.4 && (solid || head >= 3.0)) || needle
+            }
+            Icon::Folder => {
+                let tab = in_rounded_rect(x, y, (3.0, 4.5, 9.5, 9.0), 1.3);
+                tab || in_rounded_rect(x, y, (3.0, 6.6, 17.0, 15.6), 1.5)
+            }
+            Icon::Page => {
+                let sheet = in_rounded_rect(x, y, (5.2, 3.2, 14.8, 16.8), 1.6);
+                let hollow = in_rounded_rect(x, y, (6.5, 4.5, 13.5, 15.5), 0.6);
+                let line = |at: f32| (y - at).abs() <= 0.55 && (8.2..=11.8).contains(&x);
+                sheet && (!hollow || line(7.6) || line(10.0) || line(12.4))
+            }
+            // A shaft and a head, pointing up, or the same turned to the left.
+            Icon::Up | Icon::Back => {
+                let (along, across) = if icon == Icon::Up { (y, x) } else { (x, y) };
+                let shaft = (across - 10.0).abs() <= 0.75 && (6.0..=15.5).contains(&along);
+                let head = (4.5..=9.3).contains(&along) && (across - 10.0).abs() <= (along - 4.5) * 0.95;
+                let hollow = along > 6.4 && (across - 10.0).abs() <= (along - 6.4) * 0.95;
+                shaft || (head && !hollow)
             }
         }
     });
