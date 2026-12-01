@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cogitata_annotations::{AnnotationId, HighlightColor};
-use cogitata_engine::{Activation, PageMode, Session, ViewSettings};
+use cogitata_engine::{Activation, Outline, PageMode, Session, ViewSettings};
 use cogitata_fonts::FontBackend;
 use cogitata_model::{Chapter, LinkId, Locator, PageAim, Position, Target, TocEntry};
 use cogitata_render::{draw_text, Canvas, Color, Theme};
@@ -159,6 +159,9 @@ enum Entry {
 struct Drawer {
     sidebar: Sidebar,
     entries: Vec<Entry>,
+    /// For the contents: which entry of the book's table each row is
+    /// (rows under a closed branch are not there).
+    nodes: Vec<usize>,
 }
 
 /// What a line being typed at the bottom is for.
@@ -188,6 +191,8 @@ pub struct Reader {
     drawer: Option<Drawer>,
     /// The tab the sidebar opens on: the one last used.
     last_tab: Tab,
+    /// Which branches of the contents are open.
+    outline: Outline,
     bar: TopBar,
     editor: Option<NoteEditor>,
     /// The help screen, when open: the first row shown.
@@ -286,6 +291,7 @@ impl Reader {
         });
         let progress = ProgressLine::new(chapter_marks(&session));
         Self {
+            outline: Outline::new(session.toc()),
             repaint: false,
             text_search: None,
             search_status: None,
@@ -858,6 +864,18 @@ impl Reader {
 
     fn run_command(&mut self, command: Command) -> Effect {
         self.notice = None;
+        // The arrows to the sides turn pages, except in a list, which
+        // has its own use for them.
+        let in_list = self.drawer.is_some()
+            && !(self.entry.is_some()
+                || self.editor.is_some()
+                || self.help.is_some()
+                || self.note_page.is_some());
+        let command = match command {
+            Command::Right if !in_list => Command::PageDown,
+            Command::Left if !in_list => Command::PageUp,
+            other => other,
+        };
         if self.entry.is_some() {
             return self.execute_in_entry(command);
         }
@@ -1003,6 +1021,7 @@ impl Reader {
             }
             // Handled before this point.
             Command::ViewMenu | Command::SetTheme(_) | Command::Pages(_) => {}
+            Command::Right | Command::Left => {}
             Command::GoToPage => self.entry = Some((EntryKind::Place, String::new())),
             Command::Trim | Command::Cover => self.notice = Some("That is for PDF pages".into()),
             Command::Search => self.entry = Some((EntryKind::Search, String::new())),
@@ -1053,16 +1072,35 @@ impl Reader {
         let here = self.session.locator();
         let mut rows = Vec::new();
         let mut entries = Vec::new();
+        let mut nodes = Vec::new();
         let mut nearest = None;
         match tab {
             Tab::Contents => {
-                TocEntry::walk(self.session.toc(), &mut |depth, entry| {
+                let reading = self.session.current_toc_index();
+                // Coming up, the panel shows where the reader is; while
+                // it stays, branches are as the reader left them.
+                if let (Some(reading), true) = (reading, self.drawer.is_none() && self.docked.is_none()) {
+                    self.outline.reveal(reading);
+                }
+                let mut all = Vec::with_capacity(self.outline.len());
+                TocEntry::walk(self.session.toc(), &mut |_, entry| all.push(entry));
+                for node in self.outline.visible() {
+                    let Some(entry) = all.get(node) else { break };
                     let detail =
                         place(entry.target.chapter, Position::default(), entry.target.anchor.as_deref());
-                    rows.push(Row { depth, title: entry.title.clone(), swatch: None, detail: Some(detail) });
+                    rows.push(Row {
+                        depth: self.outline.depth(node),
+                        title: entry.title.clone(),
+                        swatch: None,
+                        detail: Some(detail),
+                        fold: self.outline.branch(node),
+                    });
                     entries.push(Entry::Section(entry.target.clone()));
-                });
-                nearest = self.session.current_toc_index();
+                    nodes.push(node);
+                }
+                // Inside a closed branch, the branch is where the reader is.
+                let shown = reading.map(|reading| self.outline.shown_for(reading));
+                nearest = shown.and_then(|shown| nodes.iter().position(|&node| node == shown));
             }
             Tab::Bookmarks | Tab::Highlights => {
                 let bookmarks = tab == Tab::Bookmarks;
@@ -1083,7 +1121,7 @@ impl Reader {
                     };
                     let swatch = (!bookmarks).then(|| theme.highlights[annotation.color.index()]);
                     let detail = place(annotation.chapter, annotation.start, None);
-                    rows.push(Row { depth: 0, title, swatch, detail: Some(detail) });
+                    rows.push(Row { depth: 0, title, swatch, detail: Some(detail), fold: None });
                     entries.push(Entry::Annotation(annotation.id));
                 }
             }
@@ -1092,7 +1130,7 @@ impl Reader {
         let mut sidebar = Sidebar::new(tab, rows, nearest.filter(|_| tab == Tab::Contents));
         sidebar.select(selected.or(nearest).unwrap_or(0));
         self.last_tab = tab;
-        let drawer = Drawer { sidebar, entries };
+        let drawer = Drawer { sidebar, entries, nodes };
         if self.preferences.sidebar_pinned && self.can_dock() {
             // Beside the page, which gets the rest of the window.
             self.docked_at = self.session.current_toc_index();
@@ -1112,6 +1150,60 @@ impl Reader {
             self.close_sidebar();
         } else {
             self.open_drawer(tab, None);
+        }
+    }
+
+    /// The contents again after a branch was opened or closed, scrolled
+    /// as they were, with the row of an entry (or of the closed branch
+    /// it is in) selected.
+    fn refold(&mut self, entry: usize) {
+        let scroll = self.drawer.as_ref().or(self.docked.as_ref()).map(|drawer| drawer.sidebar.scroll());
+        self.open_drawer(Tab::Contents, None);
+        let shown = self.outline.shown_for(entry);
+        if let Some(drawer) = self.drawer.as_mut().or(self.docked.as_mut()) {
+            if let Some(row) = drawer.nodes.iter().position(|&node| node == shown) {
+                drawer.sidebar.select(row);
+            }
+            if let Some(scroll) = scroll {
+                drawer.sidebar.keep_scroll(scroll);
+            }
+        }
+    }
+
+    /// A click on the arrow of a row of the contents: its branch opens,
+    /// or closes.
+    fn toggle_fold(&mut self, row: usize) {
+        let open = self.drawer.as_ref().or(self.docked.as_ref());
+        let Some(&entry) = open.and_then(|drawer| drawer.nodes.get(row)) else {
+            return;
+        };
+        if self.outline.toggle(entry) {
+            self.refold(entry);
+        }
+    }
+
+    /// The arrow keys in the contents, as in any tree: to the right
+    /// opens the selected branch, and then steps into it; to the left
+    /// closes it, and from an entry inside goes up to its branch.
+    fn fold_selected(&mut self, open: bool) {
+        let Some(drawer) = &mut self.drawer else { return };
+        let Some(&entry) = drawer.nodes.get(drawer.sidebar.selected()) else {
+            return;
+        };
+        match (open, self.outline.branch(entry)) {
+            (true, Some(true)) => drawer.sidebar.move_by(1),
+            (true, Some(false)) | (false, Some(true)) => {
+                self.outline.set_open(entry, open);
+                self.refold(entry);
+            }
+            (false, _) => {
+                let above = self.outline.parent(entry);
+                if let Some(row) = above.and_then(|above| drawer.nodes.iter().position(|&node| node == above))
+                {
+                    drawer.sidebar.select(row);
+                }
+            }
+            (true, None) => {}
         }
     }
 
@@ -1319,6 +1411,11 @@ impl Reader {
             Command::LineUp => list.move_by(-1),
             Command::PageDown => list.move_by(page),
             Command::PageUp => list.move_by(-page),
+            Command::Right | Command::Left if tab == Tab::Contents && self.outline.has_branches() => {
+                self.fold_selected(command == Command::Right)
+            }
+            Command::Right => list.move_by(page),
+            Command::Left => list.move_by(-page),
             Command::First => list.select(0),
             Command::Last => list.select_last(),
             Command::Confirm => self.open_selected(),
@@ -1512,6 +1609,7 @@ impl Reader {
                 self.follow_session();
                 self.open_drawer(tab, None);
             }
+            Hit::Fold(row) => self.toggle_fold(row),
             Hit::Pin => self.toggle_pin(),
             _ => return Effect::None,
         }
@@ -1541,7 +1639,7 @@ impl Reader {
         let dock = self.dock();
         match &self.docked {
             Some(drawer) if x < self.panel_reach() => {
-                matches!(drawer.sidebar.hit(x, y), Hit::Tab(_) | Hit::Row(_) | Hit::Pin)
+                matches!(drawer.sidebar.hit(x, y), Hit::Tab(_) | Hit::Row(_) | Hit::Fold(_) | Hit::Pin)
             }
             _ => self.clickable_page(x - dock, y),
         }
@@ -1914,6 +2012,7 @@ impl Reader {
                     drawer.sidebar.select(row);
                     self.open_selected();
                 }
+                Hit::Fold(row) => self.toggle_fold(row),
                 Hit::Pin => self.toggle_pin(),
                 Hit::Background | Hit::Edge => return Effect::None,
                 Hit::Outside => self.close_sidebar(),
@@ -2106,7 +2205,9 @@ impl Reader {
             return false;
         }
         match &self.drawer {
-            Some(drawer) => matches!(drawer.sidebar.hit(x, y), Hit::Tab(_) | Hit::Row(_) | Hit::Pin),
+            Some(drawer) => {
+                matches!(drawer.sidebar.hit(x, y), Hit::Tab(_) | Hit::Row(_) | Hit::Fold(_) | Hit::Pin)
+            }
             None if self.menu.as_ref().is_some_and(|menu| matches!(menu.hit(x, y), MenuHit::Item(_))) => true,
             None if self.progress.pointed().is_some() || self.turner.aimed().is_some() => true,
             None if self.bar.contains(y) => self.bar.button_at(x, y).is_some(),
@@ -2482,6 +2583,7 @@ mod tests {
     struct Sheets {
         metadata: Metadata,
         toc: Vec<TocEntry>,
+        pages: usize,
     }
 
     impl Sheets {
@@ -2491,7 +2593,7 @@ mod tests {
                 target: Target { chapter: page, anchor: None },
                 children: Vec::new(),
             };
-            Self { metadata: Metadata::default(), toc: (0..pages).map(entry).collect() }
+            Self { metadata: Metadata::default(), toc: (0..pages).map(entry).collect(), pages }
         }
     }
 
@@ -2503,7 +2605,7 @@ mod tests {
             &self.toc
         }
         fn chapter_count(&self) -> usize {
-            self.toc.len()
+            self.pages
         }
         fn chapter(&self, _: usize) -> cogitata_model::Result<Chapter> {
             Ok(Chapter::default())
@@ -2521,7 +2623,7 @@ mod tests {
 
     impl PageSource for Sheets {
         fn page_count(&self) -> usize {
-            self.toc.len()
+            self.pages
         }
         fn page_size(&self, _: usize) -> Option<(f32, f32)> {
             Some((600.0, 800.0))
@@ -3243,6 +3345,98 @@ mod tests {
         reader.execute(Command::Confirm);
         assert!(reader.notice.as_deref().unwrap().starts_with("A place is a number"));
         assert_eq!(reader.session.locator(), middle);
+    }
+
+    /// Forty blank pages in four parts of three chapters each: an entry
+    /// for each part, and under it one for each chapter.
+    fn in_parts() -> Sheets {
+        let entry = |title: String, page, children| TocEntry {
+            title,
+            target: Target { chapter: page, anchor: None },
+            children,
+        };
+        let part = |part: usize| {
+            let chapters =
+                (0..3).map(|n| entry(format!("Chapter {part}.{n}"), part * 10 + n * 3, Vec::new()));
+            entry(format!("Part {part}"), part * 10, chapters.collect())
+        };
+        Sheets { metadata: Metadata::default(), toc: (0..4).map(part).collect(), pages: 40 }
+    }
+
+    fn rows_shown(reader: &Reader) -> Vec<usize> {
+        reader.drawer.as_ref().or(reader.docked.as_ref()).unwrap().nodes.clone()
+    }
+
+    #[test]
+    fn the_arrow_keys_open_and_close_the_parts_of_the_contents() {
+        let mut reader = reader_of(Box::new(in_parts()), Zoom::FitPage, PageMode::One, 320.0, false);
+        // Beside the page the arrows turn it.
+        reader.execute(Command::Right);
+        assert_eq!(page(&reader), 1);
+        reader.execute(Command::Left);
+        assert_eq!(page(&reader), 0);
+        reader.execute(Command::Contents);
+        assert_eq!(rows_shown(&reader).len(), 16, "short contents are shown whole");
+        let selected = |reader: &Reader| reader.drawer.as_ref().unwrap().sidebar.selected();
+        // To the left on a part closes it; on a chapter, goes up to its part.
+        reader.execute(Command::LineDown);
+        reader.execute(Command::Left);
+        assert_eq!((selected(&reader), rows_shown(&reader).len()), (0, 16));
+        reader.execute(Command::Left);
+        assert_eq!(rows_shown(&reader), [0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+        // To the right opens it, and then steps into it.
+        reader.execute(Command::Right);
+        assert_eq!((selected(&reader), rows_shown(&reader).len()), (0, 16));
+        reader.execute(Command::Right);
+        assert_eq!(selected(&reader), 1);
+        reader.execute(Command::Right);
+        assert_eq!(selected(&reader), 1, "nothing to open in a chapter");
+        // Closed parts stay closed while the panel is away, except the
+        // one the reader is in, which is opened to show the place.
+        for part in [12, 8, 0] {
+            reader.outline.set_open(part, false);
+        }
+        reader.execute(Command::Cancel);
+        reader.execute(Command::GoToPage);
+        reader.insert_text("25");
+        reader.execute(Command::Confirm);
+        reader.execute(Command::Contents);
+        assert_eq!(rows_shown(&reader), [0, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        assert_eq!(selected(&reader), 7, "page 25 is in chapter 2.1");
+        // The page is where it was: the keys moved in the list only.
+        assert_eq!(page(&reader), 24);
+    }
+
+    #[test]
+    fn a_click_on_the_arrow_of_a_part_closes_it_and_the_place_is_marked_on_the_part() {
+        let mut reader = reader_of(Box::new(in_parts()), Zoom::FitPage, PageMode::One, 320.0, true);
+        reader.execute(Command::Contents);
+        paint(&mut reader);
+        let arrow = |reader: &Reader, row: usize| {
+            let sidebar = &reader.docked.as_ref().unwrap().sidebar;
+            let mut points = (0..WINDOW.1).step_by(2).map(|y| (20.0, y as f32));
+            points.find(|&(x, y)| sidebar.hit(x, y) == Hit::Fold(row)).unwrap()
+        };
+        let (x, y) = arrow(&reader, 0);
+        assert!(reader.is_clickable(x, y));
+        click_at(&mut reader, x, y);
+        assert_eq!(rows_shown(&reader), [0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+        assert_eq!(page(&reader), 0, "the arrow goes nowhere");
+        // The reader is on page 1, in chapter 0.0, which is out of view:
+        // "you are here" is on its part.
+        paint(&mut reader);
+        let sidebar = &reader.docked.as_ref().unwrap().sidebar;
+        assert_eq!(sidebar.selected(), 0);
+        // Reading on does not open what was closed.
+        reader.execute(Command::PageDown);
+        reader.execute(Command::PageDown);
+        reader.execute(Command::PageDown);
+        reader.execute(Command::PageDown);
+        assert_eq!(rows_shown(&reader).len(), 13);
+        paint(&mut reader);
+        let (x, y) = arrow(&reader, 0);
+        click_at(&mut reader, x, y);
+        assert_eq!(rows_shown(&reader).len(), 16);
     }
 
     /// Move the pointer to a place and click there.

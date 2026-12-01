@@ -5,14 +5,16 @@
 //! (where it leads) is the caller's business. A title too long for one
 //! line takes two, so that entries which differ only at their end can be
 //! told apart; each row can say at its right where it leads (a page, a
-//! share of the book). The page beside the sidebar is dimmed while it is
-//! open.
+//! share of the book). A row that stands for a branch of a tree has a
+//! small arrow before its title, which says whether the branch is open
+//! and can be pointed at by itself. The page beside the sidebar is dimmed
+//! while it is open.
 
 use cogitata_fonts::{FontBackend, FontKey};
 use cogitata_render::{draw_text, Canvas, Color, Theme};
 
 use crate::chrome::{border, elide, surface, wrap, UI_BOLD, UI_FONT};
-use crate::icons::{draw_icon, Icon};
+use crate::icons::{draw_icon, fill_shape, Icon};
 
 /// Sizes in logical pixels.
 /// The width it has until the reader chooses another, and the
@@ -34,6 +36,10 @@ const LINE_HEIGHT: f32 = 18.0;
 /// How dark the page beside the sidebar is made (0 to 255).
 const DIM: u8 = 70;
 const INDENT_PER_LEVEL: f32 = 14.0;
+/// The room before the titles of a tree for the arrows of its branches,
+/// and the size of an arrow.
+const FOLD_WIDTH: f32 = 16.0;
+const FOLD_ARROW: f32 = 8.0;
 /// Width of the shadow the sidebar casts on the page beside it.
 const SHADOW: f32 = 14.0;
 const SHADOW_STRENGTH: f32 = 44.0;
@@ -87,6 +93,18 @@ pub struct Row {
     pub swatch: Option<Color>,
     /// Where the row leads, shown small at its right: "241", "12%".
     pub detail: Option<String>,
+    /// The row is a branch with rows below it: open (`true`) or closed.
+    pub fold: Option<bool>,
+}
+
+/// A row as it was last drawn, for hit-testing.
+#[derive(Debug, Clone, Copy)]
+struct Slot {
+    row: usize,
+    top: f32,
+    height: f32,
+    /// Where its arrow is, from and to, if it has one.
+    arrow: Option<(f32, f32)>,
 }
 
 /// What is at a point of the view.
@@ -94,6 +112,8 @@ pub struct Row {
 pub enum Hit {
     Tab(Tab),
     Row(usize),
+    /// The arrow of a row that is a branch: opens or closes it.
+    Fold(usize),
     /// The pin: keeps the sidebar open beside the page.
     Pin,
     /// Its right edge, which can be dragged to make it wider or narrower.
@@ -122,8 +142,8 @@ pub struct Sidebar {
     tabs_height: f32,
     /// Horizontal extent of each tab's click area.
     tab_spans: [(f32, f32); 3],
-    /// The rows shown: which, where each begins and how tall it is.
-    slots: Vec<(usize, f32, f32)>,
+    /// The rows shown.
+    slots: Vec<Slot>,
 }
 
 impl Sidebar {
@@ -171,6 +191,17 @@ impl Sidebar {
         self.follow_selection = false;
     }
 
+    /// How the list is scrolled, to be given to the sidebar that takes
+    /// this one's place with nearly the same rows.
+    pub fn scroll(&self) -> (usize, bool) {
+        (self.top, self.follow_selection)
+    }
+
+    pub fn keep_scroll(&mut self, (top, follow_selection): (usize, bool)) {
+        self.top = top.min(self.rows.len().saturating_sub(1));
+        self.follow_selection = follow_selection;
+    }
+
     /// The width it was last drawn with, in pixels.
     pub fn width(&self) -> f32 {
         self.width
@@ -195,17 +226,17 @@ impl Sidebar {
             let tab = Tab::ALL.into_iter().zip(self.tab_spans).find(|&(_, (from, to))| x >= from && x < to);
             return tab.map_or(Hit::Background, |(tab, _)| Hit::Tab(tab));
         }
-        let row = self.slots.iter().find(|&&(_, top, height)| y >= top && y < top + height);
-        if let Some(&(index, ..)) = row {
-            return Hit::Row(index);
+        match self.slots.iter().find(|slot| y >= slot.top && y < slot.top + slot.height) {
+            Some(slot) if slot.arrow.is_some_and(|(from, to)| x >= from && x < to) => Hit::Fold(slot.row),
+            Some(slot) => Hit::Row(slot.row),
+            None => Hit::Background,
         }
-        Hit::Background
     }
 
     /// The pointer moved. Returns whether the sidebar looks different now.
     pub fn hover(&mut self, x: f32, y: f32) -> bool {
         let hovered = match self.hit(x, y) {
-            Hit::Row(row) => Some(row),
+            Hit::Row(row) | Hit::Fold(row) => Some(row),
             _ => None,
         };
         std::mem::replace(&mut self.hovered, hovered) != hovered
@@ -322,9 +353,13 @@ impl Sidebar {
         // What a row shows, and so how tall it is.
         let rows = &self.rows;
         let current = self.current;
+        // A tree keeps room for the arrows before all its titles, so
+        // that they stand in line.
+        let gutter =
+            if rows.iter().any(|row| row.fold.is_some()) { (FOLD_WIDTH * scale).round() } else { 0.0 };
         let measure = |index: usize| {
             let row = &rows[index];
-            let mut left = padding + row.depth.min(6) as f32 * INDENT_PER_LEVEL * scale;
+            let mut left = padding + gutter + row.depth.min(6) as f32 * INDENT_PER_LEVEL * scale;
             if row.swatch.is_some() {
                 left += (row_px * 0.8).round() + row_px * 0.6;
             }
@@ -380,6 +415,22 @@ impl Sidebar {
                 let swatch_y = (y + (row_height - side) / 2.0) as i32;
                 canvas.fill_rect(swatch_x as i32, swatch_y, side as u32, side as u32, color);
             }
+            // The arrow of a branch: to the right while it is closed,
+            // down while it is open.
+            let arrow = row.fold.map(|open| {
+                let size = (FOLD_ARROW * scale).round();
+                let corner =
+                    (left - gutter + (gutter - size) / 2.0 - 2.0 * scale, y + (row_height - size) / 2.0);
+                let colour = theme.text.mix(theme.background, 110);
+                fill_shape(canvas, corner, (size, size), colour, |x, y| {
+                    let (along, across) = if open { (y, x) } else { (x, y) };
+                    let reach = size * 0.62;
+                    let from = (size - reach) / 2.0;
+                    along >= from
+                        && (across - size / 2.0).abs() <= (size / 2.0) * (1.0 - (along - from) / reach)
+                });
+                (left - gutter - 4.0 * scale, left)
+            });
             let mut baseline = y + (row_height + row_px * 0.7) / 2.0;
             if let Some(detail) = &row.detail {
                 let x = width - padding - fonts.text_width(UI_FONT, small, detail);
@@ -389,7 +440,7 @@ impl Sidebar {
                 draw_text(canvas, fonts, font, row_px, left, baseline, line, theme.text);
                 baseline += line_height;
             }
-            self.slots.push((index, y, tall));
+            self.slots.push(Slot { row: index, top: y, height: tall, arrow });
             y += tall;
         }
 
@@ -417,7 +468,7 @@ mod tests {
     use crate::chrome::tests::BlockFont;
 
     fn row(title: &str, detail: Option<&str>) -> Row {
-        Row { depth: 0, title: title.to_owned(), swatch: None, detail: detail.map(str::to_owned) }
+        Row { depth: 0, title: title.to_owned(), swatch: None, detail: detail.map(str::to_owned), fold: None }
     }
 
     fn drawn(rows: Vec<Row>, current: Option<usize>, size: (u32, u32)) -> Sidebar {
@@ -440,7 +491,7 @@ mod tests {
         assert_ne!(lines, other, "parts of one chapter can be told apart");
         let rows = vec![row("Short", Some("3")), row(&format!("{long} one"), Some("12")), row("Next", None)];
         let sidebar = drawn(rows, Some(1), (1000, 600));
-        let heights: Vec<f32> = sidebar.slots.iter().map(|slot| slot.2).collect();
+        let heights: Vec<f32> = sidebar.slots.iter().map(|slot| slot.height).collect();
         assert_eq!(heights, [30.0, 48.0, 30.0]);
         // A click on the second line of a tall row is a click on it.
         assert_eq!(sidebar.hit(50.0, 52.0 + 30.0 + 40.0), Hit::Row(1));
@@ -482,15 +533,54 @@ mod tests {
         let mut sidebar = Sidebar::new(Tab::Contents, rows, None);
         sidebar.select(25);
         draw(&mut sidebar, (1000, 400), 320.0, false);
-        let shown: Vec<usize> = sidebar.slots.iter().map(|slot| slot.0).collect();
+        let shown: Vec<usize> = sidebar.slots.iter().map(|slot| slot.row).collect();
         assert!(shown.contains(&25) && !shown.contains(&0), "{shown:?}");
         assert_eq!(sidebar.page_len(), shown.len());
         sidebar.select(2);
         draw(&mut sidebar, (1000, 400), 320.0, false);
-        assert_eq!(sidebar.slots[0].0, 2);
+        assert_eq!(sidebar.slots[0].row, 2);
         // The wheel scrolls the list and leaves the selection alone.
         sidebar.scroll_by(10);
         draw(&mut sidebar, (1000, 400), 320.0, false);
-        assert_eq!((sidebar.slots[0].0, sidebar.selected()), (12, 2));
+        assert_eq!((sidebar.slots[0].row, sidebar.selected()), (12, 2));
+        // Rows put in the place of these are scrolled as these were.
+        let mut next =
+            Sidebar::new(Tab::Contents, (0..29).map(|n| row(&format!("Row {n}"), None)).collect(), None);
+        next.keep_scroll(sidebar.scroll());
+        draw(&mut next, (1000, 400), 320.0, false);
+        assert_eq!(next.slots[0].row, 12);
+    }
+
+    #[test]
+    fn a_branch_has_an_arrow_that_is_pointed_at_apart_from_its_title() {
+        let branch = |title: &str, depth, fold| Row { depth, fold, ..row(title, None) };
+        let rows = vec![
+            branch("Part one", 0, Some(true)),
+            branch("Chapter", 1, None),
+            branch("Part two", 0, Some(false)),
+        ];
+        let mut sidebar = drawn(rows, None, (1000, 600));
+        // Rows of 30 pixels from 52 down; padding 16, then the arrows' room.
+        assert_eq!(sidebar.hit(20.0, 60.0), Hit::Fold(0));
+        assert_eq!(sidebar.hit(40.0, 60.0), Hit::Row(0));
+        assert_eq!(sidebar.hit(20.0, 90.0), Hit::Row(1), "nothing to open there");
+        assert_eq!(sidebar.hit(20.0, 120.0), Hit::Fold(2));
+        assert!(sidebar.hover(20.0, 120.0), "the row of the arrow is the one pointed at");
+        // The arrow is drawn: to the right when closed, down when open.
+        let ink = |open: bool| {
+            let mut pixels = vec![0xffffffu32; 400 * 100];
+            let mut canvas = Canvas::new(&mut pixels, 400, 100).unwrap();
+            let mut sidebar = Sidebar::new(Tab::Contents, vec![branch("Part", 0, Some(open))], None);
+            sidebar.select(0);
+            sidebar.draw(&mut canvas, &BlockFont, &Theme::LIGHT, 1.0, 320.0, true);
+            let dark = |x: usize, y: usize| pixels[y * 400 + x] & 0xff < 0xb0;
+            // How many columns, and how many rows, the arrow has ink in.
+            let columns = (14..30).filter(|&x| (52..82).any(|y| dark(x, y))).count();
+            let lines = (52..82).filter(|&y| (14..30).any(|x| dark(x, y))).count();
+            (columns, lines)
+        };
+        let (closed, open) = (ink(false), ink(true));
+        assert!(closed.0 > 0 && closed.0 < closed.1, "taller than wide: {closed:?}");
+        assert!(open.1 > 0 && open.1 < open.0, "wider than tall: {open:?}");
     }
 }

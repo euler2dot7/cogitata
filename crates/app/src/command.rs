@@ -12,6 +12,10 @@ pub enum Command {
     LineUp,
     PageDown,
     PageUp,
+    /// The arrow keys to the right and to the left: the next page and
+    /// the one before; in the contents, open a branch and close it.
+    Right,
+    Left,
     /// Start of the chapter / top of a list.
     First,
     /// Next chapter / bottom of a list.
@@ -123,6 +127,8 @@ pub const HELP: &[HelpSection] = &[
             ("A", "Highlights and notes"),
             ("Tab", "Next tab"),
             ("Enter", "Go to the selected entry"),
+            ("Right  Left", "Contents: open a part, or close it"),
+            ("Click the small arrow", "Open or close a part of the contents"),
             ("Del", "Remove the selected bookmark or highlight"),
         ],
     },
@@ -198,8 +204,10 @@ pub fn command_for(key: KeyCode, shift: bool) -> Option<Command> {
     use Command::*;
     Some(match key {
         KeyCode::Space if shift => PageUp,
-        KeyCode::Space | KeyCode::PageDown | KeyCode::ArrowRight => PageDown,
-        KeyCode::PageUp | KeyCode::ArrowLeft => PageUp,
+        KeyCode::Space | KeyCode::PageDown => PageDown,
+        KeyCode::PageUp => PageUp,
+        KeyCode::ArrowRight => Right,
+        KeyCode::ArrowLeft => Left,
         KeyCode::ArrowDown | KeyCode::KeyJ => LineDown,
         KeyCode::ArrowUp | KeyCode::KeyK => LineUp,
         KeyCode::Home => First,

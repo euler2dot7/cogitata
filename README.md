@@ -43,6 +43,7 @@ cargo build --release -p cogitata --no-default-features --features tui   # the t
 | Space, PgDn, Right / Shift+Space, PgUp, Left | next / previous page |
 | Down, Up (or J, K), mouse wheel | scroll by lines: one per key press and per wheel notch. With two pages in view the left one begins with the line scrolled to and the text runs on over the right one. At the end of a chapter its last lines scroll out of view like any others, and then the next chapter begins on the empty page; a selection stays where it is |
 | T | sidebar: table of contents (Enter opens, Esc closes) |
+| Right, Left (in the contents) | open the selected part, or close it; a click on the small arrow before a title does the same. Contents of more than 40 entries begin with their parts closed, except the one being read |
 | Shift+B | sidebar: bookmarks |
 | A | sidebar: highlights and notes |
 | Tab | open the sidebar / next tab; Del removes the selected bookmark or highlight |
