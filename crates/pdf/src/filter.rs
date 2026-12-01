@@ -22,6 +22,9 @@ pub(crate) fn decode(filter: &str, data: &[u8], params: Option<&Dict>) -> Option
         "ASCIIHexDecode" | "AHx" => ascii_hex(data),
         "ASCII85Decode" | "A85" => ascii85(data),
         "RunLengthDecode" | "RL" => run_length(data),
+        // Decryption is not done here: the file does it when it hands
+        // out the data of a stream.
+        "Crypt" => data.to_vec(),
         _ => return None,
     };
     Some(match params {

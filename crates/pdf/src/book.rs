@@ -100,7 +100,13 @@ impl PdfBook {
     /// Open a PDF file. It is read from disk as it is needed and never
     /// loaded whole.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::new(File::open(path.as_ref())?)
+        Self::new(File::open(path.as_ref(), b"")?)
+    }
+
+    /// Open a PDF file that may be locked with a password (the user's
+    /// or the owner's). `for_pages`: as [`PdfBook::open_for_pages`].
+    pub fn open_with(path: impl AsRef<Path>, password: &str, for_pages: bool) -> Result<Self> {
+        Self::build(File::open(path.as_ref(), password.as_bytes())?, !for_pages)
     }
 
     /// A PDF that is in memory already.
@@ -112,7 +118,7 @@ impl PdfBook {
     /// only the text view needs (a guess at the language, which takes
     /// reading some pages) is left out.
     pub fn open_for_pages(path: impl AsRef<Path>) -> Result<Self> {
-        Self::build(File::open(path.as_ref())?, false)
+        Self::build(File::open(path.as_ref(), b"")?, false)
     }
 
     fn new(file: File) -> Result<Self> {

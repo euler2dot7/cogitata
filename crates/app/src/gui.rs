@@ -26,13 +26,14 @@ fn open_book(
     path: &Path,
     pdf_as_text: bool,
     system_fonts: bool,
+    password: &str,
 ) -> cogitata_model::Result<Box<dyn BookSource>> {
     Ok(match book::format(path) {
         Format::Djvu => Box::new(DjvuBook::open(path)?),
         // Pages as they are, unless the text was asked for, reflowed.
-        Format::Pdf if pdf_as_text => Box::new(PdfBook::open(path)?),
+        Format::Pdf if pdf_as_text => Box::new(PdfBook::open_with(path, password, false)?),
         Format::Pdf => {
-            let book = PdfBook::open_for_pages(path)?;
+            let book = PdfBook::open_with(path, password, true)?;
             Box::new(PdfPages::new(book, pdf::renderer(font_locator(system_fonts))))
         }
         Format::Epub | Format::Fb2 => book::open_text(path)?,
@@ -74,7 +75,7 @@ fn open_fonts(system_only: bool) -> Rc<dyn FontBackend> {
 }
 
 pub fn run(args: Args) -> Result<(), Error> {
-    let book = open_book(&args.book, args.text, args.system_fonts)
+    let book = open_book(&args.book, args.text, args.system_fonts, args.password.as_deref().unwrap_or(""))
         .map_err(|e| format!("{}: {e}", args.book.display()))?;
     let fonts = open_fonts(args.system_fonts);
 

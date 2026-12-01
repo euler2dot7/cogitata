@@ -91,6 +91,7 @@ OPTIONS:
     --font-size <PX>     Font size in pixels (default 19; remembered)
     --theme <NAME>       light, sepia or dark (remembered)
     --text               Read a PDF as text that reflows, not as pages
+    --password <WORD>    Open a PDF that is locked with a password
     --system-fonts       Set the text in the system's serif font instead of the
                          built-in one (Noto Serif)
     --pages <auto|1|2>   Two pages side by side when the window is wide enough
@@ -163,6 +164,8 @@ pub struct Args {
     /// Show PDF pages without their empty margins, or with them.
     pub trim: Option<bool>,
     pub system_fonts: bool,
+    /// The password of a PDF that is locked with one.
+    pub password: Option<String>,
     /// Read a PDF as reflowed text.
     pub text: bool,
     pub render: Option<PathBuf>,
@@ -178,6 +181,8 @@ pub struct Args {
     pub no_mouse: bool,
 }
 
+// One is made in a run of the program: its size does not matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, PartialEq)]
 pub enum Parsed {
     Run(Args),
@@ -210,6 +215,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Parsed, Stri
             }
             "--theme" => args.theme = Some(value("--theme")?),
             "--system-fonts" => args.system_fonts = true,
+            "--password" => args.password = Some(value("--password")?),
             "-t" | "--tui" => args.terminal = true,
             "--gui" => args.window = true,
             "--no-mouse" => args.no_mouse = true,

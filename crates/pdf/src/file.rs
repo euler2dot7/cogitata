@@ -18,6 +18,7 @@ use cogitata_model::{BookError, Result};
 
 use crate::filter;
 use crate::object::{Dict, Lexer, Object, ObjectId, Token};
+use crate::security::{Locked, Security};
 use crate::source::Source;
 
 /// Where an object is.
@@ -56,6 +57,18 @@ pub(crate) struct File {
     /// made the first time the table turns out to be wrong about one.
     scanned: RefCell<Option<HashMap<ObjectId, usize>>>,
     depth: Cell<u32>,
+    /// The password the file is opened with; empty for most.
+    password: Vec<u8>,
+    /// The key of an encrypted file, once it is unlocked.
+    security: Option<Security>,
+    /// Why an encrypted file is not unlocked.
+    locked: Option<Locked>,
+    /// The object that is the `/Encrypt` dictionary: its strings are
+    /// not encrypted.
+    plain: Option<ObjectId>,
+    /// Of an encrypted file: which object each stream is, by where its
+    /// data starts. The key of a stream is made from that number.
+    owners: RefCell<HashMap<usize, (ObjectId, u16)>>,
 }
 
 impl std::fmt::Debug for File {
@@ -77,16 +90,24 @@ fn rfind(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 impl File {
     /// A PDF held in memory.
+    /// A file in memory that needs a password to be opened.
+    #[cfg(test)]
+    pub fn load_with(data: Vec<u8>, password: &[u8]) -> Result<Self> {
+        Self::new(Source::Memory(data), password)
+    }
+
     pub fn load(data: Vec<u8>) -> Result<Self> {
-        Self::new(Source::Memory(data))
+        Self::new(Source::Memory(data), b"")
     }
 
-    /// A PDF on disk; only what is needed of it is read.
-    pub fn open(path: &std::path::Path) -> Result<Self> {
-        Self::new(Source::open(path)?)
+    /// A PDF on disk; only what is needed of it is read. `password`
+    /// opens a file that is locked with one; most are not, and it is
+    /// empty.
+    pub fn open(path: &std::path::Path, password: &[u8]) -> Result<Self> {
+        Self::new(Source::open(path)?, password)
     }
 
-    fn new(source: Source) -> Result<Self> {
+    fn new(source: Source, password: &[u8]) -> Result<Self> {
         if find(&source.read(0, 1024), b"%PDF-").is_none() {
             return Err(BookError::Format("not a PDF file".into()));
         }
@@ -98,17 +119,85 @@ impl File {
             packed: RefCell::default(),
             scanned: RefCell::default(),
             depth: Cell::new(0),
+            password: password.to_vec(),
+            security: None,
+            locked: None,
+            plain: None,
+            owners: RefCell::default(),
         };
-        if !file.read_tables() || file.root().is_none() || !file.tables_look_right() {
+        let read = file.read_tables();
+        if read {
+            file.unlock();
+        }
+        if !read || file.root().is_none() || !file.tables_look_right() {
             file.rebuild();
+        }
+        match file.locked {
+            Some(Locked::Password) if file.password.is_empty() => {
+                return Err(BookError::Unsupported(
+                    "the PDF needs a password: give it with --password".into(),
+                ));
+            }
+            Some(Locked::Password) => {
+                return Err(BookError::Unsupported("the password does not open the PDF".into()));
+            }
+            Some(Locked::Unknown) => {
+                return Err(BookError::Unsupported("the PDF is encrypted in a way that is not read".into()));
+            }
+            None => {}
         }
         if file.root().is_none() {
             return Err(BookError::Format("the PDF has no document catalog".into()));
         }
-        if file.trailer.get("Encrypt").is_some_and(|encrypt| *encrypt != Object::Null) {
-            return Err(BookError::Unsupported("the PDF is encrypted".into()));
-        }
         Ok(file)
+    }
+
+    /// If the file is encrypted, work out its key from the password.
+    /// From then on the strings and streams of its objects are
+    /// decrypted as they are read.
+    fn unlock(&mut self) {
+        (self.security, self.locked) = (None, None);
+        let (encrypt, own_object) = match self.trailer.get("Encrypt") {
+            None | Some(Object::Null) => return,
+            Some(Object::Ref(id)) => (self.get(*id), Some(*id)),
+            Some(other) => (other.clone(), None),
+        };
+        // The file's identifier is part of the key (old revisions).
+        let id = match self.value(&self.trailer, "ID") {
+            Object::Array(parts) => match parts.first().map(|part| self.resolve(part)) {
+                Some(Object::String(bytes)) => bytes.to_vec(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        let security = match encrypt.as_dict() {
+            Some(encrypt) => Security::new(self, encrypt, &id, &self.password),
+            None => Err(Locked::Unknown),
+        };
+        match security {
+            Ok(security) => self.security = Some(security),
+            Err(locked) => self.locked = Some(locked),
+        }
+        // What was read so far was read as it lies in the file.
+        self.cache.borrow_mut().clear();
+        self.packed.borrow_mut().clear();
+        self.plain = own_object;
+    }
+
+    /// An object of an encrypted file as it reads: its strings
+    /// decrypted, in whatever arrays and dictionaries they are.
+    fn unlocked(security: &Security, id: ObjectId, generation: u16, object: &Object) -> Object {
+        let unlocked = |object: &Object| Self::unlocked(security, id, generation, object);
+        let dict = |dict: &Dict| {
+            Rc::new(Dict(dict.0.iter().map(|(key, value)| (Rc::clone(key), unlocked(value))).collect()))
+        };
+        match object {
+            Object::String(bytes) => Object::String(security.string(id, generation, bytes).into()),
+            Object::Array(items) => Object::Array(items.iter().map(unlocked).collect()),
+            Object::Dict(entries) => Object::Dict(dict(entries)),
+            Object::Stream(entries, start) => Object::Stream(dict(entries), *start),
+            other => other.clone(),
+        }
     }
 
     /// Read something that starts at `offset` and whose length is not
@@ -342,6 +431,9 @@ impl File {
         self.cache.borrow_mut().clear();
         // What was decoded through the old table is not to be trusted.
         self.packed.borrow_mut().clear();
+        // The objects are looked at as they lie in the file.
+        (self.security, self.locked) = (None, None);
+        self.owners.borrow_mut().clear();
         let mut trailer: Option<Rc<Dict>> = None;
         let mut streams = Vec::new();
         let mut entries = HashMap::new();
@@ -360,6 +452,24 @@ impl File {
             }
         });
         self.entries = entries;
+        // The trailer written last in the file, if it can be read,
+        // says more than what the objects let guess.
+        if let Some(found) = last_trailer {
+            let dict = self.windowed(found + 7, |window, whole| {
+                let mut lexer = Lexer::new(window, 0);
+                let object = lexer.object();
+                (whole || lexer.pos + 2 < window.len()).then_some(object)
+            });
+            if let Some(dict) = dict.flatten().and_then(|object| object.as_dict().cloned()) {
+                if dict.get("Root").is_some() {
+                    trailer = Some(dict);
+                }
+            }
+        }
+        // An encrypted file is unlocked before its object streams are
+        // looked into: they are encrypted too.
+        self.trailer = trailer.clone().unwrap_or_default();
+        self.unlock();
         // The objects inside object streams are not found by scanning.
         let mut inside = Vec::new();
         for stream in streams {
@@ -379,22 +489,9 @@ impl File {
                     .is_some_and(|d| d.get("Type").and_then(Object::as_name) == Some("Catalog"))
             };
             if let Some(id) = inside.into_iter().find(is_catalog) {
-                trailer = Some(Rc::new(Dict(vec![("Root".into(), Object::Ref(id))])));
+                self.trailer = Rc::new(Dict(vec![("Root".into(), Object::Ref(id))]));
             }
         }
-        if let Some(found) = last_trailer {
-            let dict = self.windowed(found + 7, |window, whole| {
-                let mut lexer = Lexer::new(window, 0);
-                let object = lexer.object();
-                (whole || lexer.pos + 2 < window.len()).then_some(object)
-            });
-            if let Some(dict) = dict.flatten().and_then(|object| object.as_dict().cloned()) {
-                if dict.get("Root").is_some() {
-                    trailer = Some(dict);
-                }
-            }
-        }
-        self.trailer = trailer.unwrap_or_default();
     }
 
     /// Read "N G obj ..." at an offset: the object's number and value.
@@ -403,10 +500,10 @@ impl File {
             let mut lexer = Lexer::new(window, 0);
             let header = (|| {
                 let id = ObjectId::try_from(lexer.object()?.as_int()?).ok()?;
-                lexer.object()?.as_int()?;
-                lexer.keyword(b"obj").then_some(id)
+                let generation = lexer.object()?.as_int()?;
+                lexer.keyword(b"obj").then_some((id, generation as u16))
             })();
-            let Some(id) = header else {
+            let Some((id, generation)) = header else {
                 // Not an object here at all: more bytes will not help.
                 return Some(None);
             };
@@ -417,9 +514,20 @@ impl File {
             if lexer.pos + 16 >= window.len() && !whole {
                 return None;
             }
-            let Some(object) = object else {
+            let Some(mut object) = object else {
                 return Some(None);
             };
+            // In an encrypted file the strings are decrypted here, once
+            // for all who read the object. The cross-reference stream
+            // and the dictionary that describes the encryption are not
+            // encrypted.
+            let table = object
+                .as_dict()
+                .is_some_and(|dict| is_stream && dict.get("Type").and_then(Object::as_name) == Some("XRef"));
+            let security = self.security.as_ref().filter(|_| !table && self.plain != Some(id));
+            if let Some(security) = security {
+                object = Self::unlocked(security, id, generation, &object);
+            }
             if let (Object::Dict(dict), true) = (&object, is_stream) {
                 // The data starts after the end of the "stream" line.
                 let mut start = lexer.pos;
@@ -428,6 +536,9 @@ impl File {
                 }
                 if window.get(start) == Some(&b'\n') {
                     start += 1;
+                }
+                if security.is_some() {
+                    self.owners.borrow_mut().insert(offset + start, (id, generation));
                 }
                 return Some(Some((id, Object::Stream(Rc::clone(dict), offset + start))));
             }
@@ -545,6 +656,32 @@ impl File {
 
     /// The data of a stream as stored, before any decoding.
     pub fn raw_stream(&self, dict: &Dict, start: usize) -> Vec<u8> {
+        let data = self.stored_stream(dict, start);
+        let Some(security) = &self.security else {
+            return data;
+        };
+        // A stream may say that it is not encrypted where the others
+        // are: a filter "Crypt" with no name, or with the name Identity.
+        let crypt = self.filters(dict).iter().position(|name| &**name == "Crypt");
+        if let Some(index) = crypt {
+            let params = match self.value(dict, "DecodeParms") {
+                Object::Dict(own) if index == 0 => Some(own),
+                Object::Array(all) => all.get(index).and_then(|own| self.dict(own)),
+                _ => None,
+            };
+            let name = params.map(|params| self.value(&params, "Name"));
+            if name.as_ref().and_then(Object::as_name).is_none_or(|name| name == "Identity") {
+                return data;
+            }
+        }
+        match self.owners.borrow().get(&start) {
+            Some(&(id, generation)) => security.stream(id, generation, data),
+            None => data,
+        }
+    }
+
+    /// The data of a stream as it lies in the file.
+    fn stored_stream(&self, dict: &Dict, start: usize) -> Vec<u8> {
         let declared = dict
             .get("Length")
             .and_then(|length| self.int(length))

@@ -38,6 +38,7 @@ mod book;
 mod cmap;
 mod colour;
 mod content;
+mod crypt;
 mod file;
 mod filter;
 mod font;
@@ -49,6 +50,7 @@ mod object;
 mod pages;
 mod recent;
 mod render;
+mod security;
 mod source;
 mod text;
 

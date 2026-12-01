@@ -369,7 +369,10 @@ What it does not do, by design or yet:
 * Scanned books without a text layer have no text; their pages are shown as pictures if
   they are JPEG or raw images, not if they are JBIG2, fax-coded or JPEG 2000.
 * Mathematics and tables come out as plain text in reading order.
-* Encrypted PDFs are refused. Links inside the PDF are not followed.
+* Encrypted PDFs open: those locked only against printing or copying (most of them)
+  directly, those with a password to open them with `--password`. RC4 and AES, 40 to
+  256 bits; other security handlers (certificates, DRM) are refused.
+* Links inside the PDF are not followed.
 * A hyphen at the end of a line is taken for a break in the word, so a real hyphen there
   is lost ("по-видимому" set as "по-" / "видимому" becomes "повидимому").
 
