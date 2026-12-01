@@ -75,7 +75,7 @@ pub(crate) struct Paginator<'a> {
 }
 
 impl Paginator<'_> {
-    fn new_page(&mut self) {
+    pub(crate) fn new_page(&mut self) {
         if self.page_used {
             self.pages.push(std::mem::take(&mut self.page));
             self.page_used = false;

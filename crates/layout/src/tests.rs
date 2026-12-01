@@ -533,21 +533,105 @@ mod tables {
         let as_text = super::layout(&many);
         assert!(as_text.pages[0].rules.is_empty() && as_text.pages[0].cells.is_empty());
         assert_eq!(as_text.pages.len(), 3, "a line each, five to a page");
-        // A row that is longer than a page.
-        let long = "word ".repeat(40);
-        let with_long =
-            chapter(vec![cell(0, 0, "ab"), cell(0, 1, &long), cell(1, 0, "cd"), cell(1, 1, "ef")]);
-        let layout = super::layout(&with_long);
-        let last = layout.pages.last().unwrap();
-        assert!(layout.pages.len() > 2);
-        assert!(layout.pages[0].rules.is_empty());
-        // The row after it is a grid again.
-        assert_eq!(strings(&with_long, last)[strings(&with_long, last).len() - 2..], ["cd", "ef"]);
-        assert_eq!(last.rules.iter().filter(|rule| rule.h == 1.0).count(), 2);
         // Two tables one after the other: the rows begin again.
         let chapter =
             chapter(vec![cell(0, 0, "one"), cell(1, 0, "two"), cell(0, 0, "other"), cell(0, 1, "table")]);
         let page = &wide(&chapter).pages[0];
         assert_eq!(across(page), [0.0, 17.0, 34.0, 43.0, 60.0]);
+    }
+
+    #[test]
+    fn a_row_longer_than_a_page_goes_on_on_the_next() {
+        let long = (0..30).map(|number| format!("w{number:02}")).collect::<Vec<_>>().join(" ");
+        let chapter = chapter(vec![cell(0, 0, "ab"), cell(0, 1, &long), cell(1, 0, "cd"), cell(1, 1, "ef")]);
+        let layout = layout(&chapter);
+        // Five lines to a page; the grid takes 8 pixels of the 50, so
+        // four lines of the long cell go on each. The row is cut
+        // between two of its lines and closed with a line of the grid.
+        let shown: Vec<Vec<String>> = layout.pages.iter().map(|page| strings(&chapter, page)).collect();
+        assert_eq!(
+            shown,
+            [
+                vec!["ab", "w00 w01 w02", "w03 w04 w05", "w06 w07 w08", "w09 w10 w11"],
+                vec!["w12 w13 w14", "w15 w16 w17", "w18 w19 w20", "w21 w22 w23"],
+                vec!["w24 w25 w26", "w27 w28 w29", "cd", "ef"],
+            ]
+        );
+        assert_eq!(across(&layout.pages[0]), [0.0, 47.0]);
+        assert_eq!(across(&layout.pages[1]), [0.0, 47.0]);
+        // The rest of the row, then the next row under it.
+        assert_eq!(across(&layout.pages[2]), [0.0, 27.0, 44.0]);
+        // Each page begins where its part of the long cell does.
+        let starts: Vec<(u32, u32)> =
+            layout.pages.iter().map(|page| (page.start.block, page.start.byte)).collect();
+        assert_eq!(starts, [(0, 0), (1, 48), (1, 96)]);
+        assert_eq!(layout.page_at(Position { block: 1, inline: 0, byte: 60 }), 1);
+        // Nothing goes below the page.
+        for page in &layout.pages {
+            assert!(page.rules.iter().all(|rule| rule.y + rule.h <= 50.0), "{:?}", page.rules);
+        }
+    }
+
+    #[test]
+    fn a_short_row_moves_to_the_next_page_whole_and_a_long_one_is_cut() {
+        // A row of `lines` lines of text after two rows of one line,
+        // on a page of 90 pixels: 34 are taken.
+        let pages_with = |lines: usize| {
+            let text = vec!["a".repeat(33); lines].join(" ");
+            let chapter = chapter(vec![
+                cell(0, 0, "x"),
+                cell(0, 1, "one"),
+                cell(1, 0, "y"),
+                cell(1, 1, "two"),
+                cell(2, 0, "z"),
+                cell(2, 1, &text),
+            ]);
+            let layout = wide(&chapter);
+            layout.pages.iter().map(|page| page.texts.len()).collect::<Vec<_>>()
+        };
+        // Four lines fit under them (8 of grid and 40 of text).
+        assert_eq!(pages_with(4), [9]);
+        // Six do not: the row is short enough to stay whole.
+        assert_eq!(pages_with(6), [4, 7]);
+        // Seven are cut: four on this page, three on the next.
+        assert_eq!(pages_with(7), [9, 3]);
+    }
+
+    #[test]
+    fn a_table_is_set_smaller_before_its_words_are_broken() {
+        // Characters of 10 pixels; the two words want 170 and the page
+        // has 157 for them. A tenth smaller, they fit.
+        let large =
+            LayoutConfig { width: 200.0, height: 200.0, base_px: 20.0, line_height: 1.0, break_at: None };
+        let chapter =
+            chapter(vec![cell(0, 0, "abcdefghi"), cell(0, 1, "jklmnopq"), cell(1, 0, "x"), cell(1, 1, "y")]);
+        let layout = layout_chapter(&chapter, &large, &Fixed, &Images, &NoHyphenation);
+        let page = &layout.pages[0];
+        assert_eq!(strings(&chapter, page), ["abcdefghi", "jklmnopq", "x", "y"]);
+        assert!(page.texts.iter().all(|item| item.px == 18.0));
+        // A table that fits is left in the size of the text.
+        let small = super::chapter(vec![cell(0, 0, "abc"), cell(0, 1, "jkl")]);
+        let layout = layout_chapter(&small, &large, &Fixed, &Images, &NoHyphenation);
+        assert!(layout.pages[0].texts.iter().all(|item| item.px == 20.0));
+    }
+
+    #[test]
+    fn words_too_long_for_the_smallest_size_are_broken_in_their_cells() {
+        // Three words of 12 characters in 20 characters of page. The
+        // text is 10 pixels: 9 is as small as a table gets.
+        let words = ["abcdefghijkl", "mnopqrstuvwx", "yzabcdefghij"];
+        let chapter =
+            chapter(words.iter().enumerate().map(|(column, word)| cell(0, column as u16, word)).collect());
+        let layout = layout(&chapter);
+        let page = &layout.pages[0];
+        // A grid all the same: three columns of 22 pixels, four
+        // characters of 4.5 to a line.
+        assert_eq!(
+            strings(&chapter, page),
+            ["abcd", "efgh", "ijkl", "mnop", "qrst", "uvwx", "yzab", "cdef", "ghij"]
+        );
+        assert!(page.texts.iter().all(|item| item.px == 9.0));
+        assert_eq!(down(page).iter().map(|line| line.0).collect::<Vec<_>>(), [0.0, 33.0, 66.0, 99.0]);
+        assert_eq!(across(page), [0.0, 32.0]);
     }
 }

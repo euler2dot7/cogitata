@@ -9,7 +9,8 @@ This is the book reader cogitata with backends for PDF (`crates/pdf`) and DjVu
 * Uses 10-30 MB of memory, whatever the size of the book.
 * One 6 MB binary, text typeface included. No web engine, no GPU, no network access at all.
 * Tables of EPUB and FB2 books as grids, in the window and in the terminal: the columns
-  share the width of the page, text wraps in its cell, a page ends between two rows.
+  share the width of the page, text wraps in its cell, a page ends between two rows. A
+  wide table is set in a smaller size; a row of many lines goes on on the next page.
 * Table of contents, internal links and footnotes with "back", font scaling that keeps
   your place, light / sepia / dark themes, highlights and notes, hyphenation
   (Russian, Ukrainian, Belarusian, Bulgarian, Italian, Spanish, Portuguese, Romanian, Latin,
