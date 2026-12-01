@@ -2,7 +2,8 @@
 //!
 //! * `raster.rs` - filling outlines with smooth edges; clips; the canvas.
 //! * `page.rs` - runs a page's drawing program and draws what it says.
-//! * `picture.rs`, `ccitt.rs` - pictures and the fax encoding of scans.
+//! * `picture.rs` - pictures; `ccitt.rs` and `jbig2/` - the two ways
+//!   scanned black-and-white pages are stored.
 //! * `face.rs`, `outline.rs` - which glyph a character code draws, and
 //!   its shape; the font formats are read by `truetype.rs`, `cff.rs`
 //!   and `type1.rs`.
@@ -11,6 +12,7 @@ mod ccitt;
 mod cff;
 mod face;
 mod glyphs;
+mod jbig2;
 mod outline;
 mod page;
 mod picture;
@@ -20,6 +22,16 @@ mod type1;
 
 pub use face::{FontRequest, SubstituteFonts};
 pub use picture::{JpegDecoder, Pixels};
+
+/// Decode a JBIG2 picture as a PDF stores it: the segments its pages
+/// share (may be empty) and those of one page. Gives the width, the
+/// height, and rows of pixels, one bit each, padded to whole bytes; a
+/// set bit is black. This is for the `jbig2` example, which is how the
+/// decoder is compared with others.
+#[doc(hidden)]
+pub fn decode_jbig2(globals: &[u8], page: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
+    jbig2::decode_plain(globals, page)
+}
 
 use crate::book::PdfBook;
 use crate::pages::PageRenderer;

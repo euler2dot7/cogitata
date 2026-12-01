@@ -7,10 +7,10 @@
 //! `render/` runs each page's drawing program and paints what it says -
 //! text in the file's own fonts (TrueType, CFF, Type 1, Type 3),
 //! vector graphics, pictures (raw, JPEG through a decoder lent by the
-//! application, and the fax encoding scans come in), colours, clips,
-//! opacity, and the highlights and stamps added on top. It is written
-//! for books and papers; what it leaves out for now is listed in
-//! `render/page.rs` (shadings, patterns, soft masks, JBIG2 and JPEG 2000
+//! application, and the two encodings scans come in: fax and JBIG2),
+//! colours, clips, opacity, and the highlights and stamps added on top.
+//! It is written for books and papers; what it leaves out for now is
+//! listed in `render/page.rs` (shadings, patterns, soft masks, JPEG 2000
 //! pictures).
 //!
 //! **As text** ([`PdfBook`]): the text is taken out of the pages and
@@ -56,4 +56,6 @@ mod text;
 
 pub use book::PdfBook;
 pub use pages::{PageRenderer, PdfPages};
+#[doc(hidden)]
+pub use render::decode_jbig2;
 pub use render::{FontRequest, JpegDecoder, Native, Pixels, SubstituteFonts};

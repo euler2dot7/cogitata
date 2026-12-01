@@ -293,9 +293,10 @@ view from the command line.
 What the renderer draws: text in the file's own fonts (TrueType, CFF / Type 1C, Type 1,
 Type 3), with stand-ins chosen by kind (serif, sans, monospace) for fonts a file does not
 carry; paths, strokes, clipping, opacity; pictures - raw, JPEG (including four-ink ones),
-and the fax encoding (CCITT Group 3 and 4) that scanned books use; and the highlights,
-underlines and stamps added on top of a page. Not yet: shadings and patterns (left empty),
-soft masks, dashed lines (drawn solid), JBIG2 and JPEG 2000 pictures. Search and selection
+and the two encodings scanned books use, fax (CCITT Group 3 and 4) and JBIG2 (all but its
+Huffman-coded and halftone parts, which no book here has); and the highlights, underlines
+and stamps added on top of a page. Not yet: shadings and patterns (left empty), soft
+masks, dashed lines (drawn solid), JPEG 2000 pictures. Search and selection
 need text in the file: a scan that was never read by a machine has none.
 
 Fonts a file names but does not carry (Helvetica, Times, Courier, Arial...) are asked of

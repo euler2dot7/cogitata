@@ -8,8 +8,8 @@ use crate::filter;
 use crate::matrix::{apply, invert, Matrix};
 use crate::object::{Dict, Object};
 
-use super::ccitt;
 use super::raster::{Blend, Canvas, Clip, Paint};
+use super::{ccitt, jbig2};
 
 /// Refuse pictures with more pixels than this (a memory guard).
 const MAX_PIXELS: usize = 100_000_000;
@@ -148,6 +148,18 @@ impl Reader<'_> {
                     }
                 }
                 self.samples(dict, &rows, fax.columns.min(width), width, height, bits, stencil)?
+            }
+            Some("JBIG2Decode") => {
+                // The segments that pages share are a stream of their
+                // own.
+                let params = format.as_ref().and_then(|(_, params)| params.as_deref());
+                let globals = params.and_then(|p| file.stream(&file.value(p, "JBIG2Globals")));
+                bits = 1;
+                let rows = jbig2::decode(globals.as_deref().unwrap_or(&[]), &data, width, height)?;
+                if let Some(small) = self.small_scan(dict, &rows, width, height, stencil, inverted, depth) {
+                    return Some(small);
+                }
+                self.samples(dict, &rows, width, width, height, bits, stencil)?
             }
             Some(_) => return None,
             None => {
@@ -912,10 +924,48 @@ mod tests {
             &[0b0011_0001, 0b1100_0000],
         );
         assert_eq!(read(&[&fax]).unwrap().data, [255, 255, 255, 0, 0, 255, 255, 255]);
-        // Formats nothing here reads.
+        // A photograph needs a decoder lent from outside; a format
+        // nothing here reads, and data that is no picture, give none.
         let jpeg = stream("/Width 1 /Height 1 /ColorSpace /DeviceRGB /Filter /DCTDecode", b"..");
+        let jpx = stream("/Width 1 /Height 1 /ColorSpace /DeviceGray /Filter /JPXDecode", b"..");
         let jbig = stream("/Width 1 /Height 1 /ColorSpace /DeviceGray /Filter /JBIG2Decode", b"..");
-        assert!(read(&[&jpeg]).is_none() && read(&[&jbig]).is_none());
+        assert!(read(&[&jpeg]).is_none() && read(&[&jpx]).is_none() && read(&[&jbig]).is_none());
+    }
+
+    #[test]
+    fn reads_jbig2_with_the_segments_pages_share() {
+        // Letters from a dictionary in a stream of its own. Black is 0
+        // in the picture, though it is 1 in the JBIG2 data.
+        let (globals, page, rows) = jbig2::tests::sample();
+        let (width, height) = (rows[0].len(), rows.len());
+        let black: Vec<bool> = rows.iter().flat_map(|row| row.bytes().map(|pixel| pixel == b'#')).collect();
+        assert!(black.contains(&true) && black.contains(&false));
+        let dict = format!(
+            "/Width {width} /Height {height} /BitsPerComponent 1 /ColorSpace /DeviceGray \
+             /Filter /JBIG2Decode /DecodeParms << /JBIG2Globals 3 0 R >>"
+        );
+        let shared = stream("", &globals);
+        let picture = read(&[&stream(&dict, &page), &shared]).unwrap();
+        assert_eq!((picture.width, picture.height, picture.channels), (width, height, 1));
+        let wanted: Vec<u8> = black.iter().map(|&black| if black { 0 } else { 255 }).collect();
+        assert_eq!(picture.data, wanted);
+        // As a stencil: painted where the letters are.
+        let dict = format!(
+            "/Width {width} /Height {height} /ImageMask true \
+             /Filter [/JBIG2Decode] /DecodeParms [<< /JBIG2Globals 3 0 R >>]"
+        );
+        let picture = read(&[&stream(&dict, &page), &shared]).unwrap();
+        let wanted: Vec<u8> = black.iter().map(|&black| if black { 255 } else { 0 }).collect();
+        assert_eq!(picture.alpha.as_deref(), Some(&wanted[..]));
+        // Without the dictionary the letters are missing, the page is
+        // still there; a picture larger than the page is white around.
+        let dict = format!(
+            "/Width {} /Height {} /BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /JBIG2Decode",
+            width + 3,
+            height + 1
+        );
+        let picture = read(&[&stream(&dict, &page)]).unwrap();
+        assert_eq!(picture.data, vec![255; (width + 3) * (height + 1)]);
     }
 
     #[test]
