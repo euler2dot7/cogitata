@@ -47,7 +47,8 @@ cargo build --release -p cogitata --no-default-features --features tui   # the t
 | A | sidebar: highlights and notes |
 | Tab | open the sidebar / next tab; Del removes the selected bookmark or highlight |
 | B | bookmark the page, or remove its bookmark |
-| Backspace | back from a followed link |
+| Backspace; Shift+Backspace | back from a followed link or a jump; forward again. The "back" and "forward" buttons of a mouse do the same |
+| G number Enter | go to a place in the book, in percent |
 | `[` `]` or P N | previous / next chapter |
 | `+` `-` `0` | font larger / smaller / default |
 | D | pages: automatic (two side by side when the window is wide enough), always one, always two |

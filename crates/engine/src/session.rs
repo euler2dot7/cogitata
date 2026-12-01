@@ -119,6 +119,9 @@ pub struct Session {
     /// While set, the chapter's pages are counted from that line.
     break_at: Option<Position>,
     history: Vec<Locator>,
+    /// Where "back" was made from, most recent last: "forward" returns
+    /// there. A new jump empties it.
+    future: Vec<Locator>,
     /// Links of the chapter in view that lead back to where a followed
     /// link came from: the markers of the notes that were jumped to.
     return_links: Vec<(LinkId, Origin)>,
@@ -174,6 +177,7 @@ impl Session {
             anchor: Position::default(),
             break_at: None,
             history: Vec::new(),
+            future: Vec::new(),
             return_links: Vec::new(),
             annotations: Annotations::empty(Box::new(MemoryStore::default())),
             hyphenator: Box::new(NoHyphenation),
@@ -477,6 +481,10 @@ impl Session {
         !self.history.is_empty()
     }
 
+    pub fn can_go_forward(&self) -> bool {
+        !self.future.is_empty()
+    }
+
     // ----- Navigation ------------------------------------------------------
 
     /// Turn one page forward, moving into the next chapter at a chapter's
@@ -747,22 +755,41 @@ impl Session {
         exists
     }
 
+    /// A jump was made from `origin`: "back" returns there, and there is
+    /// no longer anything to go "forward" to.
     fn remember(&mut self, origin: Locator) {
-        if self.history.len() == HISTORY_LIMIT {
-            self.history.remove(0);
+        self.future.clear();
+        Self::push(&mut self.history, origin);
+    }
+
+    fn push(places: &mut Vec<Locator>, place: Locator) {
+        if places.len() == HISTORY_LIMIT {
+            places.remove(0);
         }
-        self.history.push(origin);
+        places.push(place);
     }
 
     /// Return to where the last [`Session::go_to`] was made from.
     pub fn back(&mut self) -> bool {
-        match self.history.pop() {
-            Some(locator) => {
-                self.restore(locator);
-                true
-            }
-            None => false,
-        }
+        let Some(locator) = self.history.pop() else {
+            return false;
+        };
+        let here = self.locator();
+        Self::push(&mut self.future, here);
+        self.restore(locator);
+        true
+    }
+
+    /// Undo the last [`Session::back`]: go again to where it was made
+    /// from.
+    pub fn forward(&mut self) -> bool {
+        let Some(locator) = self.future.pop() else {
+            return false;
+        };
+        let here = self.locator();
+        Self::push(&mut self.history, here);
+        self.restore(locator);
+        true
     }
 
     /// Like [`Session::go_to`], for a content position: shows the page

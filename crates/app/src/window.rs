@@ -282,6 +282,9 @@ impl<F: FnMut(&Reader)> ApplicationHandler for App<F> {
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Back, .. } => {
                 self.reader.execute(Command::Back)
             }
+            WindowEvent::MouseInput {
+                state: ElementState::Released, button: MouseButton::Forward, ..
+            } => self.reader.execute(Command::Forward),
             WindowEvent::MouseWheel { delta, .. } => {
                 // In wheel notches, positive towards the end of the book.
                 let notches = match delta {

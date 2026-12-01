@@ -122,6 +122,7 @@ KEYS:
     H                           highlight         M                             write a note
     A                           highlights list   Del                           remove highlight
     V                           view menu         Home, End                     start / end of the book
+    G                           go to, in percent Shift+Backspace               forward, after going back
     Q                           quit
 
 PDF AND DJVU PAGES:

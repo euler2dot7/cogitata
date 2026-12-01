@@ -169,6 +169,25 @@ fn links_navigate_and_back_returns() {
 }
 
 #[test]
+fn forward_returns_to_where_back_was_made_from() {
+    let mut s = open(None);
+    assert!(!s.can_go_forward() && !s.forward());
+    assert!(s.go_to(&Target { chapter: 2, anchor: None }));
+    assert!(s.go_to(&Target { chapter: 1, anchor: None }));
+    // Back twice, forward twice: the same places the other way round.
+    assert!(s.back() && at(&s) == (2, 0));
+    assert!(s.back() && at(&s) == (0, 0));
+    assert!(s.can_go_forward() && s.forward() && at(&s) == (2, 0));
+    assert!(s.forward() && at(&s) == (1, 0));
+    assert!(!s.forward() && s.can_go_back());
+    // A new jump after going back leaves nothing to go forward to.
+    assert!(s.back() && at(&s) == (2, 0));
+    assert!(s.go_to(&Target { chapter: 0, anchor: None }));
+    assert!(!s.can_go_forward() && !s.forward());
+    assert!(s.back() && at(&s) == (2, 0));
+}
+
+#[test]
 fn reading_position_survives_font_and_window_changes() {
     let mut s = open(None);
     s.next_page();

@@ -20,6 +20,8 @@ pub enum Command {
     PrevChapter,
     /// Return from a followed link.
     Back,
+    /// Undo "back": go again to where it was made from.
+    Forward,
     /// Open or close the sidebar where it was last left.
     Sidebar,
     /// Open the sidebar, or move to its next tab.
@@ -48,7 +50,8 @@ pub enum Command {
     PageMode,
     /// Next way of fitting fixed pages: whole page, width, text.
     Fit,
-    /// Ask for a page number to go to.
+    /// Ask for a place to go to: the number of a page, or how far into
+    /// a book of text, in percent.
     GoToPage,
     /// Leave out the empty margins of fixed pages, or show them again.
     Trim,
@@ -108,6 +111,8 @@ pub const HELP: &[HelpSection] = &[
             ("]  or  N", "Next chapter"),
             ("[  or  P", "Previous chapter"),
             ("Backspace", "Back to where you were before a jump"),
+            ("Shift+Backspace", "Forward again, after going back"),
+            ("G", "Go to a place: so many percent of the book"),
         ],
     },
     HelpSection {
@@ -201,6 +206,7 @@ pub fn command_for(key: KeyCode, shift: bool) -> Option<Command> {
         KeyCode::End => Last,
         KeyCode::BracketRight | KeyCode::KeyN => NextChapter,
         KeyCode::BracketLeft | KeyCode::KeyP => PrevChapter,
+        KeyCode::Backspace if shift => Forward,
         KeyCode::Backspace => Back,
         KeyCode::Tab => NextTab,
         KeyCode::KeyT => Contents,

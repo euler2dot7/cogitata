@@ -166,6 +166,8 @@ struct Drawer {
 enum EntryKind {
     /// A page number to go to.
     Page,
+    /// How far into a book of text to go, in percent.
+    Place,
     /// Words to look for.
     Search,
 }
@@ -519,6 +521,7 @@ impl Reader {
                 item("Zoom out", "\u{2212}", false, Command::FontSmaller, false),
             ]),
             None => items.extend([
+                item("Go to a place", "G", false, Command::GoToPage, false),
                 item("Text in a column", "W", !self.preferences.wide, Command::TextWidth(false), true),
                 item("Text across the window", "W", self.preferences.wide, Command::TextWidth(true), false),
                 item("Larger text", "+", false, Command::FontLarger, false),
@@ -732,12 +735,15 @@ impl Reader {
             return Effect::Redraw;
         }
         let (Some(paged), Some(source)) = (self.pages.as_mut(), self.session.book().pages()) else {
-            if kind == EntryKind::Search {
-                self.search_text(typed, true);
+            match kind {
+                EntryKind::Search => self.search_text(typed, true),
+                EntryKind::Place => self.go_to_percent(&typed),
+                EntryKind::Page => {}
             }
             return Effect::Redraw;
         };
         match kind {
+            EntryKind::Place => {}
             EntryKind::Search => {
                 let status = paged.search(source, &typed);
                 self.search_status = paged.searching().then(|| status.clone());
@@ -757,6 +763,20 @@ impl Reader {
         Effect::Redraw
     }
 
+    /// Go to a place in a book of text, typed as a share of the book in
+    /// percent ("40", "12.5", "12,5%"). "Back" returns from there.
+    fn go_to_percent(&mut self, typed: &str) {
+        let number = typed.trim().trim_end_matches('%').replace(',', ".");
+        match number.parse::<f32>() {
+            Ok(percent) if (0.0..=100.0).contains(&percent) => {
+                self.focused = None;
+                self.session.go_to_fraction(percent / 100.0);
+            }
+            _ if number.is_empty() => {}
+            _ => self.notice = Some("A place is a number from 0 to 100, in percent".into()),
+        }
+    }
+
     /// What the status line says while something is typed into it.
     fn prompt(&self) -> Option<String> {
         let (kind, typed) = self.entry.as_ref()?;
@@ -764,6 +784,10 @@ impl Reader {
             EntryKind::Page => {
                 let count = self.pages.as_ref().map_or(0, |paged| paged.view.page_count());
                 format!("Go to page: {typed}|   (1–{count})   Enter go  ·  Esc cancel")
+            }
+            EntryKind::Place => {
+                let now = self.session.page_info().progress * 100.0;
+                format!("Go to: {typed}|%   (0–100, now {now:.0})   Enter go  ·  Esc cancel")
             }
             EntryKind::Search => format!("Search: {typed}|   Enter find  ·  Esc cancel"),
         })
@@ -933,6 +957,12 @@ impl Reader {
                 }
                 self.focused = None;
             }
+            Command::Forward => {
+                if !self.session.forward() {
+                    self.notice = Some("Nothing to go forward to".into());
+                }
+                self.focused = None;
+            }
             // (A panel lying over the page takes these keys itself; here
             // it is closed, or docked beside the page.)
             Command::Sidebar if self.docked.is_some() => self.close_sidebar(),
@@ -973,9 +1003,7 @@ impl Reader {
             }
             // Handled before this point.
             Command::ViewMenu | Command::SetTheme(_) | Command::Pages(_) => {}
-            Command::GoToPage => {
-                self.notice = Some("Page numbers are for PDF pages; use the contents (T)".into())
-            }
+            Command::GoToPage => self.entry = Some((EntryKind::Place, String::new())),
             Command::Trim | Command::Cover => self.notice = Some("That is for PDF pages".into()),
             Command::Search => self.entry = Some((EntryKind::Search, String::new())),
             Command::Copy => {
@@ -1368,6 +1396,11 @@ impl Reader {
                 EntryKind::Page => {
                     let room = 7usize.saturating_sub(typed.len());
                     typed.extend(text.chars().filter(char::is_ascii_digit).take(room));
+                }
+                EntryKind::Place => {
+                    let room = 5usize.saturating_sub(typed.len());
+                    let part = |ch: &char| ch.is_ascii_digit() || matches!(ch, '.' | ',');
+                    typed.extend(text.chars().filter(part).take(room));
                 }
                 EntryKind::Search => typed.extend(text.chars().filter(|ch| !ch.is_control())),
             }
@@ -2542,7 +2575,7 @@ mod tests {
             Ok(Chapter { blocks: (0..300).map(paragraph).collect(), links: Vec::new() })
         }
         fn chapter_weight(&self, _: usize) -> u64 {
-            1
+            3_000
         }
         fn resource(&self, path: &str) -> cogitata_model::Result<Vec<u8>> {
             Err(BookError::NotFound(path.to_owned()))
@@ -3183,6 +3216,33 @@ mod tests {
         hold(&mut reader, &mut now, area.x + 60.0, WINDOW.1 as f32 - 2.0, 400);
         assert_eq!(reader.next_wake(), None, "nothing more to move to");
         assert!(reader.session.selected_text().unwrap().ends_with("Paragraph 299."));
+    }
+
+    #[test]
+    fn a_place_in_a_book_of_text_is_gone_to_in_percent_and_back_and_forward_return() {
+        let mut reader =
+            reader_of(Box::new(Prose(Metadata::default())), Zoom::FitPage, PageMode::One, 320.0, false);
+        let start = reader.session.locator();
+        reader.execute(Command::GoToPage);
+        assert!(reader.wants_text());
+        // Only what a number is made of is taken.
+        reader.insert_text("5x0%");
+        assert!(reader.prompt().unwrap().starts_with("Go to: 50|%"));
+        reader.execute(Command::Confirm);
+        let middle = reader.session.locator();
+        assert!((0.45..0.55).contains(&reader.session.page_info().progress), "{middle:?}");
+        assert_eq!(reader.execute(Command::Back), Effect::Redraw);
+        assert_eq!(reader.session.locator(), start);
+        reader.execute(Command::Forward);
+        assert_eq!(reader.session.locator(), middle);
+        reader.execute(Command::Forward);
+        assert_eq!(reader.notice.as_deref(), Some("Nothing to go forward to"));
+        // What is not a place is said to be none, and nothing moves.
+        reader.execute(Command::GoToPage);
+        reader.insert_text("250");
+        reader.execute(Command::Confirm);
+        assert!(reader.notice.as_deref().unwrap().starts_with("A place is a number"));
+        assert_eq!(reader.session.locator(), middle);
     }
 
     /// Move the pointer to a place and click there.
