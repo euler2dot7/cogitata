@@ -59,7 +59,9 @@ The place in the book left behind is kept first.
 | O | open another book: those read before, or one from a folder |
 | B | bookmark the page, or remove its bookmark |
 | Backspace; Shift+Backspace | back from a followed link or a jump; forward again. The "back" and "forward" buttons of a mouse do the same |
-| G number Enter | go to a place in the book, in percent |
+| V | appearance: colours, text size, font (serif or sans), line spacing, margins, text width, pages. The panel stays open, so the effect of each choice is seen on the page; the arrow keys work in it. The button "Aa" of the bar opens it too |
+| F10 | menu: search, go to page, open a book, full screen, keys |
+| G number Enter | go to a page by its number; in a book of text also `40%`: so far into the book |
 | `[` `]` or P N | previous / next chapter |
 | `+` `-` `0` | font larger / smaller / default |
 | D | pages: automatic (two side by side when the window is wide enough), always one, always two |
@@ -71,7 +73,7 @@ The place in the book left behind is kept first.
 | ? or F1 | show all keys |
 | Q | quit |
 
-Mouse: the right button brings a menu for what is under the pointer - a selection (copy, highlight, note, search for it), a highlight (colour, note, copy, remove), a link (follow, copy its address) - and for the page (bookmark, back, forward, contents, search, go to); move to the top edge for the bar (sidebar, bookmark, text size, theme, help); click links; move to the left or right edge for a see-through band with an arrow, and click it to turn the page; drag over text
+Mouse: the right button brings a menu for what is under the pointer - a selection (copy, highlight, note, search for it), a highlight (colour, note, copy, remove), a link (follow, copy its address) - and for the page (bookmark, back, forward, contents, search, go to); move to the top edge for the bar (sidebar, appearance, bookmark, menu); click links; move to the left or right edge for a see-through band with an arrow, and click it to turn the page; drag over text
 to select it - held at the top or bottom edge of the window, the text moves on and the
 selection with it, to the end of the chapter. What is selected can be pasted elsewhere
 with the middle mouse button, and Ctrl+C copies it (through `xclip`, `xsel` or, under
@@ -117,7 +119,7 @@ whole pages to turn rather than an endless scroll.
 |---|---|
 | Space, PgDn, Right / PgUp, Left | next / previous page |
 | Down, Up (or J, K), wheel | scroll by lines |
-| Home, End; `[` `]` or P N; G | start / end of the book; previous / next chapter; go to a place in percent |
+| Home, End; `[` `]` or P N; G | start / end of the book; previous / next chapter; go to a page by its number, or `40%` |
 | Tab, Shift+Tab, Enter | next / previous link on the page; follow it. Backspace comes back |
 | `/` or Ctrl+F | search; Enter or N next, P previous, Esc done |
 | T, Shift+B, A | side panel: contents, bookmarks, highlights (Tab next tab, Enter go, Del remove) |

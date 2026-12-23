@@ -17,6 +17,7 @@ use cogitata_render::{encode_png, Canvas};
 use crate::book::{self, Format};
 use crate::cli::Args;
 use crate::library::Disk;
+use crate::look::{self, Margins, Spacing, Typeface};
 use crate::reader::{Preferences, Reader, DEFAULT_FONT_PX};
 use crate::store::{self, book_key, font_cache, Store};
 use crate::{command, pageview, pdf, sidebar, window, Error};
@@ -118,8 +119,8 @@ impl Shell {
         let settings = Reader::view_settings(preferences, scale);
         // Hyphenation rules follow the book's language, where we have any.
         let language = book.metadata().language.clone().unwrap_or_default();
-        let mut session =
-            Session::open(book, Rc::clone(&self.fonts), settings, size, start).with_annotations(annotations);
+        let fonts = preferences.typeface.dress(&self.fonts);
+        let mut session = Session::open(book, fonts, settings, size, start).with_annotations(annotations);
         if let Some(hyphenator) = cogitata_hyphen::for_language(&language) {
             session = session.with_hyphenator(hyphenator);
         }
@@ -162,6 +163,9 @@ impl window::Host for Shell {
                 state.trim = Some(reader.preferences().trim);
                 state.cover = Some(reader.preferences().cover);
                 state.wide = Some(reader.preferences().wide);
+                state.font = Some(reader.preferences().typeface.label().to_lowercase());
+                state.spacing = Some(reader.preferences().spacing.label().to_owned());
+                state.margins = Some(reader.preferences().margins.label().to_lowercase());
                 state.sidebar_width = Some(reader.preferences().sidebar_width);
                 state.sidebar_pinned = Some(reader.preferences().sidebar_pinned);
                 state.sidebar_open = reader.sidebar_docked();
@@ -225,6 +229,21 @@ pub fn run(args: Args) -> Result<(), Error> {
         // Trimmed unless said otherwise: text, not paper, fills the window.
         trim: args.trim.or(state.trim).unwrap_or(true),
         wide: state.wide.unwrap_or(false),
+        typeface: state
+            .font
+            .as_deref()
+            .and_then(|name| look::named(&Typeface::ALL, Typeface::label, name))
+            .unwrap_or_default(),
+        spacing: state
+            .spacing
+            .as_deref()
+            .and_then(|name| look::named(&Spacing::ALL, Spacing::label, name))
+            .unwrap_or_default(),
+        margins: state
+            .margins
+            .as_deref()
+            .and_then(|name| look::named(&Margins::ALL, Margins::label, name))
+            .unwrap_or_default(),
         sidebar_width: state.sidebar_width.unwrap_or(sidebar::DEFAULT_WIDTH),
         sidebar_pinned: state.sidebar_pinned.unwrap_or(false),
         cover: state.cover.unwrap_or(false),

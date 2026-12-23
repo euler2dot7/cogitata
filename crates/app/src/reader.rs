@@ -16,12 +16,14 @@ use cogitata_fonts::FontBackend;
 use cogitata_model::{Chapter, LinkId, Locator, PageAim, Position, Target, TocEntry};
 use cogitata_render::{draw_text, Canvas, Color, Theme};
 
+use crate::appearance::{Appearance, LookHit, Setting};
 use crate::chrome::{draw_help, draw_sheet, draw_status, Sheet};
 use crate::chrome::{surface, UI_FONT};
 use crate::clipboard::{self, Clipboard, SystemClipboard};
 use crate::command::{Command, HELP};
 use crate::icons::{fill_shape, in_ribbon, in_rounded_rect};
 use crate::library::{Library, Nowhere};
+use crate::look::{Margins, Spacing, Typeface};
 use crate::menu::{Menu, MenuHit, MenuItem};
 use crate::notes::{NoteBox, NotePage, NoteText};
 use crate::opener::Opener;
@@ -37,6 +39,9 @@ pub const THEMES: [(&str, Theme); 3] =
     [("light", Theme::LIGHT), ("sepia", Theme::SEPIA), ("dark", Theme::DARK)];
 pub const DEFAULT_FONT_PX: f32 = 19.0;
 const FONT_STEP: f32 = 1.1;
+/// The pages of a book of text are counted once its layout has been the
+/// same for this long: not at every step of a window being resized.
+const COUNT_DELAY: Duration = Duration::from_millis(250);
 /// One step of zooming fixed pages.
 const ZOOM_STEP: f32 = 1.2;
 /// How long the page number stays in the corner after a page turn.
@@ -124,6 +129,10 @@ pub struct Preferences {
     /// Text runs across the whole window instead of a column of
     /// comfortable width.
     pub wide: bool,
+    /// The typeface of text, the height of its lines, its margins.
+    pub typeface: Typeface,
+    pub spacing: Spacing,
+    pub margins: Margins,
     /// The side panel: how wide it is (logical pixels), and whether
     /// it is kept open beside the page rather than laid over it.
     pub sidebar_width: f32,
@@ -144,13 +153,13 @@ impl Preferences {
         let base = ViewSettings::default();
         ViewSettings {
             font_px: self.font_px * scale,
-            margin_x: base.margin_x * scale,
+            line_height: self.spacing.factor(),
+            margin_x: self.margins.width() * scale,
             margin_top: base.margin_top * scale,
             margin_bottom: base.margin_bottom * scale,
             theme: THEMES[self.theme % THEMES.len()].1,
             pages: self.pages,
             max_line_em: if self.wide { 10_000.0 } else { base.max_line_em },
-            ..base
         }
     }
 }
@@ -175,8 +184,6 @@ struct Drawer {
 enum EntryKind {
     /// A page number to go to.
     Page,
-    /// How far into a book of text to go, in percent.
-    Place,
     /// Words to look for.
     Search,
 }
@@ -245,6 +252,10 @@ pub struct Reader {
     search_status: Option<String>,
     /// The menu, while it is open.
     menu: Option<Menu>,
+    /// The panel of how the book looks, while it is open.
+    look: Option<Appearance>,
+    /// When to go on counting the pages of a book of text.
+    count_due: Instant,
     /// Where on the page the menu of the right button came up: what
     /// its choices are about.
     aimed: Option<(f32, f32)>,
@@ -313,6 +324,8 @@ impl Reader {
             text_search: None,
             search_status: None,
             menu: None,
+            look: None,
+            count_due: Instant::now() + COUNT_DELAY,
             aimed: None,
             docked: None,
             docked_at: None,
@@ -500,6 +513,7 @@ impl Reader {
         let size = (width, self.window.1);
         if self.session.size() != size {
             self.session.resize(size.0, size.1);
+            self.count_due = Instant::now() + COUNT_DELAY;
             if let Some(paged) = &mut self.pages {
                 paged.view.resize(size.0, size.1);
             }
@@ -539,6 +553,7 @@ impl Reader {
 
     fn apply_preferences(&mut self) {
         self.session.set_settings(self.preferences.view(self.scale));
+        self.count_due = Instant::now() + COUNT_DELAY;
     }
 
     fn set_font(&mut self, px: f32) {
@@ -570,53 +585,122 @@ impl Reader {
         );
     }
 
-    /// Open the menu of how the book is laid out, under its button.
-    fn open_view_menu(&mut self) {
-        let item = |label, keys, on, command, new_group| MenuItem { label, keys, on, command, new_group };
-        let mode = self.preferences.pages;
-        let paged = self.pages.as_ref().map(|paged| paged.view.arrangement());
-        let mut items = vec![item("Search", "/", false, Command::Search, false)];
-        match paged {
-            Some(shown) => items.extend([
-                item("Go to page", "G", false, Command::GoToPage, false),
-                item("Fit whole page", "W", shown.zoom == Zoom::FitPage, Command::FitPage, true),
-                item("Fit width", "W", shown.zoom == Zoom::FitWidth, Command::FitWidth, false),
-                item("Trim margins", "X", shown.trim, Command::Trim, false),
-                item("Zoom in", "+", false, Command::FontLarger, false),
-                item("Zoom out", "\u{2212}", false, Command::FontSmaller, false),
-            ]),
-            None => items.extend([
-                item("Go to a place", "G", false, Command::GoToPage, false),
-                item("Text in a column", "W", !self.preferences.wide, Command::TextWidth(false), true),
-                item("Text across the window", "W", self.preferences.wide, Command::TextWidth(true), false),
-                item("Larger text", "+", false, Command::FontLarger, false),
-                item("Smaller text", "\u{2212}", false, Command::FontSmaller, false),
-            ]),
-        }
-        items.extend([
-            item("Pages: automatic", "D", mode == PageMode::Auto, Command::Pages(PageMode::Auto), true),
-            item("One page", "D", mode == PageMode::One, Command::Pages(PageMode::One), false),
-            item("Two pages", "D", mode == PageMode::Two, Command::Pages(PageMode::Two), false),
-        ]);
-        if paged.is_some() {
-            items.push(item("Cover page alone", "Shift+D", self.preferences.cover, Command::Cover, false));
-        }
-        let theme = self.preferences.theme % THEMES.len();
-        items.extend([
-            item("Light", "C", theme == 0, Command::SetTheme(0), true),
-            item("Sepia", "C", theme == 1, Command::SetTheme(1), false),
-            item("Dark", "C", theme == 2, Command::SetTheme(2), false),
-            item("Open a book", "O", false, Command::Open, true),
-            item("Full screen", "F", false, Command::Fullscreen, false),
-            item("Keys and mouse", "?", false, Command::Help, false),
-        ]);
+    fn set_typeface(&mut self, typeface: Typeface) {
+        self.preferences.typeface = typeface;
+        self.session.set_fonts(typeface.dress(&self.fonts));
+        self.count_due = Instant::now() + COUNT_DELAY;
+    }
+
+    /// Open the menu of what else there is to do, under its button.
+    fn open_menu(&mut self) {
+        let item = |label, keys, command| MenuItem { label, keys, command, new_group: false };
+        let items = vec![
+            item("Search", "/", Command::Search),
+            item("Go to page", "G", Command::GoToPage),
+            item("Open a book", "O", Command::Open),
+            item("Full screen", "F", Command::Fullscreen),
+            item("Keys and mouse", "?", Command::Help),
+        ];
         // The bar is shown and stays while its menu is open.
         self.bar.show();
+        let (right, top) = self.under_bar();
+        self.menu = Some(Menu::new(items, right, top));
+    }
+
+    /// Where a menu or a panel of the bar hangs: its right edge and top.
+    fn under_bar(&self) -> (f32, f32) {
         let (x, width) = self.bar.place_of(BarButton::Menu);
-        let mut menu = Menu::new(items, x + width, self.bar.height() + 1.0);
-        // Nothing is "the choice in force" of the whole menu: begin at the top.
-        menu.move_by(isize::MIN / 2);
-        self.menu = Some(menu);
+        (x + width, self.bar.height() + 6.0 * self.scale)
+    }
+
+    /// What there is to choose about how this book looks.
+    fn looks(&self) -> Vec<Setting> {
+        let preferences = &self.preferences;
+        let theme = preferences.theme % THEMES.len();
+        let themes = ["Light", "Sepia", "Dark"].into_iter().zip(0u8..);
+        let mode = preferences.pages;
+        let modes = [("Auto", PageMode::Auto), ("One", PageMode::One), ("Two", PageMode::Two)];
+        let theme =
+            Setting::one_of("Theme", "C", themes.map(|(l, n)| (l, theme == n.into(), Command::SetTheme(n))));
+        let pages = Setting::one_of("Pages", "D", modes.map(|(l, m)| (l, mode == m, Command::Pages(m))));
+        let (less, usual, more) = (Command::FontSmaller, Command::FontReset, Command::FontLarger);
+        if let Some(paged) = &self.pages {
+            let shown = paged.view.arrangement();
+            let zoom = format!("{:.0}%", paged.view.zoom_factor() * 100.0);
+            let fits =
+                [("Page", Zoom::FitPage, Command::FitPage), ("Width", Zoom::FitWidth, Command::FitWidth)];
+            return vec![
+                theme,
+                Setting::stepped("Zoom", zoom, less, usual, more),
+                Setting::one_of("Fit", "W", fits.map(|(l, zoom, command)| (l, shown.zoom == zoom, command))),
+                Setting::one_of(
+                    "Margins",
+                    "X",
+                    [("Whole", !shown.trim, Command::Trim), ("Trimmed", shown.trim, Command::Trim)],
+                ),
+                pages,
+                Setting::one_of(
+                    "Cover",
+                    "Shift+D",
+                    [("In a pair", !shown.cover, Command::Cover), ("Alone", shown.cover, Command::Cover)],
+                ),
+            ];
+        }
+        let widths = [("Narrow", false), ("Full", true)];
+        vec![
+            theme,
+            Setting::stepped("Text size", preferences.font_px.to_string(), less, usual, more),
+            Setting::one_of(
+                "Font",
+                "",
+                Typeface::ALL.map(|v| (v.label(), v == preferences.typeface, Command::Typeface(v))),
+            ),
+            Setting::one_of(
+                "Line spacing",
+                "",
+                Spacing::ALL.map(|v| (v.label(), v == preferences.spacing, Command::Spacing(v))),
+            ),
+            Setting::one_of(
+                "Margins",
+                "",
+                Margins::ALL.map(|v| (v.label(), v == preferences.margins, Command::Margins(v))),
+            ),
+            Setting::one_of(
+                "Text width",
+                "W",
+                widths.map(|(l, wide)| (l, wide == preferences.wide, Command::TextWidth(wide))),
+            ),
+            pages,
+        ]
+    }
+
+    /// A command while the panel of looks is open. What changes the
+    /// looks leaves it open, to be seen at once; anything else closes it.
+    fn execute_in_look(&mut self, command: Command) -> Effect {
+        let Some(mut look) = self.look.take() else {
+            return Effect::None;
+        };
+        let wanted = match command {
+            Command::Cancel | Command::Appearance => return Effect::Redraw,
+            Command::LineDown | Command::LineUp => {
+                look.move_by(if command == Command::LineDown { 1 } else { -1 });
+                None
+            }
+            Command::Right | Command::Left => look.beside(command == Command::Right),
+            Command::Confirm => None,
+            other => Some(other),
+        };
+        let effect = wanted.map_or(Effect::Redraw, |command| self.run_command(command));
+        if wanted.is_none_or(Command::is_about_looks) {
+            look.set(self.looks());
+            self.look = Some(look);
+        }
+        effect
+    }
+
+    /// Whether a menu or the panel of looks is over the page.
+    fn popup_open(&self) -> bool {
+        self.menu.is_some() || self.look.is_some()
     }
 
     fn set_page_mode(&mut self, mode: PageMode) {
@@ -658,7 +742,7 @@ impl Reader {
     pub fn execute(&mut self, command: Command) -> Effect {
         // Reading with the keyboard: the bar steps aside - unless its
         // menu is open, or is being opened.
-        let keep = self.menu.is_some() || command == Command::ViewMenu;
+        let keep = self.popup_open() || matches!(command, Command::Menu | Command::Appearance);
         let hidden = !keep && self.bar.hide();
         match self.run(command) {
             Effect::None if hidden => Effect::Redraw,
@@ -803,13 +887,11 @@ impl Reader {
         let (Some(paged), Some(source)) = (self.pages.as_mut(), self.session.book().pages()) else {
             match kind {
                 EntryKind::Search => self.search(typed),
-                EntryKind::Place => self.go_to_percent(&typed),
-                EntryKind::Page => {}
+                EntryKind::Page => self.go_to_typed(&typed),
             }
             return Effect::Redraw;
         };
         match kind {
-            EntryKind::Place => {}
             EntryKind::Search => self.search(typed),
             EntryKind::Page => match typed.parse::<usize>() {
                 Ok(number) if (1..=paged.view.page_count()).contains(&number) => {
@@ -884,7 +966,7 @@ impl Reader {
         self.notice = None;
         self.note_box = None;
         self.note_due = None;
-        let item = |label, keys, command, new_group| MenuItem { label, keys, on: false, command, new_group };
+        let item = |label, keys, command, new_group| MenuItem { label, keys, command, new_group };
         let mut items = Vec::new();
         let selected = match &self.pages {
             Some(paged) => paged.has_selection(),
@@ -926,15 +1008,15 @@ impl Reader {
         if self.session.can_go_forward() {
             items.push(item("Forward", "Shift+Backspace", Command::Forward, false));
         }
-        let go_to = if self.pages.is_some() { "Go to a page" } else { "Go to a place" };
         items.extend([
             item("Contents", "T", Command::Contents, true),
             item("Search", "/", Command::Search, false),
-            item(go_to, "G", Command::GoToPage, false),
+            item("Go to page", "G", Command::GoToPage, false),
             item("Open a book", "O", Command::Open, false),
-            item("View and more", "V", Command::ViewMenu, false),
+            item("Appearance", "V", Command::Appearance, false),
         ]);
         self.bar.hide();
+        self.look = None;
         self.aimed = Some((x, y));
         self.menu = Some(Menu::at(items, x, y));
         Effect::Redraw
@@ -982,17 +1064,38 @@ impl Reader {
         }
     }
 
-    /// Go to a place in a book of text, typed as a share of the book in
-    /// percent ("40", "12.5", "12,5%"). "Back" returns from there.
-    fn go_to_percent(&mut self, typed: &str) {
-        let number = typed.trim().trim_end_matches('%').replace(',', ".");
-        match number.parse::<f32>() {
-            Ok(percent) if (0.0..=100.0).contains(&percent) => {
-                self.focused = None;
-                self.session.go_to_fraction(percent / 100.0);
+    /// Go to a page of a book of text by its number, or to a share of
+    /// the book ("40%", "12,5%"). "Back" returns from there.
+    fn go_to_typed(&mut self, typed: &str) {
+        let share = typed.strip_suffix('%').map(|share| share.replace(',', ".").parse::<f32>());
+        let found = match share {
+            _ if typed.is_empty() => return,
+            Some(Ok(percent)) if (0.0..=100.0).contains(&percent) => {
+                self.session.go_to_fraction(percent / 100.0)
             }
-            _ if number.is_empty() => {}
-            _ => self.notice = Some("A place is a number from 0 to 100, in percent".into()),
+            Some(_) => false,
+            None => match typed.parse::<usize>() {
+                Ok(number) if number > 0 => self.session.go_to_book_page(number - 1),
+                _ => false,
+            },
+        };
+        if found {
+            self.focused = None;
+        } else {
+            let count = self.session.book_pages().count;
+            self.notice = Some(format!("There are pages 1 to {count}; 40% goes so far into the book"));
+        }
+    }
+
+    /// The pages in view and how many there are, as the status line has
+    /// them; with a sign that they are estimates until all are counted.
+    fn place_in_text(&self) -> String {
+        let pages = self.session.book_pages();
+        let about = if pages.exact { "" } else { "~" };
+        if pages.first == pages.last {
+            format!("{about}{} / {}", pages.first + 1, pages.count)
+        } else {
+            format!("{about}{}–{} / {}", pages.first + 1, pages.last + 1, pages.count)
         }
     }
 
@@ -1001,12 +1104,11 @@ impl Reader {
         let (kind, typed) = self.entry.as_ref()?;
         Some(match kind {
             EntryKind::Page => {
-                let count = self.pages.as_ref().map_or(0, |paged| paged.view.page_count());
+                let count = match &self.pages {
+                    Some(paged) => paged.view.page_count(),
+                    None => self.session.book_pages().count,
+                };
                 format!("Go to page: {typed}|   (1–{count})   Enter go  ·  Esc cancel")
-            }
-            EntryKind::Place => {
-                let now = self.session.page_info().progress * 100.0;
-                format!("Go to: {typed}|%   (0–100, now {now:.0})   Enter go  ·  Esc cancel")
             }
             EntryKind::Search => format!("Search: {typed}|   Enter find  ·  Esc cancel"),
         })
@@ -1081,7 +1183,7 @@ impl Reader {
         // has its own use for them.
         let over =
             self.entry.is_some() || self.editor.is_some() || self.help.is_some() || self.note_page.is_some();
-        let in_list = self.opener.is_some() || (self.drawer.is_some() && !over);
+        let in_list = self.opener.is_some() || ((self.drawer.is_some() || self.look.is_some()) && !over);
         let command = match command {
             Command::Right if !in_list => Command::PageDown,
             Command::Left if !in_list => Command::PageUp,
@@ -1113,18 +1215,21 @@ impl Reader {
         if self.drawer.is_some() {
             return self.execute_in_drawer(command);
         }
+        if self.look.is_some() {
+            return self.execute_in_look(command);
+        }
         // The menu, while open, takes the keys that move in it.
         if let Some(menu) = &mut self.menu {
             match command {
                 Command::LineDown => menu.move_by(1),
                 Command::LineUp => menu.move_by(-1),
                 Command::Confirm => {
-                    let chosen = menu.command(menu.selected());
+                    let chosen = menu.chosen();
                     self.menu = None;
                     return chosen.map_or(Effect::Redraw, |command| self.run_command(command));
                 }
                 // Any other key closes it; a command key then acts.
-                Command::Cancel | Command::ViewMenu => {
+                Command::Cancel | Command::Menu => {
                     self.menu = None;
                     return Effect::Redraw;
                 }
@@ -1139,8 +1244,13 @@ impl Reader {
         }
         // Choices that mean the same for every kind of book.
         match command {
-            Command::ViewMenu => {
-                self.open_view_menu();
+            Command::Menu => {
+                self.open_menu();
+                return Effect::Redraw;
+            }
+            Command::Appearance => {
+                self.bar.show();
+                self.look = Some(Appearance::new(self.looks()));
                 return Effect::Redraw;
             }
             Command::SetTheme(index) => {
@@ -1233,14 +1343,23 @@ impl Reader {
             Command::PageMode => self.next_page_mode(),
             Command::Fit => self.set_text_width(!self.preferences.wide),
             Command::TextWidth(wide) => self.set_text_width(wide),
+            Command::Typeface(typeface) => self.set_typeface(typeface),
+            Command::Spacing(spacing) => {
+                self.preferences.spacing = spacing;
+                self.apply_preferences();
+            }
+            Command::Margins(margins) => {
+                self.preferences.margins = margins;
+                self.apply_preferences();
+            }
             Command::FitPage | Command::FitWidth => {
                 self.notice = Some("Fitting the page is for PDF and DjVu; text fits by itself".into())
             }
             // Handled before this point.
-            Command::ViewMenu | Command::SetTheme(_) | Command::Pages(_) => {}
+            Command::Menu | Command::Appearance | Command::SetTheme(_) | Command::Pages(_) => {}
             Command::Right | Command::Left => {}
             Command::SearchSelection | Command::FollowLink | Command::CopyLink => {}
-            Command::GoToPage => self.entry = Some((EntryKind::Place, String::new())),
+            Command::GoToPage => self.entry = Some((EntryKind::Page, String::new())),
             Command::Trim | Command::Cover => self.notice = Some("That is for PDF pages".into()),
             Command::Search => self.entry = Some((EntryKind::Search, String::new())),
             Command::Copy => {
@@ -1276,8 +1395,7 @@ impl Reader {
     fn open_drawer(&mut self, tab: Tab, selected: Option<usize>) {
         self.menu = None;
         let theme = self.session.settings().theme;
-        // Where a place in the book is, as rows say it: the page of a
-        // book of pages, or how far into a book of text.
+        // Where a place in the book is, as rows say it: its page.
         let pages = self.session.book().pages();
         let session = &self.session;
         let place = |chapter: usize, position: Position, anchor: Option<&str>| -> String {
@@ -1288,7 +1406,7 @@ impl Reader {
                     let page = named.unwrap_or_else(|| source.page_at(&Locator { chapter, position }));
                     (page + 1).to_string()
                 }
-                None => format!("{:.0}%", session.chapter_fraction(chapter) * 100.0),
+                None => (session.book_page_of(&Locator { chapter, position }) + 1).to_string(),
             }
         };
         let here = self.session.locator();
@@ -1308,8 +1426,12 @@ impl Reader {
                 TocEntry::walk(self.session.toc(), &mut |_, entry| all.push(entry));
                 for node in self.outline.visible() {
                     let Some(entry) = all.get(node) else { break };
-                    let detail =
-                        place(entry.target.chapter, Position::default(), entry.target.anchor.as_deref());
+                    let detail = match pages {
+                        Some(_) => {
+                            place(entry.target.chapter, Position::default(), entry.target.anchor.as_deref())
+                        }
+                        None => (session.book_page_of_entry(node, &entry.target) + 1).to_string(),
+                    };
                     rows.push(Row {
                         depth: self.outline.depth(node),
                         title: entry.title.clone(),
@@ -1432,7 +1554,11 @@ impl Reader {
     /// Rebuild the sidebar's rows after something they show has changed.
     fn refresh_drawer(&mut self) {
         if let Some(drawer) = self.drawer.as_ref().or(self.docked.as_ref()) {
+            let scroll = drawer.sidebar.scroll();
             self.open_drawer(drawer.sidebar.tab(), Some(drawer.sidebar.selected()));
+            if let Some(drawer) = self.drawer.as_mut().or(self.docked.as_mut()) {
+                drawer.sidebar.keep_scroll(scroll);
+            }
         }
     }
 
@@ -1651,7 +1777,7 @@ impl Reader {
         };
         self.note_due = None;
         let (x, y) = (self.pointer.0 - self.dock(), self.pointer.1);
-        if self.covered() || self.menu.is_some() || self.session.reference_at(x, y) != Some(link) {
+        if self.covered() || self.popup_open() || self.session.reference_at(x, y) != Some(link) {
             return false;
         }
         let (width, height) = self.session.size();
@@ -1759,12 +1885,10 @@ impl Reader {
         if let Some((kind, typed)) = &mut self.entry {
             match kind {
                 EntryKind::Page => {
+                    // In a book of text a share of it can be given too.
+                    let share = self.pages.is_none();
+                    let part = |ch: &char| ch.is_ascii_digit() || (share && matches!(ch, '.' | ',' | '%'));
                     let room = 7usize.saturating_sub(typed.len());
-                    typed.extend(text.chars().filter(char::is_ascii_digit).take(room));
-                }
-                EntryKind::Place => {
-                    let room = 5usize.saturating_sub(typed.len());
-                    let part = |ch: &char| ch.is_ascii_digit() || matches!(ch, '.' | ',');
                     typed.extend(text.chars().filter(part).take(room));
                 }
                 EntryKind::Search => typed.extend(text.chars().filter(|ch| !ch.is_control())),
@@ -1934,7 +2058,7 @@ impl Reader {
         self.selecting = false;
         // (A press while a menu is open is for the menu, or closes it:
         // what is selected stays, for the menu's choice to act on.)
-        let aside = self.covered() || self.bar.contains(y) || self.menu.is_some();
+        let aside = self.covered() || self.bar.contains(y) || self.popup_open();
         if let (Some(paged), Some(source), false) = (self.pages.as_mut(), self.session.book().pages(), aside)
         {
             // On text, a drag selects; beside it, it moves the page.
@@ -1968,7 +2092,7 @@ impl Reader {
                 self.dragging && self.note_text().is_some_and(|(text, session)| text.drag(session, x, y));
             return if changed { Effect::Redraw } else { Effect::None };
         }
-        if self.covered() || self.menu.is_some() {
+        if self.covered() || self.popup_open() {
             return Effect::None;
         }
         self.dragging |= (x - x0).abs().max((y - y0).abs()) >= DRAG_THRESHOLD;
@@ -2303,7 +2427,20 @@ impl Reader {
                     self.menu = Some(menu);
                     Effect::None
                 }
-                MenuHit::Outside => Effect::Redraw,
+                MenuHit::Outside => self.click_beside(BarButton::Menu, x, y),
+            };
+        }
+        if let Some(look) = &self.look {
+            return match look.hit(x, y) {
+                LookHit::Choice(setting, choice) => match look.command(setting, choice) {
+                    Some(command) => self.run(command),
+                    None => Effect::None,
+                },
+                LookHit::Inside => Effect::None,
+                LookHit::Outside => {
+                    self.look = None;
+                    self.click_beside(BarButton::Appearance, x, y)
+                }
             };
         }
         if let Some(at) = self.progress.pointed() {
@@ -2370,6 +2507,15 @@ impl Reader {
         Effect::Redraw
     }
 
+    /// A click beside an open menu or panel closes it, and does no more
+    /// - unless it is on another button of the bar.
+    fn click_beside(&mut self, own: BarButton, x: f32, y: f32) -> Effect {
+        match self.bar.button_at(x, y) {
+            Some(button) if button != own => self.run(button.command()),
+            _ => Effect::Redraw,
+        }
+    }
+
     /// The wheel (or a two-finger swipe) moved by `notches`, positive
     /// towards the end of the book; fractions come from touchpads and
     /// high-resolution wheels.
@@ -2415,6 +2561,8 @@ impl Reader {
             return if moved { Effect::Redraw } else { Effect::None };
         }
         self.note_box = None;
+        // The page is to be read on: what hangs over it goes.
+        (self.menu, self.look) = (None, None);
 
         let forward = wheel.pending > 0.0;
         let (down, up) = (Command::LineDown, Command::LineUp);
@@ -2495,6 +2643,9 @@ impl Reader {
                 matches!(drawer.sidebar.hit(x, y), Hit::Tab(_) | Hit::Row(_) | Hit::Fold(_) | Hit::Pin)
             }
             None if self.menu.as_ref().is_some_and(|menu| matches!(menu.hit(x, y), MenuHit::Item(_))) => true,
+            None if self.look.as_ref().is_some_and(|look| look.hit(x, y) != LookHit::Outside) => {
+                matches!(self.look.as_ref().map(|look| look.hit(x, y)), Some(LookHit::Choice(..)))
+            }
             None if self.progress.pointed().is_some() || self.turner.aimed().is_some() => true,
             None if self.bar.contains(y) => self.bar.button_at(x, y).is_some(),
             None => match (&self.pages, self.session.book().pages()) {
@@ -2520,10 +2671,14 @@ impl Reader {
             // Both are told, so that each can step back for the other.
             None => {
                 let over_menu = self.menu.as_mut().is_some_and(|menu| menu.hover(x, y));
-                let chrome = over_menu | self.bar.pointer(x, y, Instant::now()) | self.progress.pointer(x, y);
+                let over_look = self.look.as_mut().is_some_and(|look| look.hover(x, y));
+                let chrome = over_menu
+                    | over_look
+                    | self.bar.pointer(x, y, Instant::now())
+                    | self.progress.pointer(x, y);
                 // The arrows keep out of the way of what is drawn over
                 // the page.
-                let taken = self.menu.is_some() || self.bar.contains(y) || self.progress.pointed().is_some();
+                let taken = self.popup_open() || self.bar.contains(y) || self.progress.pointed().is_some();
                 let notes = if taken { self.note_box.take().is_some() } else { self.watch_reference(x, y) };
                 // (A box by the edge has the pointer, not the band under it.)
                 let boxed = self.note_box.as_ref().is_some_and(|note| note.holds(x, y));
@@ -2561,12 +2716,17 @@ impl Reader {
         let moving = self.edge.map(|edge| edge.due);
         // And the note of a reference the pointer rests on, coming up.
         let note = self.note_due.map(|(_, due)| due);
-        [self.indicator.1, naming, moving, note].into_iter().flatten().min()
+        // And the pages of a book of text being counted.
+        let counting = (self.pages.is_none() && !self.session.pages_counted()).then_some(self.count_due);
+        [self.indicator.1, naming, moving, note, counting].into_iter().flatten().min()
     }
 
     /// Use a quiet moment: draw the page that will be wanted next.
     /// `true` if something was done (and more may be left to do).
     pub fn idle(&mut self) -> bool {
+        if self.pages.is_none() {
+            return self.count_pages();
+        }
         if self.covered() {
             return false;
         }
@@ -2583,6 +2743,21 @@ impl Reader {
             return true;
         }
         paged.view.draw_ahead(source, &theme)
+    }
+
+    /// Count the pages of one more chapter of a book of text, if its
+    /// layout has come to rest. Once all are known the numbers on screen
+    /// are brought up to date.
+    fn count_pages(&mut self) -> bool {
+        if self.session.pages_counted() || Instant::now() < self.count_due {
+            return false;
+        }
+        self.session.count_pages();
+        if self.session.pages_counted() {
+            self.refresh_drawer();
+            self.repaint = true;
+        }
+        true
     }
 
     /// Whether quiet-moment work changed what is on screen, once.
@@ -2676,7 +2851,7 @@ impl Reader {
         let highlights: Vec<(Stretch, Color)> =
             self.page_highlights(&theme).into_iter().map(|(_, stretch, color)| (stretch, color)).collect();
         // What the bar's worded buttons say, and how far the reader is.
-        let mut page_words: Option<(String,)> = None;
+        let mut page_words: Option<String> = None;
         let progress;
         let pointed = self.progress.pointed();
         let pointed_title = pointed.and_then(|at| self.progress.title_at(at)).map(str::to_owned);
@@ -2701,7 +2876,7 @@ impl Reader {
                 if self.indicator.1.is_some_and(|until| now >= until) {
                     self.indicator.1 = None;
                 }
-                page_words = Some((pages.clone(),));
+                page_words = Some(pages.clone());
                 progress = (in_view.1 + 1) as f32 / view.page_count().max(1) as f32;
                 // Pointing at the progress line says what is there.
                 let pointing = pointed.map(|at| {
@@ -2755,14 +2930,12 @@ impl Reader {
                 self.session.paint(canvas);
                 let area = self.session.text_area();
                 let info = self.session.page_info();
-                let pages = match info.shown {
-                    2 => format!("{}–{}", info.page + 1, info.page + 2),
-                    _ => (info.page + 1).to_string(),
-                };
-                let right = format!("{pages} / {}  ·  {:.0}%", info.page_count, info.progress * 100.0);
+                let right = self.place_in_text();
                 progress = info.progress;
-                let pointing = pointed
-                    .map(|at| format!("{}   {:.0}%", pointed_title.clone().unwrap_or_default(), at * 100.0));
+                let pointing = pointed.map(|at| {
+                    let page = self.session.book_page_at(at) + 1;
+                    format!("{}   page {page}", pointed_title.clone().unwrap_or_default())
+                });
                 let left = prompt
                     .clone()
                     .or(pointing)
@@ -2811,16 +2984,29 @@ impl Reader {
                 let margins = self.side_margins(canvas.width() as f32);
                 self.turner.draw(canvas, &theme, self.scale, margins);
                 let title = self.title();
-                let place = page_words
-                    .as_ref()
-                    .map_or_else(|| format!("{:.0}%", progress * 100.0), |(pages,)| pages.clone());
-                let state = BarState { title: &title, place: &place, bookmarked };
-                if self.menu.is_some() {
+                // Text has its page number under it; the bar says the section.
+                let place = match page_words {
+                    Some(pages) => pages,
+                    None if self.bar.is_shown() => self.section_title(),
+                    None => String::new(),
+                };
+                let place = if place == title { "" } else { &place };
+                let pressed = match (&self.look, &self.menu) {
+                    (Some(_), _) => Some(BarButton::Appearance),
+                    (None, Some(menu)) if menu.hangs() => Some(BarButton::Menu),
+                    _ => None,
+                };
+                let state = BarState { title: &title, place, bookmarked, pressed };
+                if self.popup_open() {
                     self.bar.hold_tooltip();
                 }
                 self.bar.draw(canvas, &*fonts, &theme, self.scale, &state, Instant::now());
                 if let Some(menu) = &mut self.menu {
                     menu.draw(canvas, &*fonts, &theme, self.scale);
+                }
+                let under = self.under_bar();
+                if let Some(look) = &mut self.look {
+                    look.draw(canvas, &*fonts, &theme, self.scale, under);
                 }
                 if let Some(note) = &self.note_box {
                     note.draw(canvas, &mut self.session, &theme);
@@ -3126,6 +3312,7 @@ mod tests {
         let book = Noted(Metadata::default(), 22);
         let mut reader = reader_of(Box::new(book), Zoom::FitPage, PageMode::Two, 320.0, false);
         reader.resize(1400, 600);
+        while reader.session.count_pages() {}
         paint(&mut reader);
         let columns: Vec<_> = reader.session.pages_in_view().map(|(rect, _)| rect).collect();
         assert_eq!(columns.len(), 2);
@@ -3139,6 +3326,7 @@ mod tests {
         let book = Noted(Metadata::default(), 0);
         let mut reader = reader_of(Box::new(book), Zoom::FitPage, PageMode::Two, 320.0, false);
         reader.resize(1400, 600);
+        while reader.session.count_pages() {}
         paint(&mut reader);
         let (x, y) = references(&reader)[0];
         reader.hover(x, y);
@@ -3429,6 +3617,9 @@ mod tests {
             trim: false,
             cover: false,
             wide: false,
+            typeface: Typeface::default(),
+            spacing: Spacing::default(),
+            margins: Margins::default(),
             sidebar_width,
             sidebar_pinned,
         };
@@ -3437,6 +3628,8 @@ mod tests {
         let session = Session::open(book, Rc::clone(&fonts), settings, WINDOW, None);
         let mut reader = Reader::new(session, fonts, preferences, 1.0);
         reader.follow_session();
+        // As after a quiet moment: nothing is left to wake up for.
+        while reader.session.count_pages() {}
         reader
     }
 
@@ -3619,30 +3812,110 @@ mod tests {
     }
 
     #[test]
-    fn a_place_in_a_book_of_text_is_gone_to_in_percent_and_back_and_forward_return() {
+    fn a_page_of_a_book_of_text_is_gone_to_by_its_number_and_back_and_forward_return() {
         let mut reader =
             reader_of(Box::new(Prose(Metadata::default())), Zoom::FitPage, PageMode::One, 320.0, false);
         let start = reader.session.locator();
-        reader.execute(Command::GoToPage);
-        assert!(reader.wants_text());
+        let count = reader.session.book_pages().count;
+        assert!(count > 10);
+        assert_eq!(reader.place_in_text(), format!("1 / {count}"));
+        let go = |reader: &mut Reader, typed: &str| {
+            reader.execute(Command::GoToPage);
+            assert!(reader.wants_text());
+            reader.insert_text(typed);
+            reader.execute(Command::Confirm);
+        };
         // Only what a number is made of is taken.
-        reader.insert_text("5x0%");
-        assert!(reader.prompt().unwrap().starts_with("Go to: 50|%"));
-        reader.execute(Command::Confirm);
-        let middle = reader.session.locator();
-        assert!((0.45..0.55).contains(&reader.session.page_info().progress), "{middle:?}");
+        go(&mut reader, "x5");
+        assert_eq!(reader.place_in_text(), format!("5 / {count}"));
+        let fifth = reader.session.locator();
         assert_eq!(reader.execute(Command::Back), Effect::Redraw);
         assert_eq!(reader.session.locator(), start);
         reader.execute(Command::Forward);
-        assert_eq!(reader.session.locator(), middle);
+        assert_eq!(reader.session.locator(), fifth);
         reader.execute(Command::Forward);
         assert_eq!(reader.notice.as_deref(), Some("Nothing to go forward to"));
-        // What is not a place is said to be none, and nothing moves.
-        reader.execute(Command::GoToPage);
-        reader.insert_text("250");
-        reader.execute(Command::Confirm);
-        assert!(reader.notice.as_deref().unwrap().starts_with("A place is a number"));
-        assert_eq!(reader.session.locator(), middle);
+        // What is no page is said to be none, and nothing moves.
+        for typed in ["0", "9999", "250%"] {
+            go(&mut reader, typed);
+            assert!(reader.notice.as_deref().unwrap().starts_with("There are pages 1 to "), "{typed}");
+            assert_eq!(reader.session.locator(), fifth);
+        }
+        // A share of the book will do as well.
+        go(&mut reader, "50%");
+        assert!((0.45..0.55).contains(&reader.session.page_info().progress));
+    }
+
+    /// Click the choice `label` of the setting `setting` in the open panel.
+    fn set_look(reader: &mut Reader, setting: &str, label: &str) {
+        paint(reader);
+        let look = reader.look.as_ref().expect("the panel is open");
+        let row = look.settings().iter().position(|known| known.label == setting).expect(setting);
+        let choice = look.settings()[row].choices.iter().position(|known| known.label == label).expect(label);
+        let mut points = (0..WINDOW.0).step_by(6).flat_map(|x| (0..WINDOW.1).step_by(6).map(move |y| (x, y)));
+        let wanted = LookHit::Choice(row, choice);
+        let (x, y) = points.find(|&(x, y)| look.hit(x as f32, y as f32) == wanted).unwrap();
+        click_at(reader, x as f32, y as f32);
+    }
+
+    /// The choice in force of each setting in the open panel.
+    fn looks_in_force(reader: &Reader) -> Vec<String> {
+        let look = reader.look.as_ref().expect("the panel is open");
+        let on = |setting: &Setting| setting.choices.iter().find(|choice| choice.on).unwrap().label.clone();
+        look.settings().iter().map(on).collect()
+    }
+
+    #[test]
+    fn the_panel_of_looks_stays_open_and_shows_what_is_chosen() {
+        let mut reader =
+            reader_of(Box::new(Prose(Metadata::default())), Zoom::FitPage, PageMode::One, 320.0, false);
+        reader.execute(Command::Appearance);
+        assert_eq!(looks_in_force(&reader), ["Light", "19", "Serif", "1.4", "Medium", "Narrow", "One"]);
+        for (setting, label) in [
+            ("Theme", "Dark"),
+            ("Text size", "+"),
+            ("Font", "Sans"),
+            ("Line spacing", "1.6"),
+            ("Margins", "Wide"),
+            ("Text width", "Full"),
+            ("Pages", "Two"),
+        ] {
+            set_look(&mut reader, setting, label);
+        }
+        assert_eq!(looks_in_force(&reader), ["Dark", "21", "Sans", "1.6", "Wide", "Full", "Two"]);
+        let settings = reader.session.settings();
+        assert_eq!((settings.font_px, settings.line_height, settings.margin_x), (21.0, 1.6, 80.0));
+        // The keys: those of the settings themselves, and the arrows.
+        reader.execute(Command::NextTheme);
+        reader.execute(Command::LineDown);
+        reader.execute(Command::Right);
+        assert_eq!(looks_in_force(&reader)[0], "Sepia");
+        // Another button of the bar leads on to its menu; reading on, or Esc, closes it.
+        let (x, width) = reader.bar.place_of(BarButton::Menu);
+        click_at(&mut reader, x + width / 2.0, 10.0);
+        assert!(reader.look.is_none() && reader.menu.is_some());
+        reader.execute(Command::Appearance);
+        assert!(reader.look.is_some() && reader.menu.is_none());
+        reader.execute(Command::PageDown);
+        assert!(reader.look.is_none());
+        reader.execute(Command::Appearance);
+        reader.execute(Command::Cancel);
+        assert!(reader.look.is_none());
+    }
+
+    #[test]
+    fn the_panel_of_looks_of_fixed_pages_has_their_settings() {
+        let mut reader = reader(320.0, false);
+        reader.execute(Command::Appearance);
+        set_look(&mut reader, "Fit", "Width");
+        set_look(&mut reader, "Margins", "Trimmed");
+        set_look(&mut reader, "Cover", "Alone");
+        let shown = reader.pages.as_ref().unwrap().view.arrangement();
+        assert_eq!((shown.zoom, shown.trim, shown.cover), (Zoom::FitWidth, true, true));
+        // Zoomed by hand it fits neither way; the key to the side still chooses one.
+        set_look(&mut reader, "Zoom", "+");
+        let look = reader.look.as_ref().unwrap();
+        assert!(look.settings()[2].choices.iter().all(|choice| !choice.on));
     }
 
     /// Forty blank pages in four parts of three chapters each: an entry
@@ -3802,7 +4075,7 @@ mod tests {
         click_at(&mut reader, 8.0, middle);
         assert_eq!(block(&reader), second);
         // The menu open over the page: the arrows keep out of its way.
-        reader.execute(Command::ViewMenu);
+        reader.execute(Command::Menu);
         assert!(reader.menu.is_some());
         click_at(&mut reader, width - 8.0, middle);
         assert_eq!(block(&reader), second, "that click only closed the menu");

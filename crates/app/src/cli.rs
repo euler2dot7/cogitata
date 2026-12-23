@@ -58,7 +58,7 @@ KEYS IN THE TERMINAL:
     Space, PgDn, Right          next page         PgUp, Left                    previous page
     Down, Up (or J, K)          scroll a line     Home, End                     start / end of the book
     [ and ]  (or P and N)       previous / next chapter
-    G                           go to a place, in percent
+    G                           go to a page by its number, or 40%
     Tab, Shift+Tab              next / previous link on the page
     Enter                       follow the link   Backspace                     back from a jump
     / or Ctrl+F                 search            Enter or N, P                 next, previous
@@ -123,8 +123,9 @@ KEYS:
     W                           text: full width  / or Ctrl+F                   search (N, P: next, previous)
     H                           highlight         M                             write a note
     A                           highlights list   Del                           remove highlight
-    V                           view menu         Home, End                     start / end of the book
-    G                           go to, in percent Shift+Backspace               forward, after going back
+    V                           appearance        Home, End                     start / end of the book
+    G                           go to page (or 40%) Shift+Backspace               forward, after going back
+    F10                         menu
     O                           open a book       right mouse button            menu for what is under it
     Q                           quit
 

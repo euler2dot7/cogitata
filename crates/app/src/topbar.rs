@@ -4,15 +4,16 @@
 //! reaches the top edge and goes away when the pointer leaves or a key is
 //! pressed. It holds very little: at the left the button of the side
 //! panel, in the middle the book's title and where the reader is, at
-//! the right the bookmark and a menu with everything else. Resting the
+//! the right how the book looks, the bookmark, and a menu with
+//! everything else. Resting the
 //! pointer on a button names it and its key.
 
 use std::time::{Duration, Instant};
 
-use cogitata_fonts::FontBackend;
+use cogitata_fonts::{Family, FontBackend, FontKey};
 use cogitata_render::{draw_text, Canvas, Theme};
 
-use crate::chrome::{border, elide, surface, UI_FONT};
+use crate::chrome::{border, elide, fill_rounded, surface, UI_BOLD, UI_FONT};
 use crate::command::Command;
 use crate::icons::{draw_icon, fill_shape, in_rounded_rect, Icon};
 
@@ -21,6 +22,9 @@ const HEIGHT: f32 = 40.0;
 const BUTTON_WIDTH: f32 = 36.0;
 const EDGE: f32 = 6.0;
 const TITLE_PX: f32 = 13.5;
+/// The two letters on the button of how the book looks.
+const LETTERS_PX: f32 = 16.0;
+const LETTERS_FONT: FontKey = FontKey { family: Family::Serif, bold: true, italic: false };
 /// The hidden bar appears when the pointer comes this close to the top...
 const REVEAL: f32 = 22.0;
 /// ...and the shown bar stays until the pointer is this far below it.
@@ -31,20 +35,24 @@ const TOOLTIP_DELAY: Duration = Duration::from_millis(450);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BarButton {
     Sidebar,
+    /// Opens the panel of how the book looks.
+    Appearance,
     Bookmark,
     /// Opens the menu with everything else.
     Menu,
 }
 
 impl BarButton {
-    const ALL: [BarButton; 3] = [BarButton::Sidebar, BarButton::Bookmark, BarButton::Menu];
+    const ALL: [BarButton; 4] =
+        [BarButton::Sidebar, BarButton::Appearance, BarButton::Bookmark, BarButton::Menu];
 
     /// What pressing the button does: the same command its key gives.
     pub fn command(self) -> Command {
         match self {
             BarButton::Sidebar => Command::Sidebar,
             BarButton::Bookmark => Command::Bookmark,
-            BarButton::Menu => Command::ViewMenu,
+            BarButton::Appearance => Command::Appearance,
+            BarButton::Menu => Command::Menu,
         }
     }
 
@@ -53,7 +61,8 @@ impl BarButton {
         match self {
             BarButton::Sidebar => "Contents, bookmarks, highlights  (T)",
             BarButton::Bookmark => "Bookmark this page  (B)",
-            BarButton::Menu => "Menu: search, view, colours, help  (V)",
+            BarButton::Appearance => "Appearance: colours, text, pages  (V)",
+            BarButton::Menu => "Menu: search, open a book, help  (F10)",
         }
     }
 }
@@ -62,9 +71,11 @@ impl BarButton {
 #[derive(Debug, Clone, Copy)]
 pub struct BarState<'a> {
     pub title: &'a str,
-    /// Where the reader is: "241 / 721", "12%".
+    /// Where the reader is: the section, or "241 / 721".
     pub place: &'a str,
     pub bookmarked: bool,
+    /// The button whose panel or menu is open.
+    pub pressed: Option<BarButton>,
 }
 
 #[derive(Debug)]
@@ -157,6 +168,7 @@ impl TopBar {
         let (step, edge) = (BUTTON_WIDTH * self.scale, EDGE * self.scale);
         let left = match button {
             BarButton::Sidebar => edge,
+            BarButton::Appearance => self.width - edge - 3.0 * step,
             BarButton::Bookmark => self.width - edge - 2.0 * step,
             BarButton::Menu => self.width - edge - step,
         };
@@ -167,7 +179,7 @@ impl TopBar {
         if !self.contains(y) {
             return None;
         }
-        // In a window too narrow for three buttons the leftmost wins.
+        // In a window too narrow for all the buttons the leftmost wins.
         BarButton::ALL.into_iter().find(|&button| {
             let (left, width) = self.place_of(button);
             x >= left && x < left + width
@@ -196,17 +208,20 @@ impl TopBar {
 
         for button in BarButton::ALL {
             let (left, width) = self.place_of(button);
-            if self.hovered == Some(button) {
+            if self.hovered == Some(button) || state.pressed == Some(button) {
                 let inset = 3.0 * scale;
-                let (w, h) = (width - 2.0 * inset, height - 2.0 * inset);
+                let frame = (left + inset, inset, width - 2.0 * inset, height - 2.0 * inset);
                 let shade = surface(theme).mix(theme.text, 30);
-                fill_shape(canvas, (left + inset, inset), (w, h), shade, |x, y| {
-                    in_rounded_rect(x, y, (0.0, 0.0, w, h), 6.0 * scale)
-                });
+                fill_rounded(canvas, frame, (true, true), 6.0 * scale, shade);
             }
             let centre = (left + width / 2.0, middle);
             match button {
                 BarButton::Sidebar => draw_icon(canvas, Icon::Sidebar, centre, scale, theme.text),
+                BarButton::Appearance => {
+                    let px = LETTERS_PX * scale;
+                    let x = centre.0 - fonts.text_width(LETTERS_FONT, px, "Aa") / 2.0;
+                    draw_text(canvas, fonts, LETTERS_FONT, px, x, middle + px * 0.36, "Aa", theme.text);
+                }
                 BarButton::Menu => draw_icon(canvas, Icon::More, centre, scale, theme.text),
                 BarButton::Bookmark => {
                     let color = if state.bookmarked { theme.link } else { theme.text };
@@ -219,34 +234,23 @@ impl TopBar {
         // centred, unless the buttons are in the way.
         let px = TITLE_PX * scale;
         let free_left = EDGE * scale + step + px;
-        let free_right = self.width - EDGE * scale - 2.0 * step - px;
+        let free_right = self.width - EDGE * scale - 3.0 * step - px;
         let room = free_right - free_left;
         if room >= 60.0 * scale {
             let gap = px;
-            let place_width = fonts.text_width(UI_FONT, px, state.place);
-            // The place is short and always kept; the title gives way.
-            let title = elide(fonts, UI_FONT, px, state.title, (room - place_width - gap).max(0.0));
+            // The place has up to half of the room, the title the rest.
+            let place = elide(fonts, UI_FONT, px, state.place, room / 2.0);
+            let place_width = fonts.text_width(UI_FONT, px, &place);
+            let title = elide(fonts, UI_BOLD, px, state.title, (room - place_width - gap).max(0.0));
             let title_width =
-                if title.chars().count() > 1 { fonts.text_width(UI_FONT, px, &title) } else { 0.0 };
+                if title.chars().count() > 1 { fonts.text_width(UI_BOLD, px, &title) } else { 0.0 };
             let total = title_width + if title_width > 0.0 { gap } else { 0.0 } + place_width;
             let x = ((self.width - total) / 2.0).min(free_right - total).max(free_left).round();
             let baseline = middle + px * 0.36;
             if title_width > 0.0 {
-                let color = theme.text.mix(theme.background, 50);
-                draw_text(canvas, fonts, UI_FONT, px, x, baseline, &title, color);
+                draw_text(canvas, fonts, UI_BOLD, px, x, baseline, &title, theme.text);
             }
-            if place_width <= room {
-                draw_text(
-                    canvas,
-                    fonts,
-                    UI_FONT,
-                    px,
-                    x + total - place_width,
-                    baseline,
-                    state.place,
-                    theme.muted,
-                );
-            }
+            draw_text(canvas, fonts, UI_FONT, px, x + total - place_width, baseline, &place, theme.muted);
         }
 
         // The name of the button the pointer rests on, under it.
@@ -280,16 +284,17 @@ mod tests {
     }
 
     #[test]
-    fn three_buttons_at_any_width() {
+    fn four_buttons_at_any_width() {
         use BarButton::*;
         for width in [1200.0, 480.0, 360.0, 200.0] {
             let bar = bar(width);
             assert_eq!(bar.button_at(10.0, 10.0), Some(Sidebar), "{width}");
             assert_eq!(bar.button_at(width - 10.0, 10.0), Some(Menu));
             assert_eq!(bar.button_at(width - 50.0, 10.0), Some(Bookmark));
-            assert_eq!((bar.button_at(width / 2.0, 10.0), bar.button_at(10.0, 100.0)), (None, None));
+            assert_eq!(bar.button_at(width - 86.0, 10.0), Some(Appearance));
+            assert_eq!((bar.button_at(60.0, 10.0), bar.button_at(10.0, 100.0)), (None, None));
         }
-        assert_eq!(BarButton::Menu.command(), Command::ViewMenu);
+        assert_eq!(BarButton::Menu.command(), Command::Menu);
     }
 
     #[test]

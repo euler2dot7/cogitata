@@ -15,6 +15,7 @@
 
 mod cache;
 mod locate;
+mod recast;
 #[cfg(feature = "truetype")]
 mod set;
 
@@ -22,6 +23,7 @@ use std::rc::Rc;
 
 pub use cache::CachedLocator;
 pub use locate::{Chain, EmbeddedFont, FontFile, FontLocator, FontQuery, FontSource, Fontconfig};
+pub use recast::Recast;
 #[cfg(feature = "truetype")]
 pub use set::{FontNames, FontSet};
 

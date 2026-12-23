@@ -27,6 +27,10 @@ pub struct State {
     pub cover: Option<bool>,
     /// Text across the whole window rather than in a column.
     pub wide: Option<bool>,
+    /// The typeface, the spacing of lines and the margins, by name.
+    pub font: Option<String>,
+    pub spacing: Option<String>,
+    pub margins: Option<String>,
     /// The side panel: its width in logical pixels, and whether it is
     /// kept open beside the page.
     pub sidebar_width: Option<f32>,
@@ -94,6 +98,9 @@ impl State {
                 ["trim", value] => state.trim = Some(value == "1"),
                 ["cover", value] => state.cover = Some(value == "1"),
                 ["wide", value] => state.wide = Some(value == "1"),
+                ["font", value] => state.font = Some(value.to_owned()),
+                ["spacing", value] => state.spacing = Some(value.to_owned()),
+                ["margins", value] => state.margins = Some(value.to_owned()),
                 ["sidebar", width, pinned, open] => {
                     state.sidebar_width = width.parse().ok().filter(|width: &f32| width.is_finite());
                     state.sidebar_pinned = Some(pinned == "1");
@@ -146,6 +153,11 @@ impl State {
         for (name, value) in [("trim", self.trim), ("cover", self.cover), ("wide", self.wide)] {
             if let Some(value) = value {
                 out.push_str(&format!("{name}\t{}\n", u8::from(value)));
+            }
+        }
+        for (name, value) in [("font", &self.font), ("spacing", &self.spacing), ("margins", &self.margins)] {
+            if let Some(value) = value {
+                out.push_str(&format!("{name}\t{value}\n"));
             }
         }
         if let Some(width) = self.sidebar_width {
@@ -299,6 +311,9 @@ mod tests {
             zoom: Some("fit-width".into()),
             trim: Some(true),
             cover: Some(false),
+            font: Some("sans".into()),
+            spacing: Some("1.5".into()),
+            margins: Some("wide".into()),
             wide: Some(true),
             sidebar_width: Some(380.0),
             sidebar_pinned: Some(true),

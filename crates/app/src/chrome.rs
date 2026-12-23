@@ -8,6 +8,7 @@ use cogitata_fonts::{Family, FontBackend, FontKey};
 use cogitata_render::{draw_text, Canvas, Color, Theme};
 
 use crate::command::HelpSection;
+use crate::icons::fill_shape;
 
 pub const UI_FONT: FontKey = FontKey::regular(Family::Sans);
 pub const UI_BOLD: FontKey = FontKey { family: Family::Sans, bold: true, italic: false };
@@ -33,6 +34,48 @@ pub fn surface(theme: &Theme) -> Color {
 /// Hairlines that separate a surface from the page.
 pub fn border(theme: &Theme) -> Color {
     theme.background.mix(theme.text, 44)
+}
+
+/// Fill a rectangle (left, top, width, height) whose corners are rounded
+/// at its left and at its right end, as asked. Only the corners are
+/// sampled for smooth edges, so a large one costs little.
+pub fn fill_rounded(
+    canvas: &mut Canvas<'_>,
+    (left, top, width, height): (f32, f32, f32, f32),
+    (at_left, at_right): (bool, bool),
+    radius: f32,
+    color: Color,
+) {
+    let (x0, y0) = (left.round(), top.round());
+    let (width, height) = ((left + width).round() - x0, (top + height).round() - y0);
+    let size = radius.ceil().min((width / 2.0).floor()).min((height / 2.0).floor()).max(0.0);
+    let mut rect = |x: f32, y: f32, w: f32, h: f32| {
+        canvas.fill_rect(x as i32, y as i32, w.max(0.0) as u32, h.max(0.0) as u32, color);
+    };
+    rect(x0, y0 + size, width, height - 2.0 * size);
+    let (from, to) = (if at_left { size } else { 0.0 }, if at_right { size } else { 0.0 });
+    for y in [y0, y0 + height - size] {
+        rect(x0 + from, y, width - from - to, size);
+    }
+    for (rounded, x, centre_x) in [(at_left, x0, size), (at_right, x0 + width - size, 0.0)] {
+        for (y, centre_y) in [(y0, size), (y0 + height - size, 0.0)] {
+            if rounded && size > 0.0 {
+                fill_shape(canvas, (x, y), (size, size), color, |x, y| {
+                    (x - centre_x).hypot(y - centre_y) <= size
+                });
+            }
+        }
+    }
+}
+
+/// The ground of a box that comes up over the page - a menu, a panel:
+/// a surface with a hairline around it and rounded corners.
+pub fn draw_popup(canvas: &mut Canvas<'_>, theme: &Theme, scale: f32, frame: (f32, f32, f32, f32)) {
+    let round = 8.0 * scale;
+    let (left, top, width, height) = frame;
+    let outer = (left - 1.0, top - 1.0, width + 2.0, height + 2.0);
+    fill_rounded(canvas, outer, (true, true), round + 1.0, border(theme));
+    fill_rounded(canvas, frame, (true, true), round, surface(theme));
 }
 
 /// Shorten `text` with an ellipsis so it is at most `max_width` wide.

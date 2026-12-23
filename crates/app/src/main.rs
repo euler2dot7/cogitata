@@ -11,6 +11,8 @@ mod cli;
 mod store;
 
 #[cfg(feature = "gui")]
+mod appearance;
+#[cfg(feature = "gui")]
 mod chrome;
 #[cfg(feature = "gui")]
 mod clipboard;
@@ -22,6 +24,8 @@ mod gui;
 mod icons;
 #[cfg(feature = "gui")]
 mod library;
+#[cfg(feature = "gui")]
+mod look;
 #[cfg(feature = "gui")]
 mod menu;
 #[cfg(feature = "gui")]

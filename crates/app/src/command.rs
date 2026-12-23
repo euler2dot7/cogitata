@@ -3,6 +3,8 @@
 use cogitata_engine::PageMode;
 use winit::keyboard::KeyCode;
 
+use crate::look::{Margins, Spacing, Typeface};
+
 /// Something the user wants done. Input handlers produce commands; the
 /// reader executes them. Rebinding keys, adding a toolbar or scripting the
 /// reader only needs another producer of these values.
@@ -54,8 +56,7 @@ pub enum Command {
     PageMode,
     /// Next way of fitting fixed pages: whole page, width, text.
     Fit,
-    /// Ask for a place to go to: the number of a page, or how far into
-    /// a book of text, in percent.
+    /// Ask for the number of a page to go to.
     GoToPage,
     /// Leave out the empty margins of fixed pages, or show them again.
     Trim,
@@ -71,9 +72,11 @@ pub enum Command {
     SearchSelection,
     FollowLink,
     CopyLink,
-    /// Open the menu of how the book is laid out.
-    ViewMenu,
-    /// Choices of that menu (and of the bar), each a state rather than
+    /// Open the menu of what else there is to do.
+    Menu,
+    /// Open the panel of how the book looks, or close it.
+    Appearance,
+    /// Choices of that panel, each a state rather than
     /// a step: a theme by its number, how fixed pages are fitted, how
     /// many pages are shown, text across the window or in a column.
     SetTheme(u8),
@@ -81,6 +84,9 @@ pub enum Command {
     FitWidth,
     Pages(PageMode),
     TextWidth(bool),
+    Typeface(Typeface),
+    Spacing(Spacing),
+    Margins(Margins),
     Fullscreen,
     /// Show the books that can be opened: those read before, and the
     /// folders to look for others in.
@@ -88,6 +94,33 @@ pub enum Command {
     /// Show or hide the list of keys.
     Help,
     Quit,
+}
+
+impl Command {
+    /// Whether this changes how the book looks: the panel of that stays
+    /// open for it, and shows what has changed.
+    pub fn is_about_looks(self) -> bool {
+        use Command::*;
+        matches!(
+            self,
+            FontLarger
+                | FontSmaller
+                | FontReset
+                | NextTheme
+                | PageMode
+                | Fit
+                | Trim
+                | Cover
+                | SetTheme(_)
+                | FitPage
+                | FitWidth
+                | Pages(_)
+                | TextWidth(_)
+                | Typeface(_)
+                | Spacing(_)
+                | Margins(_)
+        )
+    }
 }
 
 /// The command for a typed character, for the bindings that are about the
@@ -125,7 +158,7 @@ pub const HELP: &[HelpSection] = &[
             ("[  or  P", "Previous chapter"),
             ("Backspace", "Back to where you were before a jump"),
             ("Shift+Backspace", "Forward again, after going back"),
-            ("G", "Go to a place: so many percent of the book"),
+            ("G", "Go to a page by its number (or 40%: so far into the book)"),
         ],
     },
     HelpSection {
@@ -144,7 +177,8 @@ pub const HELP: &[HelpSection] = &[
     HelpSection {
         title: "View",
         entries: &[
-            ("V", "Menu: search, view, colours, help"),
+            ("V", "Appearance: colours, text size, font, spacing, pages"),
+            ("F10", "Menu: search, go to, open a book, help"),
             ("D", "Pages: automatic, one or two"),
             ("W", "Text across the whole window, or in a column"),
             ("/  or  Ctrl+F", "Search; then Enter or N next, P previous"),
@@ -182,7 +216,7 @@ pub const HELP: &[HelpSection] = &[
     HelpSection {
         title: "Mouse",
         entries: &[
-            ("Move to the top edge", "Show the bar: panel, bookmark, menu"),
+            ("Move to the top edge", "Show the bar: panel, appearance, bookmark, menu"),
             ("Drag the panel's edge", "Make the side panel wider or narrower"),
             ("Click the pin", "Keep the side panel open beside the page"),
             ("Move to the bottom edge", "Chapters on the progress line; click to go"),
@@ -245,7 +279,8 @@ pub fn command_for(key: KeyCode, shift: bool) -> Option<Command> {
         KeyCode::KeyD if shift => Cover,
         KeyCode::KeyD => PageMode,
         KeyCode::KeyX => Trim,
-        KeyCode::KeyV => ViewMenu,
+        KeyCode::KeyV => Appearance,
+        KeyCode::F10 | KeyCode::ContextMenu => Menu,
         KeyCode::KeyW => Fit,
         KeyCode::KeyG => GoToPage,
         KeyCode::KeyO => Open,
