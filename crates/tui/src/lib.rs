@@ -52,6 +52,8 @@ pub use terminal::{Arrival, Console, Terminal};
 /// How long the rest of a key's sequence may take to arrive. An Esc
 /// with nothing after it for this long was the Esc key.
 const SEQUENCE_WAIT: Duration = Duration::from_millis(25);
+/// How long input is waited for before each chapter whose pages are counted.
+const COUNT_WAIT: Duration = Duration::from_millis(1);
 /// How often the size of the terminal is looked at, for terminals that
 /// do not report a change themselves.
 const SIZE_CHECK: Duration = Duration::from_millis(250);
@@ -90,8 +92,12 @@ pub fn run(reader: &mut Reader, console: &mut dyn Console, depth: ColorDepth) ->
             dirty = false;
         }
 
+        // While no key comes, the pages of the book are counted.
+        let counting = !decoder.is_waiting() && reader.counting();
         let wait = if decoder.is_waiting() {
             Some(SEQUENCE_WAIT)
+        } else if counting {
+            Some(COUNT_WAIT)
         } else if reports_size {
             None
         } else {
@@ -100,7 +106,14 @@ pub fn run(reader: &mut Reader, console: &mut dyn Console, depth: ColorDepth) ->
         bytes.clear();
         match console.read(&mut bytes, wait)? {
             Arrival::Data => decoder.feed(&bytes, &mut events),
-            Arrival::Nothing => decoder.flush(&mut events),
+            Arrival::Nothing => {
+                decoder.flush(&mut events);
+                if counting {
+                    reader.count_pages();
+                    // The numbers on screen are now the right ones.
+                    dirty |= !reader.counting();
+                }
+            }
             Arrival::Closed => return Ok(()),
         }
         for event in events.drain(..) {

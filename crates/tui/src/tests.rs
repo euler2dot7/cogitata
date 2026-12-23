@@ -153,7 +153,7 @@ fn a_page_is_set_in_cells() {
     assert_eq!(full.trim_end().chars().count(), 58, "{full:?}");
     // The status line names the part and the place; the line above it
     // shows how far the book is read.
-    assert!(lines[23].starts_with(" Part One") && lines[23].trim_end().ends_with("0%"), "{:?}", lines[23]);
+    assert!(lines[23].starts_with(" Part One") && lines[23].trim_end().contains("~1 / "), "{:?}", lines[23]);
     assert!(lines[22].starts_with(" ●") && lines[22].contains('┼'), "{:?}", lines[22]);
     assert_eq!(lines[21].trim(), "", "a blank row between the text and the progress line");
 }
@@ -195,7 +195,7 @@ fn two_pages_on_a_wide_terminal_and_a_column_on_one_page() {
     // the second page starts beyond the middle.
     let second = lines.iter().find(|line| line.len() > 80 && line[72..].contains("Paragraph")).is_some();
     assert!(second, "text on the right half");
-    assert!(lines[29].contains("1-2/"));
+    assert!(lines[29].contains("1-2 / "));
 
     press(&mut reader, Key::Char('d')); // auto -> one
     assert_eq!((reader.preferences().pages, reader.session().pages_shown()), (PageMode::One, 1));
@@ -316,11 +316,15 @@ fn dragging_selects_and_a_click_at_the_side_turns_the_page() {
 #[test]
 fn the_panel_lists_and_leads() {
     let mut reader = reader(60, 24);
+    while reader.count_pages() {}
+    let first_of_two = reader.session().book_page_at(0.34) + 1;
     press(&mut reader, Key::Char('b'));
     press(&mut reader, Key::Char('t'));
     let lines = screen(&mut reader);
     assert!(lines[0].starts_with(" Contents  Bookmarks  Highlights"));
-    assert!(lines[2].starts_with("▌Part One") && lines[3].contains("Part Two") && lines[3].contains("33%"));
+    assert!(lines[2].starts_with("▌Part One") && lines[3].contains("Part Two"));
+    // Each with the page it begins on.
+    assert!(first_of_two > 1 && lines[3].contains(&format!(" {first_of_two}")), "{:?}", lines[3]);
     // Too narrow to stand beside the page: the page keeps its width.
     assert_eq!(reader.session().size().0, 60);
 
@@ -383,6 +387,10 @@ impl Console for Script {
     }
 
     fn read(&mut self, into: &mut Vec<u8>, wait: Option<Duration>) -> io::Result<Arrival> {
+        // A quiet moment, in which pages are counted.
+        if wait == Some(crate::COUNT_WAIT) {
+            return Ok(Arrival::Nothing);
+        }
         self.waits.push(wait);
         Ok(match self.input.pop_front() {
             Some(bytes) if bytes.is_empty() => Arrival::Nothing,
@@ -416,6 +424,7 @@ fn the_loop_draws_reads_and_leaves() {
     // A whole screen at first, and again when the size changed.
     assert_eq!(console.written.matches("\x1b[2J").count(), 2);
     assert!(console.written.contains("Part One"));
+    assert!(!reader.counting(), "the pages were counted meanwhile");
     // What Ctrl+C copied went to the clipboard: the search found "Para",
     // and a selection takes whole words.
     assert!(console.written.contains("\x1b]52;c;UGFyYWdyYXBo\x1b\\"));

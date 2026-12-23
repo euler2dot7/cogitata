@@ -67,6 +67,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let painted = chapters.len().max(1) * 5;
 
     let relayout_time = relayout(&mut session);
+    // (The re-layout has made all the pages to be counted anew.)
+    let count_started = Instant::now();
+    let mut count_slowest = Duration::ZERO;
+    loop {
+        let t = Instant::now();
+        if !session.count_pages() {
+            break;
+        }
+        count_slowest = count_slowest.max(t.elapsed());
+    }
+    let count_time = count_started.elapsed();
     chapters.sort_by_key(|&(_, _, time)| std::cmp::Reverse(time));
     let total: Duration = chapters.iter().map(|&(_, _, time)| time).sum();
 
@@ -79,6 +90,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("load + layout, slowest:   {time:>10.2?}  (chapter {}, {page_count} pages)", chapter + 1);
     }
     println!("re-layout (font change):  {relayout_time:>10.2?}  (last chapter)");
+    println!("count all pages:          {count_time:>10.2?}  (slowest chapter {count_slowest:.2?})");
     println!("paint, average:           {:>10.2?}", paint_total / painted as u32);
     println!("paint, slowest:           {paint_max:>10.2?}");
     if let Some(peak) = peak_memory_kb() {

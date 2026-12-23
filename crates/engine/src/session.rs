@@ -15,6 +15,7 @@ use cogitata_render::{paint_page, Canvas, Theme};
 use crate::images::ImageStore;
 use crate::marker;
 use crate::note::{self, Excerpt};
+use crate::pagemap::{BookPages, PageMap};
 use crate::settings::{PageMode, ViewSettings};
 
 /// How many "back" steps are remembered.
@@ -107,6 +108,8 @@ pub struct Session {
     /// `weights[i]` is the total weight of all chapters before chapter `i`;
     /// one extra entry holds the grand total.
     weights: Vec<u64>,
+    /// The pages of the whole book, as far as they are counted.
+    page_map: PageMap,
     chapter_index: usize,
     chapter: Chapter,
     layout: ChapterLayout,
@@ -157,11 +160,13 @@ impl Session {
     ) -> Self {
         let mut weights = Vec::with_capacity(book.chapter_count() + 1);
         let mut total = 0;
-        for index in 0..book.chapter_count() {
+        let own: Vec<u64> = (0..book.chapter_count()).map(|index| book.chapter_weight(index)).collect();
+        for weight in &own {
             weights.push(total);
-            total += book.chapter_weight(index);
+            total += weight;
         }
         weights.push(total);
+        let page_map = PageMap::new(own, book.toc());
 
         let mut session = Self {
             book,
@@ -170,6 +175,7 @@ impl Session {
             size,
             images: ImageStore::default(),
             weights,
+            page_map,
             chapter_index: usize::MAX,
             chapter: Chapter::default(),
             layout: ChapterLayout::default(),
@@ -261,6 +267,45 @@ impl Session {
             shown: self.pages_shown().min(page_count - self.page.min(page_count - 1)),
             progress: ((before + own * within) / total).clamp(0.0, 1.0) as f32,
         }
+    }
+
+    /// Where the pages in view are among all pages of the book.
+    pub fn book_pages(&self) -> BookPages {
+        // After scrolling by lines the page in view begins within one of
+        // the chapter's own pages, and goes by the number of that one.
+        let start = self.layout.pages.get(self.page).map(|page| page.start).unwrap_or_default();
+        let first = match self.break_at {
+            Some(_) => self.page_map.page_of(self.chapter_index, start),
+            None => self.page_map.page(self.chapter_index, self.page),
+        };
+        let shown = self.page_info().shown.max(1);
+        let end = self.page_map.page(self.chapter_index, usize::MAX);
+        BookPages {
+            first,
+            last: (first + shown - 1).min(end).max(first),
+            count: self.page_map.count(),
+            exact: self.page_map.missing().is_none(),
+        }
+    }
+
+    /// The page of the book (from zero) that holds a place in it.
+    pub fn book_page_of(&self, locator: &Locator) -> usize {
+        self.page_map.page_of(locator.chapter, locator.position)
+    }
+
+    /// The page of the book that an entry of the contents leads to;
+    /// entries are numbered in depth-first order.
+    pub fn book_page_of_entry(&self, entry: usize, target: &Target) -> usize {
+        self.page_map.page_of_entry(entry, target.chapter)
+    }
+
+    /// The page of the book at a share of it, 0 to 1: where
+    /// [`Session::go_to_fraction`] goes.
+    pub fn book_page_at(&self, fraction: f32) -> usize {
+        self.place_at(fraction).map_or(0, |(chapter, within)| {
+            let pages = self.page_map.pages_in(chapter);
+            self.page_map.page(chapter, (within * pages as f64) as usize)
+        })
     }
 
     /// Index, in depth-first order, of the table-of-contents entry the
@@ -755,6 +800,47 @@ impl Session {
         exists
     }
 
+    /// Go to a page of the whole book by its number, counted from zero;
+    /// "back" returns. `false` if there are not so many.
+    pub fn go_to_book_page(&mut self, page: usize) -> bool {
+        // Only a number counted, not estimated, is the page meant.
+        while self.count_pages() {}
+        let Some((chapter, page)) = self.page_map.find(page) else {
+            return false;
+        };
+        let origin = self.locator();
+        if chapter != self.chapter_index {
+            self.load_chapter(chapter);
+        } else if self.break_at.take().is_some() {
+            self.layout();
+        }
+        self.show_page(page);
+        if self.locator() != origin {
+            self.remember(origin);
+        }
+        true
+    }
+
+    /// Count the pages of one more chapter: a piece of work for a quiet
+    /// moment. `false` once all are counted. Nothing of the chapter is
+    /// kept but where its pages begin.
+    pub fn count_pages(&mut self) -> bool {
+        let Some(index) = self.page_map.missing() else {
+            return false;
+        };
+        let chapter = self.read_chapter(index);
+        let sizes = self.images.sizes(&*self.book);
+        let config = self.layout_config(None);
+        let layout = layout_chapter(&chapter, &config, &*self.fonts, &sizes, &*self.hyphenator);
+        self.page_map.record(index, &layout, self.book.toc());
+        true
+    }
+
+    /// Whether every page of the book has been counted.
+    pub fn pages_counted(&self) -> bool {
+        self.page_map.missing().is_none()
+    }
+
     /// A jump was made from `origin`: "back" returns there, and there is
     /// no longer anything to go "forward" to.
     fn remember(&mut self, origin: Locator) {
@@ -905,6 +991,12 @@ impl Session {
         }
     }
 
+    /// Set the text in other fonts. The reader stays at the same text.
+    pub fn set_fonts(&mut self, fonts: Rc<dyn FontBackend>) {
+        self.fonts = fonts;
+        self.reflow();
+    }
+
     pub fn set_theme(&mut self, theme: Theme) {
         self.settings.theme = theme;
     }
@@ -1038,22 +1130,25 @@ impl Session {
         (before / total) as f32
     }
 
-    /// Go to a place given as a share of the whole book, 0 to 1.
-    pub fn go_to_fraction(&mut self, fraction: f32) -> bool {
-        let count = self.book.chapter_count();
-        if count == 0 {
-            return false;
-        }
+    /// The chapter at a share of the whole book, and how far into it.
+    fn place_at(&self, fraction: f32) -> Option<(usize, f64)> {
+        let last = self.book.chapter_count().checked_sub(1)?;
         let total = self.weights.last().copied().unwrap_or(0).max(1);
         let wanted = (f64::from(fraction.clamp(0.0, 1.0)) * total as f64) as u64;
-        let chapter =
-            self.weights.partition_point(|&before| before <= wanted).saturating_sub(1).min(count - 1);
+        let chapter = self.weights.partition_point(|&before| before <= wanted).saturating_sub(1).min(last);
+        let own = self.book.chapter_weight(chapter).max(1) as f64;
+        Some((chapter, (wanted.saturating_sub(self.weights[chapter]) as f64 / own).clamp(0.0, 1.0)))
+    }
+
+    /// Go to a place given as a share of the whole book, 0 to 1.
+    pub fn go_to_fraction(&mut self, fraction: f32) -> bool {
+        let Some((chapter, within)) = self.place_at(fraction) else {
+            return false;
+        };
         let origin = self.locator();
         if chapter != self.chapter_index {
             self.load_chapter(chapter);
         }
-        let own = self.book.chapter_weight(chapter).max(1) as f64;
-        let within = (wanted.saturating_sub(self.weights[chapter]) as f64 / own).clamp(0.0, 1.0);
         self.show_page((within * self.layout.pages.len() as f64) as usize);
         if self.locator() != origin {
             self.remember(origin);
@@ -1241,6 +1336,7 @@ impl Session {
         // The lines are different now; the page that holds the reading
         // position is found among the chapter's own pages again.
         self.break_at = None;
+        self.page_map.clear();
         self.layout();
         self.page = self.spread_start(self.layout.page_at(self.anchor));
     }
@@ -1256,17 +1352,25 @@ impl Session {
         page.saturating_sub((page + shown - first_left) % shown)
     }
 
-    fn layout(&mut self) {
+    fn layout_config(&self, break_at: Option<Position>) -> LayoutConfig {
         let page = self.spread().first;
-        let config = LayoutConfig {
+        LayoutConfig {
             width: page.w,
             height: page.h,
             base_px: self.settings.font_px,
             line_height: self.settings.line_height,
-            break_at: self.break_at,
-        };
+            break_at,
+        }
+    }
+
+    fn layout(&mut self) {
+        let config = self.layout_config(self.break_at);
         let sizes = self.images.sizes(&*self.book);
         self.layout = layout_chapter(&self.chapter, &config, &*self.fonts, &sizes, &*self.hyphenator);
+        // Pages counted from a line scrolled to are not the chapter's own.
+        if self.break_at.is_none() {
+            self.page_map.record(self.chapter_index, &self.layout, self.book.toc());
+        }
     }
 }
 

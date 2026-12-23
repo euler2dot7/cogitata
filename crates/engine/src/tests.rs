@@ -738,3 +738,51 @@ fn a_selection_goes_on_across_the_pages_of_a_spread() {
     // The end of the chapter is in view: there it stops.
     assert!(!s.scroll_selecting(true));
 }
+
+#[test]
+fn pages_are_numbered_through_the_whole_book() {
+    let mut s = open(None);
+    // Three chapters of one weight: 3 pages, 1 (a notice), 3. At first
+    // only the one in view is counted, the others are estimated.
+    let pages = s.book_pages();
+    assert_eq!((pages.first, pages.last, pages.count, pages.exact), (0, 0, 9, false));
+    assert!(s.count_pages() && s.count_pages() && !s.count_pages());
+    let pages = s.book_pages();
+    assert_eq!((pages.first, pages.count, pages.exact), (0, 7, true));
+    // Turning the pages counts them up one by one.
+    for expected in 1..7 {
+        assert!(s.next_page());
+        assert_eq!(s.book_pages().first, expected);
+    }
+    // A page is gone to by its number, and "back" returns.
+    assert!(s.go_to_book_page(2));
+    assert_eq!((at(&s), s.book_pages().first), ((0, 2), 2));
+    assert!(!s.go_to_book_page(7) && s.back());
+    assert_eq!(s.book_pages().first, 6);
+    // A line scrolled to is on the page it was on.
+    s.go_to_book_page(0);
+    s.scroll_lines(1);
+    assert_eq!(s.book_pages().first, 0);
+    assert!(s.go_to_book_page(1));
+    assert_eq!((at(&s), s.book_pages().first), ((0, 1), 1));
+    let place = s.locator();
+    assert_eq!((s.book_page_of(&place), s.book_page_at(0.0), s.book_page_at(1.0)), (1, 0, 6));
+    // Another size of the view: they are to be counted again.
+    s.resize(200, 1000);
+    assert!(!s.pages_counted());
+    assert!(s.go_to_book_page(2) && !s.go_to_book_page(3));
+    assert_eq!(s.book_pages().count, 3);
+}
+
+#[test]
+fn an_entry_of_the_contents_has_the_page_its_anchor_is_on() {
+    let mut s = open(None);
+    while s.count_pages() {}
+    let mut entries = Vec::new();
+    TocEntry::walk(s.toc(), &mut |_, entry| entries.push(entry.target.clone()));
+    for (index, target) in entries.iter().enumerate() {
+        let said = s.book_page_of_entry(index, target);
+        s.go_to(target);
+        assert_eq!(s.book_pages().first, said, "{target:?}");
+    }
+}

@@ -49,7 +49,7 @@ pub enum Command {
     PageMode,
     /// Ask for words to look for.
     Search,
-    /// Ask for a place in the book, in percent.
+    /// Ask for a page of the book (or a share of it, in percent).
     GoTo,
     /// Copy the selected text; with none selected, leave.
     Copy,
@@ -136,7 +136,7 @@ pub const HELP: &[HelpSection] = &[
             ("Home  End", "Start or end of the book"),
             ("]  or  N", "Next chapter"),
             ("[  or  P", "Previous chapter"),
-            ("G", "Go to a place, in percent"),
+            ("G", "Go to a page (or 40%)"),
             ("Backspace", "Back to where you were before a jump"),
         ],
     },

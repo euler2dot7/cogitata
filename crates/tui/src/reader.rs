@@ -9,7 +9,7 @@
 use cogitata_annotations::{AnnotationId, HighlightColor};
 use cogitata_engine::{Activation, PageMode, Session, ViewSettings};
 use cogitata_layout::Rect;
-use cogitata_model::{Target, TocEntry};
+use cogitata_model::{Locator, Target, TocEntry};
 use cogitata_render::Theme;
 
 use crate::command::{command_for, Command};
@@ -67,7 +67,7 @@ pub enum Outcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Asking {
     Search,
-    /// A place in the book, in percent.
+    /// A page of the book, or a share of it in percent.
     Place,
     Note(AnnotationId),
 }
@@ -393,14 +393,26 @@ impl Reader {
                 self.search = Some(text.to_owned());
                 self.find(true);
             }
-            Asking::Place => match text.trim_end_matches('%').trim().replace(',', ".").parse::<f32>() {
-                Ok(percent) if (0.0..=100.0).contains(&percent) => {
-                    self.session.go_to_fraction(percent / 100.0);
+            Asking::Place if text.is_empty() => {}
+            Asking::Place => {
+                let share = text.strip_suffix('%').map(|share| share.trim().replace(',', ".").parse::<f32>());
+                let found = match share {
+                    Some(Ok(percent)) if (0.0..=100.0).contains(&percent) => {
+                        self.session.go_to_fraction(percent / 100.0)
+                    }
+                    Some(_) => false,
+                    None => text
+                        .parse::<usize>()
+                        .is_ok_and(|number| number > 0 && self.session.go_to_book_page(number - 1)),
+                };
+                if found {
                     self.moved();
+                } else {
+                    let count = self.session.book_pages().count;
+                    self.notice =
+                        Some(format!("There are pages 1 to {count}; 40% goes so far into the book."));
                 }
-                _ if text.is_empty() => {}
-                _ => self.notice = Some("A place is a number from 0 to 100.".into()),
-            },
+            }
             Asking::Note(id) => {
                 let saved = self.session.set_note(id, text);
                 self.report(saved.map(|_| ()));
@@ -634,7 +646,7 @@ impl Reader {
 
     /// The rows of a tab and where each leads.
     fn rows(&self, tab: Tab) -> (Vec<Row>, Vec<Aim>) {
-        let percent = |chapter: usize| format!("{:.0}%", self.session.chapter_fraction(chapter) * 100.0);
+        let page = |page: usize| (page + 1).to_string();
         let mut rows = Vec::new();
         let mut aims = Vec::new();
         if tab == Tab::Contents {
@@ -642,7 +654,7 @@ impl Reader {
             TocEntry::walk(self.session.toc(), &mut |depth, entry| {
                 rows.push(Row {
                     text: entry.title.clone(),
-                    detail: percent(entry.target.chapter),
+                    detail: page(self.session.book_page_of_entry(aims.len(), &entry.target)),
                     depth,
                     current: current == Some(aims.len()),
                     keep_end: true,
@@ -658,7 +670,8 @@ impl Reader {
             } else {
                 annotation.quote.clone()
             };
-            let detail = percent(annotation.chapter);
+            let place = Locator { chapter: annotation.chapter, position: annotation.start };
+            let detail = page(self.session.book_page_of(&place));
             rows.push(Row { text, detail, depth: 0, current: false, keep_end: false });
             aims.push(Aim::Mark(annotation.id));
         }
@@ -866,7 +879,7 @@ impl Reader {
             Some((asking, text)) => {
                 let label = match asking {
                     Asking::Search => "Search: ",
-                    Asking::Place => "Go to, in percent: ",
+                    Asking::Place => "Go to page: ",
                     Asking::Note(_) => "Note: ",
                 };
                 draw_prompt(grid, y, label, text, &palette);
@@ -932,15 +945,30 @@ impl Reader {
     }
 
     fn status_right(&self) -> String {
-        let info = self.session.page_info();
         let bookmark = if self.session.bookmark_in_view().is_some() { "◆ " } else { "" };
-        let last = (info.page + info.shown).min(info.page_count);
-        let pages = if info.shown > 1 && last > info.page + 1 {
-            format!("{}-{}/{}", info.page + 1, last, info.page_count)
+        let pages = self.session.book_pages();
+        // Estimates, until all the pages are counted.
+        let about = if pages.exact { "" } else { "~" };
+        if pages.first == pages.last {
+            format!("{bookmark}{about}{} / {}", pages.first + 1, pages.count)
         } else {
-            format!("{}/{}", info.page + 1, info.page_count)
-        };
-        format!("{bookmark}{pages}  {:.0}%", info.progress * 100.0)
+            format!("{bookmark}{about}{}-{} / {}", pages.first + 1, pages.last + 1, pages.count)
+        }
+    }
+
+    /// Count the pages of one more chapter, in a quiet moment. `true`
+    /// if there was one to count.
+    pub fn count_pages(&mut self) -> bool {
+        let counted = self.session.count_pages();
+        if counted && self.session.pages_counted() {
+            self.refresh_panel();
+        }
+        counted
+    }
+
+    /// Whether the pages of the book are still being counted.
+    pub fn counting(&self) -> bool {
+        !self.session.pages_counted()
     }
 
     /// The place of a rectangle of the view on screen, for tests:
