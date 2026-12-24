@@ -19,7 +19,7 @@ use crate::cli::Args;
 use crate::library::Disk;
 use crate::look::{self, Margins, Spacing, Typeface};
 use crate::reader::{Preferences, Reader, DEFAULT_FONT_PX};
-use crate::store::{self, book_key, font_cache, Store};
+use crate::store::{self, book_key, font_cache, full_path, Store};
 use crate::{command, pageview, pdf, sidebar, window, Error};
 
 /// Choose the backend for a file; everything else works with
@@ -132,7 +132,7 @@ impl Shell {
     fn reader(&mut self, session: Session, file: &Path, preferences: Preferences, scale: f32) -> Reader {
         let mut reader = Reader::new(session, Rc::clone(&self.fonts), preferences, scale);
         reader.set_fallback_title(book::title_of(file));
-        reader.set_file(&std::fs::canonicalize(file).unwrap_or_else(|_| file.to_owned()));
+        reader.set_file(&full_path(file));
         reader.set_library(Box::new(Disk::new(Store::standard())));
         reader.follow_session();
         self.key = self.key_of(file);
@@ -142,7 +142,7 @@ impl Shell {
     /// The book was opened: it is the first of those read last.
     fn remember(&self, file: &Path, reader: &Reader) {
         let Some(store) = &self.store else { return };
-        let (path, title) = (book_key(file), reader.title());
+        let (path, title) = (full_path(file), reader.title());
         if let Err(error) = store.update(|state| state.remember(&path, &title, store::now())) {
             eprintln!("cogitata: could not save the list of recent books: {error}");
         }

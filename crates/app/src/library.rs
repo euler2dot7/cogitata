@@ -79,9 +79,8 @@ impl Library for Disk {
         let state = self.store.as_ref().map(Store::load).unwrap_or_default();
         let now = store::now();
         let recent = |book: store::RecentBook| {
-            let path = PathBuf::from(&book.path);
-            let missing = !path.exists();
-            Recent { path, title: book.title, age: now.saturating_sub(book.opened), missing }
+            let missing = !book.path.exists();
+            Recent { path: book.path, title: book.title, age: now.saturating_sub(book.opened), missing }
         };
         state.recent.into_iter().map(recent).collect()
     }
@@ -151,8 +150,8 @@ mod tests {
         let store = Store::at(dir.join("state"));
         store
             .update(|state| {
-                state.remember(&dir.join("gone.pdf").to_string_lossy(), "Gone", store::now() - 86_400);
-                state.remember(&here.to_string_lossy(), "Here", store::now() - 60);
+                state.remember(&dir.join("gone.pdf"), "Gone", store::now() - 86_400);
+                state.remember(&here, "Here", store::now() - 60);
             })
             .unwrap();
         let recent = Disk::new(Some(store)).recent();

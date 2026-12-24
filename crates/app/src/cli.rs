@@ -1,5 +1,6 @@
 //! Command-line arguments.
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 /// What `--help` prints: for the window, for the terminal, or for both,
@@ -196,12 +197,17 @@ pub enum Parsed {
     Version,
 }
 
-pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
+/// Read the arguments. They come as the system has them: the name of a
+/// file need not be readable text, and only what must be is made so.
+pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Parsed, String> {
     let mut args = Args::default();
     let mut book = None;
     let mut iter = arguments.into_iter();
     while let Some(argument) = iter.next() {
-        let mut value = |name: &str| iter.next().ok_or_else(|| format!("{name} needs a value"));
+        let mut raw = |name: &str| iter.next().ok_or_else(|| format!("{name} needs a value"));
+        let mut value = |name: &str| {
+            raw(name)?.into_string().map_err(|_| format!("{name}: the value is not readable text"))
+        };
         // One-based on the command line, zero-based inside.
         let ordinal = |name: &str, text: String| {
             text.parse::<usize>()
@@ -209,7 +215,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Parsed, Stri
                 .and_then(|n| n.checked_sub(1))
                 .ok_or(format!("{name}: expected a number from 1"))
         };
-        match argument.as_str() {
+        // A name that is not text can only be a file's.
+        match argument.to_str().unwrap_or_default() {
             "-h" | "--help" => return Ok(Parsed::Help),
             "-V" | "--version" => return Ok(Parsed::Version),
             "--font-size" => {
@@ -243,7 +250,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Parsed, Stri
             }
             "--trim" => args.trim = Some(true),
             "--no-trim" => args.trim = Some(false),
-            "--render" => args.render = Some(value("--render")?.into()),
+            "--render" => args.render = Some(raw("--render")?.into()),
             "--size" => {
                 let text = value("--size")?;
                 let size = text.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
@@ -273,7 +280,7 @@ mod tests {
     use super::*;
 
     fn parse_str(line: &str) -> Result<Parsed, String> {
-        parse(line.split_whitespace().map(String::from))
+        parse(line.split_whitespace().map(OsString::from))
     }
 
     #[test]
@@ -302,6 +309,20 @@ mod tests {
             Ok(Parsed::Run(Args { theme: Some("dark".into()), ..Args::default() }))
         );
         assert!(usage().contains("cogitata [OPTIONS] <BOOK>"));
+    }
+
+    #[test]
+    fn names_of_files_need_not_be_text() {
+        use std::os::unix::ffi::OsStringExt;
+        // "Книга.epub" as old systems wrote it (Windows-1251).
+        let name = || OsString::from_vec(b"\xca\xed\xe8\xe3\xe0.epub".to_vec());
+        let Ok(Parsed::Run(args)) = parse([name(), "--render".into(), name()]) else {
+            panic!("expected a run")
+        };
+        assert_eq!((args.book, args.render), (Some(name().into()), Some(name().into())));
+        // What has to be text says so.
+        assert!(parse(["--theme".into(), name()]).unwrap_err().contains("--theme"));
+        assert!(parse([name(), name()]).is_err(), "one book at a time");
     }
 
     #[test]

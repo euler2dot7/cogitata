@@ -5,8 +5,10 @@
 //! serialisation dependency.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use cogitata_model::{Locator, Position};
@@ -39,7 +41,7 @@ pub struct State {
     pub sidebar_open: bool,
     /// How the terminal reader was left; it keeps its own look.
     pub terminal: Option<TerminalState>,
-    /// Reading position by book (canonical file path).
+    /// Reading position by book (see [`book_key`]).
     pub books: BTreeMap<String, Locator>,
     /// The books opened last, the latest first.
     pub recent: Vec<RecentBook>,
@@ -52,7 +54,7 @@ const RECENT_LIMIT: usize = 30;
 /// when it was last opened (seconds since 1970).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecentBook {
-    pub path: String,
+    pub path: PathBuf,
     pub title: String,
     pub opened: u64,
 }
@@ -71,7 +73,7 @@ pub struct TerminalState {
 
 impl State {
     /// A book was opened now: it becomes the first of the recent ones.
-    pub fn remember(&mut self, path: &str, title: &str, now: u64) {
+    pub fn remember(&mut self, path: &Path, title: &str, now: u64) {
         self.recent.retain(|book| book.path != path);
         // (What cannot be written on one line of the file is tidied.)
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -82,8 +84,7 @@ impl State {
     /// The book opened last whose file is still there and which `suits`
     /// (the terminal does not show every format).
     pub fn last_book(&self, suits: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-        let files = self.recent.iter().map(|book| PathBuf::from(&book.path));
-        files.into_iter().find(|path| suits(path) && path.exists())
+        self.recent.iter().map(|book| &book.path).find(|path| suits(path) && path.exists()).cloned()
     }
 
     fn parse(text: &str) -> Self {
@@ -121,7 +122,7 @@ impl State {
                 }
                 ["recent", opened, path, title] => {
                     if let Ok(opened) = opened.parse() {
-                        let (path, title) = (path.to_owned(), title.to_owned());
+                        let (path, title) = (path_of_text(path), title.to_owned());
                         state.recent.push(RecentBook { path, title, opened });
                     }
                 }
@@ -184,8 +185,9 @@ impl State {
             }
         }
         for book in &self.recent {
-            if !book.path.contains(['\t', '\n']) {
-                out.push_str(&format!("recent\t{}\t{}\t{}\n", book.opened, book.path, book.title));
+            let path = text_of_path(&book.path);
+            if !path.contains(['\t', '\n']) {
+                out.push_str(&format!("recent\t{}\t{path}\t{}\n", book.opened, book.title));
             }
         }
         out
@@ -293,13 +295,59 @@ pub fn font_cache() -> Option<(PathBuf, Vec<PathBuf>)> {
     Some((cache.join("cogitata/fonts.tsv"), watched))
 }
 
-/// The key under which a book's position is stored.
+/// Where a book's file really is, whatever links and folders it was
+/// reached by.
+pub fn full_path(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+}
+
+/// The key under which a book's position is stored: its full path, as
+/// text.
 pub fn book_key(path: &Path) -> String {
-    fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()).to_string_lossy().into_owned()
+    text_of_path(&full_path(path))
+}
+
+/// Marks a path written byte by byte. (No full path begins like this.)
+const BYTES: &str = "bytes:";
+
+/// A path as text that means this path and no other. That is the path
+/// itself, but the system allows names that are not text (those of old
+/// archives often are not): then what is not is written as `%CA`.
+fn text_of_path(path: &Path) -> String {
+    if let Some(text) = path.to_str() {
+        return text.to_owned();
+    }
+    let mut out = BYTES.to_owned();
+    for chunk in path.as_os_str().as_bytes().utf8_chunks() {
+        out.push_str(&chunk.valid().replace('%', "%25"));
+        chunk.invalid().iter().for_each(|byte| out.push_str(&format!("%{byte:02X}")));
+    }
+    out
+}
+
+/// The path that [`text_of_path`] wrote.
+fn path_of_text(text: &str) -> PathBuf {
+    let Some(coded) = text.strip_prefix(BYTES) else {
+        return PathBuf::from(text);
+    };
+    let mut bytes = Vec::with_capacity(coded.len());
+    let mut rest = coded.as_bytes();
+    while let Some((&first, after)) = rest.split_first() {
+        let digit = |at: usize| after.get(at).and_then(|&digit| char::from(digit).to_digit(16));
+        let (byte, used) = match (first, digit(0), digit(1)) {
+            (b'%', Some(high), Some(low)) => ((high * 16 + low) as u8, 3),
+            _ => (first, 1),
+        };
+        bytes.push(byte);
+        rest = &rest[used..];
+    }
+    OsString::from_vec(bytes).into()
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+
     use super::*;
 
     #[test]
@@ -347,20 +395,44 @@ mod tests {
     #[test]
     fn the_books_opened_last_are_kept_the_latest_first() {
         let mut state = State::default();
-        state.remember("/books/a.epub", "A book", 100);
-        state.remember("/books/b.pdf", "Another\tbook\n of two lines", 200);
-        state.remember("/books/a.epub", "A book", 300);
-        let paths: Vec<&str> = state.recent.iter().map(|book| book.path.as_str()).collect();
-        assert_eq!(paths, ["/books/a.epub", "/books/b.pdf"], "one line a book, the latest first");
+        state.remember(Path::new("/books/a.epub"), "A book", 100);
+        state.remember(Path::new("/books/b.pdf"), "Another\tbook\n of two lines", 200);
+        state.remember(Path::new("/books/a.epub"), "A book", 300);
+        let paths: Vec<&Path> = state.recent.iter().map(|book| book.path.as_path()).collect();
+        assert_eq!(
+            paths,
+            ["/books/a.epub", "/books/b.pdf"].map(Path::new),
+            "one line a book, the latest first"
+        );
         assert_eq!(state.recent[1].title, "Another book of two lines");
         let again = State::parse(&state.serialize());
         assert_eq!(again.recent, state.recent);
         // No more than thirty are kept.
         for n in 0..40 {
-            state.remember(&format!("/books/{n}.fb2"), "", 1000 + n);
+            state.remember(Path::new(&format!("/books/{n}.fb2")), "", 1000 + n);
         }
-        assert_eq!((state.recent.len(), state.recent[0].path.as_str()), (30, "/books/39.fb2"));
+        assert_eq!((state.recent.len(), state.recent[0].path.as_path()), (30, Path::new("/books/39.fb2")));
         assert_eq!(State::parse(&state.serialize()).recent, state.recent, "a book without a title too");
+    }
+
+    #[test]
+    fn books_whose_names_are_not_text_are_told_apart_and_found_again() {
+        let path = |bytes: &[u8]| PathBuf::from(OsStr::from_bytes(bytes));
+        // Two names of five Cyrillic letters in Windows-1251, one with
+        // a sign that the writing of them uses itself.
+        let (first, second) =
+            (path(b"/b/50%25 \xca\xed\xe8\xe3\xe0.epub"), path(b"/b/50%25 \xcf\xee\xe2\xe5\xf1.epub"));
+        assert_ne!(book_key(&first), book_key(&second));
+        assert_eq!(text_of_path(&first), "bytes:/b/50%2525 %CA%ED%E8%E3%E0.epub");
+        let mut state = State::default();
+        state.remember(&first, "", 1);
+        state.remember(&second, "", 2);
+        let again = State::parse(&state.serialize());
+        assert_eq!(again.recent.iter().map(|book| &book.path).collect::<Vec<_>>(), [&second, &first]);
+        // Names that are text stay as they are, and nonsense is no harm.
+        assert_eq!(book_key(Path::new("/b/100%25 Книга.epub")), "/b/100%25 Книга.epub");
+        assert_eq!(path_of_text("/b/100%25"), Path::new("/b/100%25"));
+        assert_eq!(path_of_text("bytes:%zz%C"), Path::new("%zz%C"));
     }
 
     #[test]

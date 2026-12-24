@@ -11,7 +11,7 @@ use cogitata_tui::{CellMetrics, ColorDepth, Console, Plain, Preferences, Reader,
 
 use crate::book::{self, Format};
 use crate::cli::Args;
-use crate::store::{book_key, Store, TerminalState};
+use crate::store::{book_key, full_path, Store, TerminalState};
 use crate::Error;
 
 pub fn run(args: Args) -> Result<(), Error> {
@@ -115,7 +115,7 @@ pub fn run(args: Args) -> Result<(), Error> {
         store.update(|state| {
             // (It is the book read last, for the list of them and for
             // a start without a book named.)
-            state.remember(&key, &title, crate::store::now());
+            state.remember(&full_path(&path), &title, crate::store::now());
             state.books.insert(key, reader.session().locator());
             state.terminal = Some(terminal);
         })

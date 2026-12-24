@@ -66,7 +66,7 @@ use crate::store::annotations_path;
 type Error = Box<dyn std::error::Error>;
 
 fn main() -> ExitCode {
-    match cli::parse(std::env::args().skip(1)) {
+    match cli::parse(std::env::args_os().skip(1)) {
         Ok(Parsed::Help) => print!("{}", cli::usage()),
         Ok(Parsed::Version) => println!("cogitata {}", env!("CARGO_PKG_VERSION")),
         Ok(Parsed::Run(args)) => {
