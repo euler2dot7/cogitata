@@ -986,6 +986,30 @@ impl Reader {
         self.follow_search();
     }
 
+    /// Whether a page in view has a bookmark.
+    fn bookmarked(&self) -> bool {
+        let bookmark = match &self.pages {
+            Some(paged) => {
+                let (first, last) = paged.view.pages_in_view();
+                self.session.bookmark_on_pages(first, last)
+            }
+            None => self.session.bookmark_in_view(),
+        };
+        bookmark.is_some()
+    }
+
+    /// Bookmark what is in view, or remove its bookmark. Returns whether
+    /// it has one afterwards.
+    fn toggle_bookmark(&mut self) -> std::io::Result<bool> {
+        match &self.pages {
+            Some(paged) => {
+                let (first, last) = paged.view.pages_in_view();
+                self.session.toggle_bookmark_on_pages(first, last)
+            }
+            None => self.session.toggle_bookmark(),
+        }
+    }
+
     /// The words being looked for, on fixed pages or in the text.
     fn query(&self) -> Option<&str> {
         match &self.pages {
@@ -1145,7 +1169,7 @@ impl Reader {
                 items.push(item("Copy the address", "", Command::CopyLink, false));
             }
         }
-        let bookmarked = self.session.bookmark_in_view().is_some();
+        let bookmarked = self.bookmarked();
         let bookmark = if bookmarked { "Remove the bookmark" } else { "Bookmark this page" };
         items.push(item(bookmark, "B", Command::Bookmark, !items.is_empty()));
         if self.session.can_go_back() {
@@ -1446,7 +1470,7 @@ impl Reader {
             // Nothing is looked for yet: that comes first.
             Command::Results => self.entry = Some((EntryKind::Search, String::new())),
             Command::Bookmark => {
-                let toggled = self.session.toggle_bookmark();
+                let toggled = self.toggle_bookmark();
                 let message = if self.check(toggled) { "Page bookmarked" } else { "Bookmark removed" };
                 // A failed save has already left its own message.
                 self.notice.get_or_insert_with(|| message.into());
@@ -1977,7 +2001,7 @@ impl Reader {
             Command::Export => self.export(),
             // The page being read can be bookmarked from here too.
             Command::Bookmark => {
-                let toggled = self.session.toggle_bookmark();
+                let toggled = self.toggle_bookmark();
                 let message = if self.check(toggled) { "Page bookmarked" } else { "Bookmark removed" };
                 self.notice.get_or_insert_with(|| message.into());
                 self.open_drawer(tab, None);
@@ -3112,7 +3136,7 @@ impl Reader {
             }
         };
         // A ribbon at the top of the page marks a bookmarked page.
-        let bookmarked = self.session.bookmark_in_view().is_some();
+        let bookmarked = self.bookmarked();
         if bookmarked {
             let (w, h) = (11.0 * self.scale, 24.0 * self.scale);
             let corner = ((column.0 + column.1 - w - 4.0 * self.scale).round(), 0.0);
@@ -3222,6 +3246,8 @@ mod tests {
         metadata: Metadata,
         toc: Vec<TocEntry>,
         pages: usize,
+        /// All pages are in one chapter, not each in its own.
+        together: bool,
     }
 
     impl Sheets {
@@ -3231,7 +3257,12 @@ mod tests {
                 target: Target { chapter: page, anchor: None },
                 children: Vec::new(),
             };
-            Self { metadata: Metadata::default(), toc: (0..pages).map(entry).collect(), pages }
+            Self {
+                metadata: Metadata::default(),
+                toc: (0..pages).map(entry).collect(),
+                pages,
+                together: false,
+            }
         }
     }
 
@@ -3243,10 +3274,16 @@ mod tests {
             &self.toc
         }
         fn chapter_count(&self) -> usize {
-            self.pages
+            if self.together {
+                1
+            } else {
+                self.pages
+            }
         }
         fn chapter(&self, _: usize) -> cogitata_model::Result<Chapter> {
-            Ok(Chapter::default())
+            let blocks =
+                if self.together { vec![cogitata_model::Block::Rule; self.pages] } else { Vec::new() };
+            Ok(Chapter { blocks, ..Chapter::default() })
         }
         fn chapter_weight(&self, _: usize) -> u64 {
             1
@@ -3285,10 +3322,14 @@ mod tests {
             (0..20).map(line).collect()
         }
         fn locator(&self, page: usize) -> Locator {
+            if self.together {
+                let position = Position { block: page as u32, ..Position::default() };
+                return Locator { chapter: 0, position };
+            }
             Locator::chapter_start(page)
         }
         fn page_at(&self, locator: &Locator) -> usize {
-            locator.chapter
+            locator.chapter + locator.position.block as usize
         }
     }
 
@@ -3810,6 +3851,32 @@ mod tests {
     }
 
     #[test]
+    fn a_bookmark_is_on_the_page_in_view_however_pages_make_chapters() {
+        for together in [false, true] {
+            let book = Sheets { together, ..Sheets::new(9) };
+            let mut reader = reader_of(Box::new(book), Zoom::FitPage, PageMode::One, 320.0, false);
+            let marked = |reader: &Reader| -> Vec<usize> {
+                let source = reader.session.book().pages().unwrap();
+                let place =
+                    |a: &cogitata_annotations::Annotation| Locator { chapter: a.chapter, position: a.start };
+                reader.session.annotations().iter().map(|a| source.page_at(&place(a))).collect()
+            };
+            reader.execute(Command::PageDown);
+            reader.execute(Command::PageDown);
+            assert!(!reader.bookmarked());
+            reader.execute(Command::Bookmark);
+            assert_eq!((marked(&reader), reader.bookmarked()), (vec![2], true), "{together}");
+            reader.execute(Command::PageUp);
+            assert!(!reader.bookmarked(), "the page before has none");
+            reader.execute(Command::Bookmark);
+            assert_eq!(marked(&reader), [1, 2]);
+            reader.execute(Command::PageDown);
+            reader.execute(Command::Bookmark);
+            assert_eq!(marked(&reader), [1], "that of the page in view is removed");
+        }
+    }
+
+    #[test]
     fn the_places_found_on_fixed_pages_are_listed_and_gone_to() {
         let mut reader = reader_of(Box::new(Sheets::new(30)), Zoom::FitPage, PageMode::One, 320.0, false);
         typed_search(&mut reader, "line 1");
@@ -4165,7 +4232,7 @@ mod tests {
                 (0..3).map(|n| entry(format!("Chapter {part}.{n}"), part * 10 + n * 3, Vec::new()));
             entry(format!("Part {part}"), part * 10, chapters.collect())
         };
-        Sheets { metadata: Metadata::default(), toc: (0..4).map(part).collect(), pages: 40 }
+        Sheets { metadata: Metadata::default(), toc: (0..4).map(part).collect(), pages: 40, together: false }
     }
 
     fn rows_shown(reader: &Reader) -> Vec<usize> {
@@ -4478,7 +4545,7 @@ mod tests {
             assert_eq!(reader.context(x + 20.0, y + 300.0), Effect::Redraw);
             assert_eq!(labels(&reader)[..2], ["Bookmark this page", "Contents"]);
             choose(&mut reader, "Bookmark this page");
-            assert!(reader.menu.is_none() && reader.session.bookmark_in_view().is_some());
+            assert!(reader.menu.is_none() && reader.bookmarked());
             reader.context(x + 20.0, y + 300.0);
             assert_eq!(labels(&reader)[0], "Remove the bookmark");
             reader.execute(Command::Cancel);

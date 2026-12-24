@@ -1366,6 +1366,26 @@ impl Session {
         self.annotations.add_bookmark(self.chapter_index, page.start, label).map(|_| true)
     }
 
+    /// The bookmark on one of the fixed pages `first..=last`: those in
+    /// view, which the front end that shows them knows. (The layout here
+    /// can have several of them on one page of its own.)
+    pub fn bookmark_on_pages(&self, first: usize, last: usize) -> Option<AnnotationId> {
+        let source = self.book.pages()?;
+        let page = |a: &Annotation| source.page_at(&Locator { chapter: a.chapter, position: a.start });
+        self.annotations.iter().find(|a| a.is_bookmark() && (first..=last).contains(&page(a))).map(|a| a.id)
+    }
+
+    /// Bookmark the first of the fixed pages in view, or remove the
+    /// bookmark on one of them. Returns whether there is one afterwards.
+    pub fn toggle_bookmark_on_pages(&mut self, first: usize, last: usize) -> io::Result<bool> {
+        if let Some(id) = self.bookmark_on_pages(first, last) {
+            return self.annotations.remove(id).map(|_| false);
+        }
+        let Some(source) = self.book.pages() else { return Ok(false) };
+        let at = source.locator(first);
+        self.annotations.add_bookmark(at.chapter, at.position, String::new()).map(|_| true)
+    }
+
     pub fn set_note(&mut self, id: AnnotationId, note: &str) -> io::Result<bool> {
         self.annotations.set_note(id, note)
     }
