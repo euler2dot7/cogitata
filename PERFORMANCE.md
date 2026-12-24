@@ -510,13 +510,13 @@ estimates. Measure each change before and after.
 
 | # | Task | Problem now | Possible gain | Size of work |
 |---|---|---|---|---|
-| 1 | Do not draw the first page two times. Keep the margins of each book in the state file (with the size and the date of the file), or measure the margins from a smaller decode that the frame can use again. | The margin measurement draws the visible page at a width of 220 pixels before the first frame: 8 to 22 ms. Then 5 more pages while the reader is idle: 50 to 80 ms of CPU. | 10 to 20 ms on the first frame. CPU to start of a scanned PDF near the value of mupdf. | Medium. |
+| 1 | **Done 2026-12-24.** The margins of the books read last are in the state file (`trimmed`, with the size and the date of the file). From the second opening the first page is drawn one time, and the pages near it are checked as they are drawn. | The first opening of a book, a place more than 60 pages from where the margins were measured, and a book opened on a page without margins (a cover) still need the measurement. | Best of 17, old and new alternately on a busy computer: scans 46.5 -> 41.3 ms and 42.4 -> 35.1 ms, text PDF 34.8 -> 31.0 ms, DjVu 33.4 -> 31.8 ms. CPU from the start to rest: 100 -> 50, 120 -> 60, 60 -> 40, 90 -> 60 ms (steps of 10 ms). | - |
 | 2 | Read progressive JPEG files in `cogitata-jpeg` (coefficients in several scans). | 38 % of the sample files are progressive. They go to `jpeg-decoder`. | Then task 3 is possible. | Medium, approximately 250 lines. The refinement scans are the difficult part. |
 | 3 | Make `cogitata-jpeg` as fast as `jpeg-decoder` for large pictures at 1/2: decode the codes on one thread and make the pixels on a second thread (two stages). Then remove `jpeg-decoder`. | At 1/2, one thread is 7 % slower (on a large cover, 43 ms against 34 ms). `jpeg-decoder` starts 3 threads for each picture. | One dependency less. No threads for small pictures. | Medium. |
 | 4 | Make the fax decoder (`ccitt::decode`) faster: a table for the modes, a faster search in the line above. | It is now approximately 25 % of a scanned page (5 ms of 18.5 ms). | 10 to 15 % on scanned pages. | Small to medium. |
 | 5 | Decrease the memory that stays after a large picture: decode the fax data and the JPEG in bands, not as one full picture. | After a 15 megapixel cover, the process keeps approximately 20 MB that the allocator does not give back. | 5 to 15 MB after such a page. | Medium. |
 
-Recommended order: 1, then 4, then 2 and 3, then 5.
+Recommended order: 4, then 2 and 3, then 5.
 
 Rules for each task:
 

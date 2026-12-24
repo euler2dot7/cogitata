@@ -43,8 +43,28 @@ pub struct State {
     pub terminal: Option<TerminalState>,
     /// Reading position by book (see [`book_key`]).
     pub books: BTreeMap<String, Locator>,
+    /// How the pages of the books read last are trimmed, by book.
+    pub trimmed: BTreeMap<String, Trimmed>,
     /// The books opened last, the latest first.
     pub recent: Vec<RecentBook>,
+}
+
+/// How the fixed pages of a book are trimmed: the page around which that
+/// was measured, and the shares left out of even and odd pages (left,
+/// top, right, bottom). It holds for the file as it was then.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Trimmed {
+    pub stamp: Stamp,
+    pub at: usize,
+    pub margins: [[f32; 4]; 2],
+}
+
+/// What tells a file from the same file changed: its size, and when it
+/// was last written (milliseconds since 1970).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+    pub size: u64,
+    pub modified: u64,
 }
 
 /// How many books the list of those opened last holds.
@@ -79,6 +99,15 @@ impl State {
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
         self.recent.insert(0, RecentBook { path: path.to_owned(), title, opened: now });
         self.recent.truncate(RECENT_LIMIT);
+    }
+
+    /// Keep how a book's pages are trimmed - for the books read last
+    /// only: for others it is soon found out again.
+    #[cfg(feature = "gui")]
+    pub fn keep_trimmed(&mut self, key: &str, trimmed: Trimmed) {
+        self.trimmed.insert(key.to_owned(), trimmed);
+        let recent: Vec<String> = self.recent.iter().map(|book| text_of_path(&book.path)).collect();
+        self.trimmed.retain(|book, _| book == key || recent.contains(book));
     }
 
     /// The book opened last whose file is still there and which `suits`
@@ -118,6 +147,13 @@ impl State {
                     if let (Ok(chapter), Ok(block), Ok(inline), Ok(byte)) = numbers {
                         let locator = Locator { chapter, position: Position { block, inline, byte } };
                         state.books.insert(path.to_owned(), locator);
+                    }
+                }
+                ["trimmed", path, size, modified, at, ref margins @ ..] => {
+                    let numbers = (size.parse(), modified.parse(), at.parse(), shares(margins));
+                    if let (Ok(size), Ok(modified), Ok(at), Some(margins)) = numbers {
+                        let stamp = Stamp { size, modified };
+                        state.trimmed.insert(path.to_owned(), Trimmed { stamp, at, margins });
                     }
                 }
                 ["recent", opened, path, title] => {
@@ -184,6 +220,15 @@ impl State {
                 ));
             }
         }
+        for (path, Trimmed { stamp, at, margins }) in &self.trimmed {
+            if !path.contains(['\t', '\n']) {
+                let margins: String = margins.iter().flatten().map(|share| format!("\t{share}")).collect();
+                out.push_str(&format!(
+                    "trimmed\t{path}\t{}\t{}\t{at}{margins}\n",
+                    stamp.size, stamp.modified
+                ));
+            }
+        }
         for book in &self.recent {
             let path = text_of_path(&book.path);
             if !path.contains(['\t', '\n']) {
@@ -192,6 +237,22 @@ impl State {
         }
         out
     }
+}
+
+/// The margins of two kinds of page, as eight shares of a page's size.
+fn shares(fields: &[&str]) -> Option<[[f32; 4]; 2]> {
+    let shares: Vec<f32> = fields.iter().filter_map(|field| field.parse().ok()).collect();
+    let sound = shares.len() == fields.len() && shares.iter().all(|share| (0.0..1.0).contains(share));
+    let (kinds, rest) = shares.as_chunks::<4>();
+    (sound && rest.is_empty()).then(|| kinds.try_into().ok())?
+}
+
+/// What a file's [`Stamp`] is now.
+#[cfg(feature = "gui")]
+pub fn stamp(path: &Path) -> Option<Stamp> {
+    let about = fs::metadata(path).ok()?;
+    let modified = about.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(Stamp { size: about.len(), modified: modified.as_millis() as u64 })
 }
 
 /// The time now, in seconds since 1970.
@@ -385,6 +446,7 @@ mod tests {
                 column: 80,
             }),
             books: BTreeMap::new(),
+            trimmed: BTreeMap::new(),
             recent: Vec::new(),
         };
         let at = Locator { chapter: 3, position: Position { block: 14, inline: 2, byte: 77 } };
@@ -425,6 +487,36 @@ mod tests {
         }
         assert_eq!((state.recent.len(), state.recent[0].path.as_path()), (30, Path::new("/books/39.fb2")));
         assert_eq!(State::parse(&state.serialize()).recent, state.recent, "a book without a title too");
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn how_pages_are_trimmed_is_kept_for_the_books_read_last() {
+        let stamp = Stamp { size: 1234, modified: 1_766_000_000_123 };
+        let margins = [[0.1, 0.05, 0.123_456_7, 0.0], [0.2, 0.1, 0.05, 0.3]];
+        let trimmed = Trimmed { stamp, at: 41, margins };
+        let mut state = State::default();
+        state.remember(Path::new("/b/a.pdf"), "", 1);
+        state.keep_trimmed("/b/a.pdf", trimmed);
+        state.keep_trimmed("/b/bad\tname.pdf", trimmed);
+        let text = state.serialize();
+        let again = State::parse(&text);
+        assert_eq!(again.trimmed, BTreeMap::from([("/b/a.pdf".to_owned(), trimmed)]));
+        // A book no longer among those read last is let go of.
+        let mut state = again;
+        for n in 0..RECENT_LIMIT as u64 {
+            state.remember(Path::new(&format!("/b/{n}.pdf")), "", 10 + n);
+        }
+        state.keep_trimmed("/b/5.pdf", trimmed);
+        assert_eq!(state.trimmed.keys().collect::<Vec<_>>(), ["/b/5.pdf"]);
+        // Nonsense is passed over: too few, too many, not shares.
+        for margins in ["0.1", "", "0\t0\t0\t0\t0\t0\t0\t0\t0", "0\t0\t0\t0\t0\t0\t0\tNaN"]
+            .into_iter()
+            .chain(["0\t0\t0\t0\t0\t0\t0\tinf", "0\t0\t0\t0\t0\t0\t0\t-0.1", "0\t0\t0\t0\t0\t0\t0\tx"])
+        {
+            assert!(State::parse(&format!("trimmed\t/b/a.pdf\t1\t2\t3\t{margins}\n")).trimmed.is_empty());
+        }
+        assert!(State::parse("trimmed\t/b/a.pdf\n").trimmed.is_empty());
     }
 
     #[test]

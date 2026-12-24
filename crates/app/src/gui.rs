@@ -19,8 +19,9 @@ use crate::cli::Args;
 use crate::export::NotesFile;
 use crate::library::Disk;
 use crate::look::{self, Margins, Spacing, Typeface};
+use crate::pageview::Trimming;
 use crate::reader::{Preferences, Reader, DEFAULT_FONT_PX};
-use crate::store::{self, book_key, font_cache, full_path, Store};
+use crate::store::{self, book_key, font_cache, full_path, Stamp, Store, Trimmed};
 use crate::{command, pageview, pdf, sidebar, window, Error};
 
 /// Choose the backend for a file; everything else works with
@@ -90,6 +91,8 @@ struct Shell {
     password: String,
     /// What the book in the window is stored under.
     key: String,
+    /// Its file as it was when it was opened.
+    stamp: Option<Stamp>,
 }
 
 impl Shell {
@@ -131,14 +134,24 @@ impl Shell {
     /// A reader around a session, which from now on is the one whose
     /// state is kept.
     fn reader(&mut self, session: Session, file: &Path, preferences: Preferences, scale: f32) -> Reader {
-        let mut reader = Reader::new(session, Rc::clone(&self.fonts), preferences, scale);
+        self.key = self.key_of(file);
+        self.stamp = store::stamp(file);
+        let known = self.trimming().filter(|_| preferences.trim && session.book().pages().is_some());
+        let mut reader = Reader::trimmed(session, Rc::clone(&self.fonts), preferences, scale, known);
         reader.set_fallback_title(book::title_of(file));
         reader.set_file(&full_path(file));
         reader.set_exporter(Box::new(NotesFile::new(&full_path(file), store::exports_folder())));
         reader.set_library(Box::new(Disk::new(Store::standard())));
         reader.follow_session();
-        self.key = self.key_of(file);
         reader
+    }
+
+    /// How the pages of the book in the window were trimmed when it was
+    /// last read, if its file is still the same.
+    fn trimming(&self) -> Option<Trimming> {
+        let state = self.store.as_ref()?.load();
+        let Trimmed { stamp, at, margins } = *state.trimmed.get(&self.key)?;
+        (Some(stamp) == self.stamp).then_some(Trimming { at, margins })
     }
 
     /// The book was opened: it is the first of those read last.
@@ -158,6 +171,9 @@ impl window::Host for Shell {
         let saved = self.store.as_ref().map(|store| {
             store.update(|state| {
                 state.books.insert(self.key.clone(), reader.session().locator());
+                if let (Some(Trimming { at, margins }), Some(stamp)) = (reader.trimming(), self.stamp) {
+                    state.keep_trimmed(&self.key, Trimmed { stamp, at, margins });
+                }
                 state.font_px = Some(reader.preferences().font_px);
                 state.theme = Some(reader.preferences().theme_name().to_owned());
                 state.pages = Some(reader.preferences().pages.name().to_owned());
@@ -206,6 +222,7 @@ pub fn run(args: Args) -> Result<(), Error> {
         system_fonts: args.system_fonts,
         password: args.password.clone().unwrap_or_default(),
         key: String::new(),
+        stamp: None,
     };
 
     let theme = match &args.theme {

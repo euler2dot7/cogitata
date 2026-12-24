@@ -29,7 +29,7 @@ use crate::menu::{Menu, MenuHit, MenuItem};
 use crate::notes::{NoteBox, NotePage, NoteText};
 use crate::opener::Opener;
 use crate::paged::Paged;
-use crate::pageview::{Arrangement, PageView, Zoom};
+use crate::pageview::{Arrangement, PageView, Trimming, Zoom};
 use crate::progress::{Mark, ProgressLine};
 use crate::results::{Place, Results};
 use crate::sidebar::{self, Hit, Row, Sidebar, Tab};
@@ -319,7 +319,19 @@ pub struct Reader {
 impl Reader {
     /// `session` must have been opened with `preferences.view(scale)`;
     /// use [`Reader::view_settings`] to obtain them.
+    #[cfg(test)]
     pub fn new(session: Session, fonts: Rc<dyn FontBackend>, preferences: Preferences, scale: f32) -> Self {
+        Self::trimmed(session, fonts, preferences, scale, None)
+    }
+
+    /// The same, for a book whose pages are known to be trimmed so.
+    pub fn trimmed(
+        session: Session,
+        fonts: Rc<dyn FontBackend>,
+        preferences: Preferences,
+        scale: f32,
+        known: Option<Trimming>,
+    ) -> Self {
         let synced = session.locator();
         let pages = session.book().pages().map(|source| {
             let arrangement = Arrangement {
@@ -330,8 +342,10 @@ impl Reader {
             };
             let mut view = PageView::new(source, arrangement, session.size(), scale);
             view.go_to_page(source.page_at(&synced));
-            if preferences.trim {
-                view.set_trim(true, source);
+            match known {
+                _ if !preferences.trim => {}
+                Some(known) => view.trim_as_before(known, source),
+                None => drop(view.set_trim(true, source)),
             }
             Paged::new(view)
         });
@@ -400,6 +414,11 @@ impl Reader {
 
     pub fn session(&self) -> &Session {
         &self.session
+    }
+
+    /// How fixed pages are trimmed, if that is settled.
+    pub fn trimming(&self) -> Option<Trimming> {
+        self.pages.as_ref()?.view.trimming()
     }
 
     pub fn preferences(&self) -> &Preferences {
