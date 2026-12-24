@@ -367,7 +367,8 @@ fn fax(data: &[u8], width: usize, height: usize) -> Option<Bitmap> {
     if width == 0 || width > 1 << 16 {
         return None;
     }
-    let params = ccitt::Params { k: -1, columns: width, rows: height, byte_align: false, black_is_1: true };
+    let params =
+        ccitt::Params { k: -1, columns: width, width, rows: height, byte_align: false, black_is_1: true };
     let rows = ccitt::decode(data, &params);
     let count = rows.len().min(bitmap.data.len());
     bitmap.data[..count].copy_from_slice(&rows[..count]);

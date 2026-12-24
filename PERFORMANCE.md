@@ -553,7 +553,8 @@ corrected. Most of them need a damaged file or a file made to cause
 them. The numbers (U9 and so on) are the numbers of the review.
 (Corrected since: U12, damaged cross-reference tables, in 5eafd6d; U18,
 fonts that were never released, in a391243; U6, U7, U8, U25 and U26,
-nested and circular data, in 0fc9952; U27, U33 and U36 after it. U27
+nested and circular data, in 0fc9952; U9, titles in PDFDocEncoding, and
+U10, wide fax pictures, on 2026-12-24; U27, U33 and U36 after it. U27
 stopped only builds that check for overflow, not the release build.)
 
 Window:
@@ -569,10 +570,6 @@ Window:
 
 PDF:
 
-- U9: titles and bookmarks in PDFDocEncoding show wrong characters for
-  dashes and quotation marks (old pdfLaTeX files).
-- U10: a fax picture with `/Columns` larger than `/Width` uses
-  gigabytes.
 - U11: nested clip paths use approximately 3.7 MB for each level.
 - U14 (part): two glyphs that touch show a thin grey line between them.
 - U17: with a CJK locale, a font collection gives the wrong face. Each

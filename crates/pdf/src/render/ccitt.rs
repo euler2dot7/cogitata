@@ -15,6 +15,10 @@ pub(crate) struct Params {
     /// Group 3, lines of both kinds.
     pub k: i64,
     pub columns: usize,
+    /// How many pixels of each line are wanted, from its start: a
+    /// picture can be narrower than the lines it is stored in, and only
+    /// what it shows takes memory.
+    pub width: usize,
     /// How many lines there are, if the stream says.
     pub rows: usize,
     /// Each line starts at a whole byte.
@@ -25,7 +29,7 @@ pub(crate) struct Params {
 
 impl Default for Params {
     fn default() -> Self {
-        Self { k: 0, columns: 1728, rows: 0, byte_align: false, black_is_1: false }
+        Self { k: 0, columns: 1728, width: 1728, rows: 0, byte_align: false, black_is_1: false }
     }
 }
 
@@ -346,11 +350,12 @@ fn mode(bits: &mut Bits<'_>) -> Option<Mode> {
     Some(mode)
 }
 
-/// Decode fax data into rows of pixels, one bit each, every row padded
-/// to whole bytes. Damaged data gives the rows up to the damage.
+/// Decode fax data into rows of pixels, one bit each: as many of a line
+/// as there are and are wanted, every row padded to whole bytes. Damaged data gives the rows up to the damage.
 pub(crate) fn decode(data: &[u8], params: &Params) -> Vec<u8> {
     let columns = params.columns.clamp(1, 1 << 16);
-    let row_bytes = columns.div_ceil(8);
+    let width = columns.min(params.width);
+    let row_bytes = width.div_ceil(8);
     let mut bits = Bits { data, at: 0 };
     let mut out = Vec::with_capacity(row_bytes * params.rows.min(1 << 16));
     // Where the colour changes in the line above and in this one; a
@@ -388,7 +393,7 @@ pub(crate) fn decode(data: &[u8], params: &Params) -> Vec<u8> {
         if !complete && line.is_empty() {
             break;
         }
-        write_row(&mut out, &line, columns, params.black_is_1);
+        write_row(&mut out, &line, width, params.black_is_1);
         rows += 1;
         std::mem::swap(&mut above, &mut line);
         if !complete {
@@ -545,7 +550,7 @@ mod tests {
         // 8 columns: 3 white, 2 black, 3 white; then all black (a white
         // run of nothing first).
         let data = pack("1000 11 1000  00110101 000101");
-        let params = Params { columns: 8, rows: 2, ..Params::default() };
+        let params = Params { columns: 8, width: 8, rows: 2, ..Params::default() };
         assert_eq!(decode(&data, &params), [0b1110_0111, 0b0000_0000]);
         let params = Params { black_is_1: true, ..params };
         assert_eq!(decode(&data, &params), [0b0001_1000, 0b1111_1111]);
@@ -557,7 +562,7 @@ mod tests {
 
     #[test]
     fn group_4_lines_by_difference() {
-        let params = Params { k: -1, columns: 8, rows: 3, ..Params::default() };
+        let params = Params { k: -1, columns: 8, width: 8, rows: 3, ..Params::default() };
         // Line 1, horizontal: 3 white, 2 black; then the rest white
         // (vertical 0 at the end of the line above, which is the edge).
         // Line 2: the same as above - three times "vertical 0".
@@ -570,5 +575,13 @@ mod tests {
         // Cut short: the lines that were read.
         assert_eq!(decode(&pack("1 1"), &params).len(), 2);
         assert!(decode(&[], &params).is_empty());
+        // Of lines longer than the picture is wide, what it shows: here
+        // its first 5 pixels of 65536, whatever follows them.
+        let data = pack("001 1000 11  1");
+        let long = Params { columns: 1 << 16, width: 5, rows: 1, ..params };
+        assert_eq!(decode(&data, &long), [0b1110_0111]);
+        // A blank line is one bit: a small file must not fill memory.
+        let blank = decode(&[0xff; 1000], &Params { rows: 8000, ..long });
+        assert_eq!((blank.len(), blank.iter().all(|&byte| byte == 0xff)), (8000, true));
     }
 }

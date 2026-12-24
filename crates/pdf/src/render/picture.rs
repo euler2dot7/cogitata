@@ -135,13 +135,14 @@ impl Reader<'_> {
                 let fax = ccitt::Params {
                     k: value("K").unwrap_or(0),
                     columns: value("Columns").map_or(1728, |c| c.max(1) as usize),
+                    width,
                     rows: height,
                     byte_align: flag("EncodedByteAlign"),
                     black_is_1: flag("BlackIs1"),
                 };
                 bits = 1;
                 let rows = ccitt::decode(&data, &fax);
-                if fax.columns == width {
+                if fax.columns >= width {
                     if let Some(small) = self.small_scan(dict, &rows, width, height, stencil, inverted, depth)
                     {
                         return Some(small);
@@ -924,6 +925,12 @@ mod tests {
             &[0b0011_0001, 0b1100_0000],
         );
         assert_eq!(read(&[&fax]).unwrap().data, [255, 255, 255, 0, 0, 255, 255, 255]);
+        // A fax of longer lines than the picture is wide: their start.
+        let long = stream(
+            "/Width 4 /Height 2 /BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 24 >>",
+            &[0b0011_0001, 0b1111_1111],
+        );
+        assert_eq!(read(&[&long]).unwrap().data, [255, 255, 255, 0].repeat(2));
         // A photograph needs a decoder lent from outside; a format
         // nothing here reads, and data that is no picture, give none.
         let jpeg = stream("/Width 1 /Height 1 /ColorSpace /DeviceRGB /Filter /DCTDecode", b"..");
