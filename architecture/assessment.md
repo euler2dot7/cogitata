@@ -348,10 +348,10 @@ have no depth limit (U25), and `gui.rs:216` uses the saved `font_px` without the
 | 1 | Give each reader of nested data a depth limit **and** a total limit. Remember the visited nodes in the PDF page tree. Keep each crafted file as a test | 1 | Medium | Done |
 | 2 | Accept file names that are not UTF-8, and limit `font_px` when it is read | 1 | Small | Done |
 | 3 | Move the shared code for books of pages from `pdf` and `djvu` to `model/src/paged.rs` | 5 | Small | Done |
-| 4 | Move the shared rules (typed page, section title, `PAGE_TEXT`) to `engine` | 4, 6 | Small | Now |
+| 4 | Move the shared rules (typed page, section title, `PAGE_TEXT`) to `engine` | 4, 6 | Small | Done |
 | 5 | Search over a whole paragraph, not one piece of text | 7 | Small | Done |
-| 6 | Correct the five statements in the README | Documents | Small | Now |
-| 7 | Add a test that reads `cargo metadata` and checks the direction of the dependencies | Layer rule | Small | Now |
+| 6 | Correct the five statements in the README | Documents | Small | Done |
+| 7 | Add a test that reads `cargo metadata` and checks the direction of the dependencies (`crates/app/tests/layers.rs` reads the manifests) | Layer rule | Small | Done |
 | 8 | Write one page of requirements: the main use cases, and limits for start time and memory | 8, 11 | Small. You must give the numbers | Now |
 | 9 | Make one type for "what is open over the page", then divide `Reader` into control and painting | 2, 3 | Large | When a new screen is added |
 | 10 | Move the control of fixed pages to `engine` | 4 | Large | Before an Android version |

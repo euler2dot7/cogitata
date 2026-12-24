@@ -17,6 +17,7 @@ use crate::marker;
 use crate::note::{self, Excerpt};
 use crate::pagemap::{BookPages, PageMap};
 use crate::settings::{PageMode, ViewSettings};
+use crate::stretch::Stretch;
 
 /// How many "back" steps are remembered.
 const HISTORY_LIMIT: usize = 64;
@@ -66,6 +67,19 @@ pub struct PageInfo {
     pub shown: usize,
     /// Estimated progress through the whole book, `0.0..=1.0`.
     pub progress: f32,
+}
+
+/// A place was typed that the book does not have; says what it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoSuchPlace {
+    /// The pages of the book.
+    pub pages: usize,
+}
+
+impl std::fmt::Display for NoSuchPlace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "There are pages 1 to {}; 40% goes so far into the book", self.pages)
+    }
 }
 
 /// What happened when a point on the page was activated (clicked).
@@ -328,6 +342,14 @@ impl Session {
             index += 1;
         });
         current
+    }
+
+    /// Title of the contents entry the current page belongs to.
+    pub fn section_title(&self) -> Option<&str> {
+        let current = self.current_toc_index()?;
+        let mut all = Vec::with_capacity(current + 1);
+        TocEntry::walk(self.book.toc(), &mut |_, entry| all.push(entry));
+        all.get(current).map(|entry| entry.title.as_str())
     }
 
     /// The rectangle of the view that holds the text: the page, or both
@@ -821,6 +843,22 @@ impl Session {
         true
     }
 
+    /// Go to a place typed by the reader: the number of a page of the
+    /// book, or how far into it ("40%", "12,5%"). "Back" returns.
+    pub fn go_to_typed(&mut self, typed: &str) -> Result<(), NoSuchPlace> {
+        let typed = typed.trim();
+        let found = match typed.strip_suffix('%').map(|share| share.trim().replace(',', ".").parse::<f32>()) {
+            Some(Ok(percent)) if (0.0..=100.0).contains(&percent) => self.go_to_fraction(percent / 100.0),
+            Some(_) => false,
+            None => typed.parse().is_ok_and(|number: usize| number > 0 && self.go_to_book_page(number - 1)),
+        };
+        if found {
+            Ok(())
+        } else {
+            Err(NoSuchPlace { pages: self.book_pages().count })
+        }
+    }
+
     /// Count the pages of one more chapter: a piece of work for a quiet
     /// moment. `false` once all are counted. Nothing of the chapter is
     /// kept but where its pages begin.
@@ -1202,16 +1240,16 @@ impl Session {
         false
     }
 
-    /// Highlight a passage given outright (a reader of fixed pages
-    /// keeps its own account of what is selected).
-    pub fn add_highlight(
+    /// Highlight a part of the text of a fixed page, `quote` being that
+    /// text. `None` if the book has no fixed pages, or nothing is in it.
+    pub fn highlight_stretch(
         &mut self,
-        chapter: usize,
-        start: Position,
-        end: Position,
+        stretch: Stretch,
         color: HighlightColor,
         quote: String,
     ) -> io::Result<Option<AnnotationId>> {
+        let Some(source) = self.book.pages() else { return Ok(None) };
+        let (chapter, start, end) = stretch.range(source);
         self.annotations.add(chapter, start, end, color, quote)
     }
 

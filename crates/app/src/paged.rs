@@ -10,6 +10,7 @@
 
 use std::rc::Rc;
 
+use cogitata_engine::Stretch;
 use cogitata_model::{PageAim, PageRun, PageSource};
 use cogitata_render::{Canvas, Color, Theme};
 
@@ -177,14 +178,6 @@ impl PageText {
 pub fn fold(text: &str) -> Vec<char> {
     let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
     words.join(" ").chars().collect()
-}
-
-/// A range of characters on a page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Stretch {
-    pub page: usize,
-    pub from: usize,
-    pub to: usize,
 }
 
 /// A search in progress.

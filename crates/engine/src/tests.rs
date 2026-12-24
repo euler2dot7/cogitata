@@ -838,6 +838,13 @@ fn pages_are_numbered_through_the_whole_book() {
     s.resize(200, 1000);
     assert!(!s.pages_counted());
     assert!(s.go_to_book_page(2) && !s.go_to_book_page(3));
+    // The same as typed by a reader, and a share of the book.
+    assert!(s.go_to_typed(" 2 ").is_ok() && s.book_pages().first == 1);
+    assert!(s.go_to_typed("0,0 %").is_ok() && s.book_pages().first == 0);
+    for wrong in ["0", "4", "101%", "-1%", "NaN%", "%", "two"] {
+        assert_eq!(s.go_to_typed(wrong), Err(crate::NoSuchPlace { pages: 3 }), "{wrong}");
+    }
+    assert_eq!(s.book_pages().first, 0, "still where it was");
     assert_eq!(s.book_pages().count, 3);
 }
 

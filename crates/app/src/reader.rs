@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cogitata_annotations::{AnnotationId, HighlightColor};
-use cogitata_engine::{Activation, Outline, PageMode, Session, ViewSettings};
+use cogitata_engine::{Activation, BookPages, Outline, PageMode, Session, Stretch, ViewSettings};
 use cogitata_fonts::FontBackend;
 use cogitata_model::{Chapter, LinkId, Locator, PageAim, Position, Target, TocEntry};
 use cogitata_render::{draw_text, Canvas, Color, Theme};
@@ -28,7 +28,7 @@ use crate::look::{Margins, Spacing, Typeface};
 use crate::menu::{Menu, MenuHit, MenuItem};
 use crate::notes::{NoteBox, NotePage, NoteText};
 use crate::opener::Opener;
-use crate::paged::{Paged, Stretch};
+use crate::paged::Paged;
 use crate::pageview::{Arrangement, PageView, Zoom};
 use crate::progress::{Mark, ProgressLine};
 use crate::sidebar::{self, Hit, Row, Sidebar, Tab};
@@ -49,9 +49,6 @@ const ZOOM_STEP: f32 = 1.2;
 const INDICATOR_TIME: Duration = Duration::from_millis(1600);
 /// Two clicks this close in time and place are a double click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
-/// Marks on the text of fixed pages are kept as positions with this
-/// number for their inline (0 and 1 are the page's anchor and picture).
-const PAGE_TEXT: u32 = 2;
 /// Pointer travel, in pixels, before a press becomes a drag (selection)
 /// rather than a click.
 const DRAG_THRESHOLD: f32 = 4.0;
@@ -1075,37 +1072,14 @@ impl Reader {
     }
 
     /// Go to a page of a book of text by its number, or to a share of
-    /// the book ("40%", "12,5%"). "Back" returns from there.
+    /// the book ("40%"). "Back" returns from there.
     fn go_to_typed(&mut self, typed: &str) {
-        let share = typed.strip_suffix('%').map(|share| share.replace(',', ".").parse::<f32>());
-        let found = match share {
-            _ if typed.is_empty() => return,
-            Some(Ok(percent)) if (0.0..=100.0).contains(&percent) => {
-                self.session.go_to_fraction(percent / 100.0)
-            }
-            Some(_) => false,
-            None => match typed.parse::<usize>() {
-                Ok(number) if number > 0 => self.session.go_to_book_page(number - 1),
-                _ => false,
-            },
-        };
-        if found {
-            self.focused = None;
-        } else {
-            let count = self.session.book_pages().count;
-            self.notice = Some(format!("There are pages 1 to {count}; 40% goes so far into the book"));
+        if typed.is_empty() {
+            return;
         }
-    }
-
-    /// The pages in view and how many there are, as the status line has
-    /// them; with a sign that they are estimates until all are counted.
-    fn place_in_text(&self) -> String {
-        let pages = self.session.book_pages();
-        let about = if pages.exact { "" } else { "~" };
-        if pages.first == pages.last {
-            format!("{about}{} / {}", pages.first + 1, pages.count)
-        } else {
-            format!("{about}{}–{} / {}", pages.first + 1, pages.last + 1, pages.count)
+        match self.session.go_to_typed(typed) {
+            Ok(()) => self.focused = None,
+            Err(error) => self.notice = Some(error.to_string()),
         }
     }
 
@@ -1144,14 +1118,9 @@ impl Reader {
         };
         let (first, last) = paged.view.pages_in_view();
         let on_page = |annotation: &cogitata_annotations::Annotation| {
-            if annotation.is_bookmark() || annotation.start.inline != PAGE_TEXT {
-                return None;
-            }
-            let page = source.page_at(&Locator { chapter: annotation.chapter, position: annotation.start });
-            let stretch =
-                Stretch { page, from: annotation.start.byte as usize, to: annotation.end.byte as usize };
+            let stretch = Stretch::of(annotation, source)?;
             let color = theme.highlights[annotation.color.index()];
-            (first..=last).contains(&page).then_some((annotation.id, stretch, color))
+            (first..=last).contains(&stretch.page).then_some((annotation.id, stretch, color))
         };
         self.session.annotations().iter().filter_map(on_page).collect()
     }
@@ -1166,21 +1135,12 @@ impl Reader {
         if stretches.is_empty() {
             return None;
         }
-        // Each with its text, and where its page is in the book.
-        let parts: Vec<(Stretch, String, Locator)> = stretches
-            .into_iter()
-            .map(|stretch| {
-                let quote = paged.text(source, stretch.page).slice(stretch.from, stretch.to);
-                (stretch, quote, source.locator(stretch.page))
-            })
-            .collect();
+        let quote = |s: &Stretch| (*s, paged.text(source, s.page).slice(s.from, s.to));
+        let parts: Vec<(Stretch, String)> = stretches.iter().map(quote).collect();
         paged.clear_selection();
         let mut first = None;
-        for (stretch, quote, at) in parts {
-            let position =
-                |byte: usize| Position { block: at.position.block, inline: PAGE_TEXT, byte: byte as u32 };
-            let (start, end) = (position(stretch.from), position(stretch.to));
-            let created = self.session.add_highlight(at.chapter, start, end, self.color, quote);
+        for (stretch, quote) in parts {
+            let created = self.session.highlight_stretch(stretch, self.color, quote);
             let created = self.check(created);
             first = first.or(created);
         }
@@ -2871,11 +2831,8 @@ impl Reader {
                 paged.paint_marks(canvas, source, &theme, &highlights);
                 let view = &paged.view;
                 let in_view = view.pages_in_view();
-                let pages = if in_view.0 == in_view.1 {
-                    format!("{} / {}", in_view.0 + 1, view.page_count())
-                } else {
-                    format!("{}–{} / {}", in_view.0 + 1, in_view.1 + 1, view.page_count())
-                };
+                let (first, last) = in_view;
+                let pages = BookPages { first, last, count: view.page_count(), exact: true }.to_string();
                 // After a page turn its number shows in the corner for
                 // a moment; it is always on the bar.
                 let now = Instant::now();
@@ -2940,7 +2897,7 @@ impl Reader {
                 self.session.paint(canvas);
                 let area = self.session.text_area();
                 let info = self.session.page_info();
-                let right = self.place_in_text();
+                let right = self.session.book_pages().to_string();
                 progress = info.progress;
                 let pointing = pointed.map(|at| {
                     let page = self.session.book_page_at(at) + 1;
@@ -3027,17 +2984,7 @@ impl Reader {
 
     /// Title of the contents entry being read, or of the book.
     fn section_title(&self) -> String {
-        let mut title = None;
-        if let Some(current) = self.session.current_toc_index() {
-            let mut index = 0;
-            TocEntry::walk(self.session.toc(), &mut |_, entry| {
-                if index == current {
-                    title = Some(entry.title.clone());
-                }
-                index += 1;
-            });
-        }
-        title.unwrap_or_else(|| self.title())
+        self.session.section_title().map_or_else(|| self.title(), str::to_owned)
     }
 }
 
@@ -3828,7 +3775,7 @@ mod tests {
         let start = reader.session.locator();
         let count = reader.session.book_pages().count;
         assert!(count > 10);
-        assert_eq!(reader.place_in_text(), format!("1 / {count}"));
+        assert_eq!(reader.session.book_pages().to_string(), format!("1 / {count}"));
         let go = |reader: &mut Reader, typed: &str| {
             reader.execute(Command::GoToPage);
             assert!(reader.wants_text());
@@ -3837,7 +3784,7 @@ mod tests {
         };
         // Only what a number is made of is taken.
         go(&mut reader, "x5");
-        assert_eq!(reader.place_in_text(), format!("5 / {count}"));
+        assert_eq!(reader.session.book_pages().to_string(), format!("5 / {count}"));
         let fifth = reader.session.locator();
         assert_eq!(reader.execute(Command::Back), Effect::Redraw);
         assert_eq!(reader.session.locator(), start);

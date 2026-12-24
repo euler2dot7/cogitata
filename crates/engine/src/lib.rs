@@ -16,13 +16,15 @@ mod outline;
 mod pagemap;
 mod session;
 mod settings;
+mod stretch;
 
 pub use cogitata_layout::{Hyphenator, NoHyphenation};
 pub use note::Excerpt;
 pub use outline::Outline;
 pub use pagemap::BookPages;
-pub use session::{Activation, PageInfo, Session};
+pub use session::{Activation, NoSuchPlace, PageInfo, Session};
 pub use settings::{PageMode, ViewSettings};
+pub use stretch::Stretch;
 
 #[cfg(test)]
 mod tests;

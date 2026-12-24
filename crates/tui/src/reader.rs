@@ -394,25 +394,10 @@ impl Reader {
                 self.find(true);
             }
             Asking::Place if text.is_empty() => {}
-            Asking::Place => {
-                let share = text.strip_suffix('%').map(|share| share.trim().replace(',', ".").parse::<f32>());
-                let found = match share {
-                    Some(Ok(percent)) if (0.0..=100.0).contains(&percent) => {
-                        self.session.go_to_fraction(percent / 100.0)
-                    }
-                    Some(_) => false,
-                    None => text
-                        .parse::<usize>()
-                        .is_ok_and(|number| number > 0 && self.session.go_to_book_page(number - 1)),
-                };
-                if found {
-                    self.moved();
-                } else {
-                    let count = self.session.book_pages().count;
-                    self.notice =
-                        Some(format!("There are pages 1 to {count}; 40% goes so far into the book."));
-                }
-            }
+            Asking::Place => match self.session.go_to_typed(text) {
+                Ok(()) => self.moved(),
+                Err(error) => self.notice = Some(format!("{error}.")),
+            },
             Asking::Note(id) => {
                 let saved = self.session.set_note(id, text);
                 self.report(saved.map(|_| ()));
@@ -932,28 +917,14 @@ impl Reader {
         if let Some(query) = &self.search {
             return format!("/{query}   N: next · P: previous · H: highlight · Esc: end");
         }
-        let mut title = None;
-        let (current, mut index) = (self.session.current_toc_index(), 0);
-        TocEntry::walk(self.session.toc(), &mut |_, entry| {
-            if current == Some(index) {
-                title = Some(entry.title.clone());
-            }
-            index += 1;
-        });
         let book = &self.session.metadata().title;
-        title.unwrap_or_else(|| if book.is_empty() { self.fallback_title.clone() } else { book.clone() })
+        let name = if book.is_empty() { &self.fallback_title } else { book };
+        self.session.section_title().unwrap_or(name).to_owned()
     }
 
     fn status_right(&self) -> String {
         let bookmark = if self.session.bookmark_in_view().is_some() { "◆ " } else { "" };
-        let pages = self.session.book_pages();
-        // Estimates, until all the pages are counted.
-        let about = if pages.exact { "" } else { "~" };
-        if pages.first == pages.last {
-            format!("{bookmark}{about}{} / {}", pages.first + 1, pages.count)
-        } else {
-            format!("{bookmark}{about}{}-{} / {}", pages.first + 1, pages.last + 1, pages.count)
-        }
+        format!("{bookmark}{}", self.session.book_pages())
     }
 
     /// Count the pages of one more chapter, in a quiet moment. `true`

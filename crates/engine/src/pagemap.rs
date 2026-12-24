@@ -22,6 +22,20 @@ pub struct BookPages {
     pub exact: bool,
 }
 
+/// As readers are told it: "12 / 340", "12–13 / 340" with two pages in
+/// view, and "~12 / 340" while these are estimates.
+impl std::fmt::Display for BookPages {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let about = if self.exact { "" } else { "~" };
+        let (first, last, count) = (self.first + 1, self.last + 1, self.count);
+        if first == last {
+            write!(f, "{about}{first} / {count}")
+        } else {
+            write!(f, "{about}{first}–{last} / {count}")
+        }
+    }
+}
+
 /// How the book falls into pages, as far as that is known.
 #[derive(Debug, Default)]
 pub(crate) struct PageMap {
@@ -134,5 +148,17 @@ impl PageMap {
         }
         let chapter = self.before.partition_point(|&before| before <= page).checked_sub(1)?;
         Some((chapter, page - self.before[chapter]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_are_told_from_one_and_estimates_as_such() {
+        let one = BookPages { first: 11, last: 11, count: 340, exact: true };
+        assert_eq!(one.to_string(), "12 / 340");
+        assert_eq!(BookPages { last: 12, exact: false, ..one }.to_string(), "~12–13 / 340");
     }
 }

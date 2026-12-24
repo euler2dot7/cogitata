@@ -195,7 +195,7 @@ fn two_pages_on_a_wide_terminal_and_a_column_on_one_page() {
     // the second page starts beyond the middle.
     let second = lines.iter().find(|line| line.len() > 80 && line[72..].contains("Paragraph")).is_some();
     assert!(second, "text on the right half");
-    assert!(lines[29].contains("1-2 / "));
+    assert!(lines[29].contains("1–2 / "));
 
     press(&mut reader, Key::Char('d')); // auto -> one
     assert_eq!((reader.preferences().pages, reader.session().pages_shown()), (PageMode::One, 1));
