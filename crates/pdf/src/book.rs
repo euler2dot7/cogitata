@@ -3,6 +3,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 
+use cogitata_model::paged::{chapter_of_page, page_key};
 use cogitata_model::{
     Block, BookError, BookSource, Chapter, Inline, Metadata, PageAim, PageLink, PageRun, Paragraph, Result,
     Target, TextRun, TocEntry,
@@ -166,6 +167,11 @@ impl PdfBook {
             book.metadata.language = crate::language::guess(&book.sample()).map(str::to_owned);
         }
         Ok(book)
+    }
+
+    /// The pages of every chapter, in order.
+    pub(crate) fn chapters(&self) -> &[Range<usize>] {
+        &self.chapters
     }
 
     /// The pages of a chapter, counted from 0.
@@ -637,9 +643,9 @@ fn chapters(page_count: usize, bookmarks: &[Bookmark]) -> Vec<Range<usize>> {
 
 /// Where a page is, as a target for the contents and for links.
 fn target(page: usize, chapters: &[Range<usize>]) -> Target {
-    let chapter = chapters.partition_point(|range| range.end <= page).min(chapters.len().saturating_sub(1));
+    let chapter = chapter_of_page(page, chapters);
     let starts_chapter = chapters.get(chapter).is_some_and(|range| range.start == page);
-    Target { chapter, anchor: (!starts_chapter).then(|| format!("page-{}", page + 1)) }
+    Target { chapter, anchor: (!starts_chapter).then(|| page_key(page)) }
 }
 
 fn contents(bookmarks: &[Bookmark], chapters: &[Range<usize>], inherited_page: usize) -> Vec<TocEntry> {

@@ -9,9 +9,11 @@
 //! for the text view, so opening is as quick and the table of contents
 //! is the same.
 
+use cogitata_model::paged::{
+    chapter_of_pages, default_size, locator_of_page, nominal_size, page_of_key, page_of_locator,
+};
 use cogitata_model::{
-    BookError, BookSource, Chapter, Locator, Metadata, PageLink, PageRun, PageSource, Position, Result,
-    TocEntry,
+    BookError, BookSource, Chapter, Locator, Metadata, PageLink, PageRun, PageSource, Result, TocEntry,
 };
 
 use crate::book::PdfBook;
@@ -23,13 +25,6 @@ pub trait PageRenderer {
     /// JPEG). `None` if it could not be drawn.
     fn render(&self, book: &PdfBook, page: usize, width: u32, height: u32) -> Option<Vec<u8>>;
 }
-
-/// Pages are said to be this many times their size in points, which is
-/// more than any screen shows: the reader then scales every page down to
-/// fit its view, and asks for it at exactly that size.
-const NOMINAL_SCALE: f32 = 8.0;
-/// The width a page is drawn at when no size is asked for.
-const DEFAULT_WIDTH: u32 = 1200;
 
 /// A PDF as a book of page images. See the module documentation.
 #[derive(Debug)]
@@ -45,7 +40,7 @@ impl<R: PageRenderer> PdfPages<R> {
 
     /// The page a picture's name means.
     fn page_of(&self, key: &str) -> Option<usize> {
-        cogitata_model::paged::page_of_key(key, self.book.page_count())
+        page_of_key(key, self.book.page_count())
     }
 }
 
@@ -65,7 +60,7 @@ impl<R: PageRenderer> BookSource for PdfPages<R> {
     fn chapter(&self, index: usize) -> Result<Chapter> {
         let pages =
             self.book.chapter_pages(index).ok_or_else(|| BookError::NotFound(format!("chapter {index}")))?;
-        Ok(cogitata_model::paged::chapter_of_pages(pages))
+        Ok(chapter_of_pages(pages))
     }
 
     fn chapter_weight(&self, index: usize) -> u64 {
@@ -73,8 +68,7 @@ impl<R: PageRenderer> BookSource for PdfPages<R> {
     }
 
     fn image_size(&self, path: &str) -> Option<(u32, u32)> {
-        let (width, height) = self.book.page_size(self.page_of(path)?)?;
-        Some(((width * NOMINAL_SCALE).round() as u32, (height * NOMINAL_SCALE).round() as u32))
+        Some(nominal_size(self.book.page_size(self.page_of(path)?)?))
     }
 
     fn image_scaled(&self, path: &str, width: u32, height: u32) -> Option<Vec<u8>> {
@@ -87,10 +81,9 @@ impl<R: PageRenderer> BookSource for PdfPages<R> {
 
     fn resource(&self, path: &str) -> Result<Vec<u8>> {
         let page = self.page_of(path).ok_or_else(|| BookError::NotFound(path.to_owned()))?;
-        let (width, height) = self.book.page_size(page).unwrap_or((1.0, 1.0));
-        let scaled_height = (DEFAULT_WIDTH as f32 * height / width).round().max(1.0) as u32;
+        let (width, height) = default_size(self.book.page_size(page).unwrap_or((1.0, 1.0)));
         self.renderer
-            .render(&self.book, page, DEFAULT_WIDTH, scaled_height)
+            .render(&self.book, page, width, height)
             .ok_or_else(|| BookError::Unsupported(format!("page {} could not be drawn", page + 1)))
     }
 }
@@ -122,22 +115,11 @@ impl<R: PageRenderer> PageSource for PdfPages<R> {
     }
 
     fn locator(&self, page: usize) -> Locator {
-        let chapters = self.book.chapter_count();
-        let chapter = (0..chapters)
-            .find(|&index| self.book.chapter_pages(index).is_some_and(|pages| pages.contains(&page)))
-            .unwrap_or(chapters.saturating_sub(1));
-        let first = self.book.chapter_pages(chapter).map_or(0, |pages| pages.start);
-        let position = Position { block: page.saturating_sub(first) as u32, ..Position::default() };
-        Locator { chapter, position }
+        locator_of_page(page, self.book.chapters())
     }
 
     fn page_at(&self, locator: &Locator) -> usize {
-        let last = self.book.page_count().saturating_sub(1);
-        match self.book.chapter_pages(locator.chapter) {
-            Some(pages) => (pages.start + locator.position.block as usize).min(pages.end.saturating_sub(1)),
-            None => last,
-        }
-        .min(last)
+        page_of_locator(locator, self.book.chapters(), self.book.page_count())
     }
 }
 

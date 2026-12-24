@@ -3,10 +3,12 @@
 use std::ops::Range;
 use std::path::Path;
 
-use cogitata_model::paged::{chapter_of_pages, page_key, page_of_key};
+use cogitata_model::paged::{
+    chapter_of_page, chapter_of_pages, default_size, locator_of_page, nominal_size, page_key, page_of_key,
+    page_of_locator,
+};
 use cogitata_model::{
-    BookError, BookSource, Chapter, Locator, Metadata, PageRun, PageSource, Position, Result, Target,
-    TocEntry,
+    BookError, BookSource, Chapter, Locator, Metadata, PageRun, PageSource, Result, Target, TocEntry,
 };
 
 use crate::document::Document;
@@ -19,12 +21,6 @@ const CHAPTER_PAGES: usize = 40;
 /// Bookmarks nest at most this deep; those further down are listed beside
 /// the ones they are in.
 const MAX_BOOKMARK_DEPTH: usize = 64;
-/// Pages are said to be this many times their size in points, which is
-/// more than any screen shows: a reader that lays them out as pictures
-/// then scales each down to fit its view.
-const NOMINAL_SCALE: f32 = 8.0;
-/// The width a page is drawn at when no size is asked for.
-const DEFAULT_WIDTH: u32 = 1200;
 
 /// A DjVu book: scanned pages, shown as they are.
 ///
@@ -112,8 +108,7 @@ fn chapters(count: usize, bookmark_pages: &[usize]) -> Vec<Range<usize>> {
 }
 
 fn target(page: usize, chapters: &[Range<usize>]) -> Target {
-    let chapter = chapters.partition_point(|pages| pages.end <= page).min(chapters.len().saturating_sub(1));
-    Target { chapter, anchor: Some(page_key(page)) }
+    Target { chapter: chapter_of_page(page, chapters), anchor: Some(page_key(page)) }
 }
 
 /// The table of contents from the bookmarks, which come as a flat list
@@ -175,8 +170,7 @@ impl BookSource for DjvuBook {
     }
 
     fn image_size(&self, path: &str) -> Option<(u32, u32)> {
-        let (width, height) = self.page_size(self.page_of(path)?)?;
-        Some(((width * NOMINAL_SCALE).round() as u32, (height * NOMINAL_SCALE).round() as u32))
+        Some(nominal_size(self.page_size(self.page_of(path)?)?))
     }
 
     fn image_scaled(&self, path: &str, width: u32, height: u32) -> Option<Vec<u8>> {
@@ -185,9 +179,8 @@ impl BookSource for DjvuBook {
 
     fn resource(&self, path: &str) -> Result<Vec<u8>> {
         let page = self.page_of(path).ok_or_else(|| BookError::NotFound(path.to_owned()))?;
-        let (width, height) = self.page_size(page).unwrap_or((1.0, 1.0));
-        let scaled_height = (DEFAULT_WIDTH as f32 * height / width).round().max(1.0) as u32;
-        self.picture(page, DEFAULT_WIDTH, scaled_height)
+        let (width, height) = default_size(self.page_size(page).unwrap_or((1.0, 1.0)));
+        self.picture(page, width, height)
             .ok_or_else(|| BookError::Unsupported(format!("page {} could not be drawn", page + 1)))
     }
 
@@ -229,22 +222,11 @@ impl PageSource for DjvuBook {
     }
 
     fn locator(&self, page: usize) -> Locator {
-        let last = self.chapters.len().saturating_sub(1);
-        let chapter = self.chapters.partition_point(|pages| pages.end <= page).min(last);
-        let first = self.chapters.get(chapter).map_or(0, |pages| pages.start);
-        Locator {
-            chapter,
-            position: Position { block: page.saturating_sub(first) as u32, ..Position::default() },
-        }
+        locator_of_page(page, &self.chapters)
     }
 
     fn page_at(&self, locator: &Locator) -> usize {
-        let last = self.document.page_count().saturating_sub(1);
-        match self.chapters.get(locator.chapter) {
-            Some(pages) => (pages.start + locator.position.block as usize).min(pages.end.saturating_sub(1)),
-            None => last,
-        }
-        .min(last)
+        page_of_locator(locator, &self.chapters, self.document.page_count())
     }
 }
 
