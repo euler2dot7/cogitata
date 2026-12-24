@@ -183,6 +183,7 @@ others through a few traits, so any part can be replaced or reused on its own.
    cogitata-epub  ->  cogitata-zip, cogitata-markup, cogitata-css      (a BookSource for EPUB)
    cogitata-fb2   ->  cogitata-zip, cogitata-markup                    (a BookSource for FB2)
    cogitata-pdf   ->  (inflate only)                                   (a BookSource for PDF)
+   cogitata-djvu  ->  nothing                                          (a BookSource for DjVu)
    cogitata-hyphen                                                     (a Hyphenator)
 ```
 
@@ -202,9 +203,10 @@ others through a few traits, so any part can be replaced or reused on its own.
 | `bundled-fonts` | The typeface inside the program (Noto Serif: Latin, Greek, Cyrillic) as a `FontLocator` | fonts |
 | `fb2` | `BookSource` for FictionBook 2 (`.fb2`, `.fb2.zip`, `.fbz`), read in a stream: byte source, transcoding, cutting into pieces, sections to chapters, pictures on demand | model, zip, markup |
 | `pdf` | `BookSource` for PDF: objects, cross-reference tables, fonts, page content, reading order, pictures | model, `miniz_oxide` |
-| `engine` | `Session`: navigation, history, zoom, selection, painting | all of the above except epub |
+| `djvu` | `BookSource` for DjVu: the container, one module for each coding (`zp`, `jb2`, `iw44`, `bzz`), page drawing, text, bookmarks | model |
+| `engine` | `Session`: navigation, history, zoom, selection, painting | model, fonts, layout, render, annotations |
 | `tui` | The terminal front end: cell metrics, a book made for cells, a screen of cells and its escape sequences, input decoding, panel, status, the reader, the terminal itself | engine, `rustix` (terminal mode, waiting for input) |
-| `app` | The program: both composition roots (`gui.rs`, `terminal.rs`), command line, persistence; the window, its input and panels | engine, epub, fb2; with `gui`: `winit`, `softbuffer`; with `tui`: tui |
+| `app` | The program: both composition roots (`gui.rs`, `terminal.rs`), command line, persistence; the window, its input and panels | engine, epub, fb2, hyphen, annotations; with `gui`: pdf, djvu, render, fonts, bundled-fonts, `winit`, `softbuffer`; with `tui`: tui |
 
 ### Extension points
 
@@ -297,8 +299,8 @@ pages sit side by side, almost touching.
 | click | Follow a link inside the page (contents pages, references) |
 | `Home` `End` | First or last page |
 
-The top bar (pointer to the top edge) shows the page number - click it to type another -
-and buttons for the fit and for trimming. After a page turn the page number shows in the
+The top bar (pointer to the top edge) shows the page number; its button "Aa" (or `V`) opens
+the panel with the fit, trimming and the other choices. After a page turn the page number shows in the
 corner for a moment; otherwise nothing covers the page. The next page is drawn ahead in
 idle moments, so turning to it takes no time. Contents, bookmarks, highlights and the
 remembered position work as for other books; `--zoom`, `--trim` and `--pages` set the
@@ -406,4 +408,4 @@ per file, `-- --text file.pdf 3` a chapter as the reader will show it, and
 
 Cells of a table that go down over several rows (the cell is in its first row only),
 fixed-layout books, embedded book fonts, right-to-left and vertical text,
-MathML, DRM-protected books, and formats other than EPUB, FB2 and PDF.
+MathML, DRM-protected books, and formats other than EPUB, FB2, PDF and DjVu.
