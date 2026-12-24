@@ -44,6 +44,8 @@ pub enum Command {
     Highlight,
     /// Write a note on the selected text or on a highlight.
     Note,
+    /// Write the highlights, notes and bookmarks out to a file.
+    Export,
     /// Remove the highlight in focus.
     Delete,
     Confirm,
@@ -214,6 +216,7 @@ pub const HELP: &[HelpSection] = &[
             ("M", "Highlight and write a note"),
             ("Click a highlight", "Show its note"),
             ("H  M  Del", "Recolour, annotate or remove it"),
+            ("E", "Export highlights, notes and bookmarks to a file beside the book"),
         ],
     },
     HelpSection {
@@ -272,6 +275,7 @@ pub fn command_for(key: KeyCode, shift: bool) -> Option<Command> {
         KeyCode::KeyA => Highlights,
         KeyCode::KeyH => Highlight,
         KeyCode::KeyM => Note,
+        KeyCode::KeyE => Export,
         KeyCode::Delete => Delete,
         KeyCode::Enter | KeyCode::NumpadEnter => Confirm,
         KeyCode::Escape => Cancel,

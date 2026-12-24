@@ -8,6 +8,7 @@
 
 mod book;
 mod cli;
+mod export;
 mod store;
 
 #[cfg(feature = "gui")]

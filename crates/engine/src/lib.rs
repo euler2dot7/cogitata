@@ -9,6 +9,7 @@
 //! The session is format-agnostic: it sees books only through
 //! [`cogitata_model::BookSource`].
 
+mod export;
 mod images;
 mod marker;
 mod note;

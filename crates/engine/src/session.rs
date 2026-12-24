@@ -1288,6 +1288,18 @@ impl Session {
     ) -> io::Result<Option<AnnotationId>> {
         let Some(source) = self.book.pages() else { return Ok(None) };
         let (chapter, start, end) = stretch.range(source);
+        self.add_highlight(chapter, start, end, color, quote)
+    }
+
+    /// Highlight a passage given outright.
+    pub(crate) fn add_highlight(
+        &mut self,
+        chapter: usize,
+        start: Position,
+        end: Position,
+        color: HighlightColor,
+        quote: String,
+    ) -> io::Result<Option<AnnotationId>> {
         self.annotations.add(chapter, start, end, color, quote)
     }
 

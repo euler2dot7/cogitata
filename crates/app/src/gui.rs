@@ -16,6 +16,7 @@ use cogitata_render::{encode_png, Canvas};
 
 use crate::book::{self, Format};
 use crate::cli::Args;
+use crate::export::NotesFile;
 use crate::library::Disk;
 use crate::look::{self, Margins, Spacing, Typeface};
 use crate::reader::{Preferences, Reader, DEFAULT_FONT_PX};
@@ -133,6 +134,7 @@ impl Shell {
         let mut reader = Reader::new(session, Rc::clone(&self.fonts), preferences, scale);
         reader.set_fallback_title(book::title_of(file));
         reader.set_file(&full_path(file));
+        reader.set_exporter(Box::new(NotesFile::new(&full_path(file), store::exports_folder())));
         reader.set_library(Box::new(Disk::new(Store::standard())));
         reader.follow_session();
         self.key = self.key_of(file);

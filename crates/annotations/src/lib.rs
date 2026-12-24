@@ -12,12 +12,17 @@
 //!   small text file; [`MemoryStore`] keeps nothing (tests, read-only use).
 //!   A sync service or a database would be another implementation.
 //!
+//! [`to_markdown`] makes a document of them to read outside the program;
+//! an [`Exporter`] puts it somewhere.
+//!
 //! The crate knows nothing about pixels, pages or windows.
 
 mod collection;
+mod export;
 mod store;
 
 pub use collection::Annotations;
+pub use export::{place_of_export, to_markdown, Entry, Exporter};
 pub use store::{AnnotationStore, FileStore, MemoryStore};
 
 use cogitata_model::Position;

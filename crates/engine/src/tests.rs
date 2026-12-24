@@ -98,7 +98,7 @@ fn settings() -> ViewSettings {
     }
 }
 
-fn open(start: Option<Locator>) -> Session {
+pub(crate) fn open(start: Option<Locator>) -> Session {
     Session::open(Box::new(FakeBook::new()), Rc::new(BlockFont), settings(), (200, 50), start)
 }
 

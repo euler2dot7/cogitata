@@ -291,6 +291,33 @@ fn search_then_highlight_and_note() {
 }
 
 #[test]
+fn marks_are_exported_in_either_alphabet() {
+    struct Exports(Rc<std::cell::RefCell<String>>);
+    impl cogitata_annotations::Exporter for Exports {
+        fn export(&self, text: &str) -> io::Result<std::path::PathBuf> {
+            *self.0.borrow_mut() = text.to_owned();
+            Ok("/b/Book - notes.md".into())
+        }
+    }
+    let kept = Rc::new(std::cell::RefCell::new(String::new()));
+    let mut reader = reader(80, 24);
+    reader.set_exporter(Box::new(Exports(Rc::clone(&kept))));
+    press(&mut reader, Key::Char('e'));
+    assert!(screen(&mut reader)[23].contains("No highlights, notes or bookmarks"));
+    press(&mut reader, Key::Char('/'));
+    type_text(&mut reader, "remarkable word");
+    press(&mut reader, Key::Enter);
+    press(&mut reader, Key::Char('h'));
+    // The key of E with the keyboard set to Russian.
+    press(&mut reader, Key::Char('у'));
+    assert!(screen(&mut reader)[23].contains("Exported to Book - notes.md"));
+    let text = kept.borrow().clone();
+    assert!(text.starts_with("# A Book\n") && text.contains("### Part One\n\n> remarkable word\n"), "{text}");
+    assert!(!reader.counting(), "the pages are counted, not guessed");
+    assert!(text.contains(&format!(" of {}\n", reader.session().book_pages().count)), "{text}");
+}
+
+#[test]
 fn dragging_selects_and_a_click_at_the_side_turns_the_page() {
     let mut reader = reader(60, 24);
     let mouse = |reader: &mut Reader, kind, x, y| reader.handle(Event::Mouse { kind, x, y });

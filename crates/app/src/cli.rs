@@ -67,6 +67,7 @@ KEYS IN THE TERMINAL:
     B                           bookmark page     Del                           remove (list entry, highlight)
     H                           highlight what is selected or found; again: another colour
     M                           highlight and write a note
+    E                           export highlights, notes and bookmarks to a file beside the book
     Ctrl+C                      copy the selection (or quit, with nothing selected)
     D                           pages: auto, 1, 2 W                             text: full width
     + and -                     column width      0                             the usual width
@@ -125,6 +126,7 @@ KEYS:
     H                           highlight         M                             write a note
     A                           highlights list   Del                           remove highlight
     V                           appearance        Home, End                     start / end of the book
+    E                           export highlights, notes and bookmarks to a file beside the book
     G                           go to page (or 40%) Shift+Backspace               forward, after going back
     F10                         menu
     O                           open a book       right mouse button            menu for what is under it

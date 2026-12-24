@@ -6,7 +6,7 @@
 //! of a terminal. It reads no bytes and writes none - events come in,
 //! a [`Grid`] goes out - so all of it runs in tests without a terminal.
 
-use cogitata_annotations::{AnnotationId, HighlightColor};
+use cogitata_annotations::{place_of_export, AnnotationId, Exporter, HighlightColor};
 use cogitata_engine::{Activation, PageMode, Session, ViewSettings};
 use cogitata_layout::Rect;
 use cogitata_model::{Locator, Target, TocEntry};
@@ -137,6 +137,8 @@ pub struct Reader {
     marked: Option<AnnotationId>,
     /// The left button is down on the page, and whether it has moved.
     pressed: Option<bool>,
+    /// Where the notes of the book are written out to, if anywhere.
+    exporter: Option<Box<dyn Exporter>>,
     /// Text waiting to be put on the clipboard.
     clipboard: Option<String>,
     repaint: bool,
@@ -172,6 +174,7 @@ impl Reader {
             link: None,
             marked: None,
             pressed: None,
+            exporter: None,
             clipboard: None,
             repaint: false,
         };
@@ -196,6 +199,11 @@ impl Reader {
 
     pub fn set_fallback_title(&mut self, title: String) {
         self.fallback_title = title;
+    }
+
+    /// Where the notes of the book are written out to.
+    pub fn set_exporter(&mut self, exporter: Box<dyn Exporter>) {
+        self.exporter = Some(exporter);
     }
 
     pub fn session(&self) -> &Session {
@@ -438,6 +446,7 @@ impl Reader {
             },
             Highlight => self.highlight(),
             Note => self.note(),
+            Export => self.export(),
             Delete => {
                 if let Some(id) = self.marked.take() {
                     let removed = self.session.remove_annotation(id);
@@ -598,6 +607,31 @@ impl Reader {
             let written = self.session.annotations().get(id).map(|a| a.note.clone()).unwrap_or_default();
             self.notice = None;
             self.prompt = Some((Asking::Note(id), written));
+        }
+    }
+
+    /// Write the highlights, notes and bookmarks out, and say where they
+    /// are.
+    fn export(&mut self) {
+        let title = self.book_title();
+        let Some(exporter) = &self.exporter else {
+            self.notice = Some("There is nowhere to export to.".into());
+            return;
+        };
+        self.notice = Some(match self.session.export_notes(&title, &**exporter) {
+            Ok(Some(file)) => format!("Exported to {}", place_of_export(&file)),
+            Ok(None) => "No highlights, notes or bookmarks to export.".into(),
+            Err(error) => format!("Could not export: {error}"),
+        });
+    }
+
+    /// What the book is called: as it says itself, or else as its file.
+    fn book_title(&self) -> String {
+        let own = &self.session.metadata().title;
+        if own.is_empty() {
+            self.fallback_title.clone()
+        } else {
+            own.clone()
         }
     }
 
@@ -917,9 +951,7 @@ impl Reader {
         if let Some(query) = &self.search {
             return format!("/{query}   N: next · P: previous · H: highlight · Esc: end");
         }
-        let book = &self.session.metadata().title;
-        let name = if book.is_empty() { &self.fallback_title } else { book };
-        self.session.section_title().unwrap_or(name).to_owned()
+        self.session.section_title().map_or_else(|| self.book_title(), str::to_owned)
     }
 
     fn status_right(&self) -> String {

@@ -270,7 +270,7 @@ judgement of how frequently a reader needs the feature.
 | U5 | **Done.** Footnotes shown in place: in a box under the pointer, and on a page of their own on a click | Left: the same in the terminal reader | - |
 | U6 | Window size and position kept between runs | The window always opens at 820 x 1040 | Small |
 | U7 | **Done.** `L` lists all the places a search finds in the side panel, with the words around each | Left: the same in the terminal reader | - |
-| U8 | Export of highlights and notes to a text or Markdown file | They are stored for each book, but not in a form to read | Small |
+| U8 | **Done.** `E` writes the highlights, notes and bookmarks to a Markdown file beside the book, in the window and in the terminal | - | - |
 | U9 | **Done.** `G` goes to a page by its number (or `40%`), counted through the whole book of text; Shift+Backspace is "forward" after "back" | Left: "forward" in the terminal reader | - |
 | U10 | A picture shown larger (click to zoom and move) | A picture has the width of the page at most | Medium |
 | U11 | Time that remains in the chapter and the book | Only the share that is read | Small |
@@ -279,7 +279,7 @@ Also done: the parts of the contents open and close (an arrow before
 the title, or the Right and Left keys). Left: the same in the terminal
 reader.
 
-Recommended next: U6, U8, U11.
+Recommended next: U6, U11.
 
 **U1. Where.** The saved positions (`Store`) already list each book
 that was read: the list of recent books comes from them. The list can

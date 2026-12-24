@@ -260,17 +260,29 @@ impl Store {
 /// `~/.local/share/...`). They are the user's own writing, so they live
 /// with user data rather than with disposable state.
 pub fn annotations_path(key: &str) -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))?;
+    let folder = data_folder()?.join("annotations");
     // A readable name for humans plus a hash of the full key for uniqueness.
     let stem = Path::new(key).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let name: String = stem.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).take(40).collect();
     // FNV-1a, 64 bit.
     let hash =
         key.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
-    Some(base.join(format!("cogitata/annotations/{name}-{hash:016x}.tsv")))
+    Some(folder.join(format!("{name}-{hash:016x}.tsv")))
+}
+
+/// The folder for exported notes that cannot be written beside their
+/// book: `$XDG_DATA_HOME/cogitata/exports`.
+pub fn exports_folder() -> Option<PathBuf> {
+    Some(data_folder()?.join("exports"))
+}
+
+/// Where the program keeps the user's own writing.
+fn data_folder() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))?;
+    Some(base.join("cogitata"))
 }
 
 /// Where the font lookup cache is kept, and the paths whose modification

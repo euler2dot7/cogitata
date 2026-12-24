@@ -11,7 +11,8 @@ use cogitata_tui::{CellMetrics, ColorDepth, Console, Plain, Preferences, Reader,
 
 use crate::book::{self, Format};
 use crate::cli::Args;
-use crate::store::{book_key, full_path, Store, TerminalState};
+use crate::export::NotesFile;
+use crate::store::{book_key, exports_folder, full_path, Store, TerminalState};
 use crate::Error;
 
 pub fn run(args: Args) -> Result<(), Error> {
@@ -71,6 +72,7 @@ pub fn run(args: Args) -> Result<(), Error> {
     let size = terminal.size().unwrap_or(size);
     let mut reader = Reader::new(session, preferences, size);
     reader.set_fallback_title(book::title_of(&path));
+    reader.set_exporter(Box::new(NotesFile::new(&full_path(&path), exports_folder())));
     let title = match reader.session().metadata().title.trim() {
         "" => book::title_of(&path),
         title => title.to_owned(),

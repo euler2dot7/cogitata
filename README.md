@@ -71,6 +71,7 @@ The place in the book left behind is kept first.
 | H | highlight the selected text; on a highlight: next colour |
 | M | write a note on the selection or on a highlight |
 | Del | remove the highlight in focus |
+| E | export the highlights, notes and bookmarks to a Markdown file beside the book |
 | F or F11 | full screen |
 | ? or F1 | show all keys |
 | Q | quit |
@@ -101,6 +102,12 @@ Files written: `~/.local/state/cogitata/state` (preferences and positions),
 `~/.local/share/cogitata/annotations/*.tsv` (highlights and notes, plain text, one file per
 book) and `~/.cache/cogitata/fonts.tsv` (font lookup cache; safe to delete).
 
+Written only when asked (E): `<book> - notes.md` beside the book, or in
+`~/.local/share/cogitata/exports/` where nothing can be written there. The highlights are under
+the titles of their chapters, each with its page and its note, then the bookmarks. A file
+that is already there with other contents is left as it is, and the new one gets a number.
+Page numbers of EPUB and FB2 books are those of the window as it is ("50 of 631").
+
 ## In a terminal
 
 ```
@@ -127,6 +134,7 @@ whole pages to turn rather than an endless scroll.
 | T, Shift+B, A | side panel: contents, bookmarks, highlights (Tab next tab, Enter go, Del remove) |
 | B | bookmark the page |
 | H, M | highlight what is selected or was found (again: another colour); write a note on it |
+| E | export the highlights, notes and bookmarks to a Markdown file beside the book |
 | Ctrl+C | copy the selection (through the terminal, so it works over SSH where the terminal allows it) |
 | D, W, `+` `-` `0` | pages: automatic, one, two; text across the terminal; column wider, narrower, usual |
 | C | colours: the terminal's own (default), light, sepia, dark |
@@ -219,6 +227,7 @@ others through a few traits, so any part can be replaced or reused on its own.
 | Another font source or text engine | `cogitata_fonts::FontLocator`, or `FontMetrics` + `GlyphSource` | `Fontconfig`, `CachedLocator`, `FontSet` |
 | Hyphenation for another language | `cogitata_layout::Hyphenator` | `cogitata_hyphen::SyllableHyphenator`, `PatternHyphenator` |
 | Another place to keep notes (sync, database) | `cogitata_annotations::AnnotationStore` | `FileStore`, `MemoryStore` |
+| Another place to export notes to | `cogitata_annotations::Exporter` | `NotesFile` in `crates/app/src/export.rs` |
 | Another user interface (GTK, Qt) | drive `cogitata_engine::Session`; one that does not paint pixels reads `Session::pages_in_view` | `crates/app/src/reader.rs`, `crates/tui/src/reader.rs` |
 | Another kind of terminal (a recording, a test, Windows) | `cogitata_tui::Console` | `cogitata_tui::Terminal` |
 | Other key bindings | produce `Command` values | `crates/app/src/command.rs` |

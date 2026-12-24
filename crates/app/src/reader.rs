@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use cogitata_annotations::{AnnotationId, HighlightColor};
+use cogitata_annotations::{place_of_export, AnnotationId, Exporter, HighlightColor};
 use cogitata_engine::{Activation, BookPages, Outline, PageMode, Session, Stretch, ViewSettings};
 use cogitata_fonts::FontBackend;
 use cogitata_model::{Chapter, LinkId, Locator, PageAim, Position, Target, TocEntry};
@@ -226,6 +226,8 @@ pub struct Reader {
     opener: Option<Opener>,
     /// Where books are found for that screen.
     library: Box<dyn Library>,
+    /// Where the notes of the book are written out to, if anywhere.
+    exporter: Option<Box<dyn Exporter>>,
     /// The file of the book being read, if it is known.
     file: Option<PathBuf>,
     /// The book to be opened in place of this one.
@@ -379,6 +381,7 @@ impl Reader {
             help: None,
             opener: None,
             library: Box::new(Nowhere),
+            exporter: None,
             file: None,
             wanted: None,
             focused: None,
@@ -429,6 +432,29 @@ impl Reader {
     /// Where the books that can be opened from here are found.
     pub fn set_library(&mut self, library: Box<dyn Library>) {
         self.library = library;
+    }
+
+    /// Where the notes of the book are written out to.
+    pub fn set_exporter(&mut self, exporter: Box<dyn Exporter>) {
+        self.exporter = Some(exporter);
+    }
+
+    /// `E`: write the highlights, notes and bookmarks out, and say where
+    /// they are.
+    fn export(&mut self) {
+        let title = self.title();
+        let Some(exporter) = &self.exporter else {
+            self.notice = Some("There is nowhere to export to".into());
+            return;
+        };
+        let exported = self.session.export_notes(&title, &**exporter);
+        // Its pages are counted now, if they were not before.
+        self.refresh_drawer();
+        self.notice = Some(match exported {
+            Ok(Some(file)) => format!("Exported to {}", place_of_export(&file)),
+            Ok(None) => "No highlights, notes or bookmarks to export".into(),
+            Err(error) => format!("Could not export: {error}"),
+        });
     }
 
     /// The file the book was opened from.
@@ -616,6 +642,7 @@ impl Reader {
             item("Search", "/", Command::Search),
             item("Go to page", "G", Command::GoToPage),
             item("Open a book", "O", Command::Open),
+            item("Export notes", "E", Command::Export),
             item("Full screen", "F", Command::Fullscreen),
             item("Keys and mouse", "?", Command::Help),
         ];
@@ -1407,6 +1434,7 @@ impl Reader {
             }
             Command::Highlight => self.highlight(),
             Command::Note => self.note(),
+            Command::Export => self.export(),
             Command::Delete => match self.focused.take() {
                 Some(id) => {
                     let removed = self.session.remove_annotation(id);
@@ -1927,6 +1955,7 @@ impl Reader {
             Command::Last => list.select_last(),
             Command::Confirm => self.open_selected(),
             Command::Delete => self.delete_selected(),
+            Command::Export => self.export(),
             // The page being read can be bookmarked from here too.
             Command::Bookmark => {
                 let toggled = self.session.toggle_bookmark();
@@ -4276,6 +4305,46 @@ mod tests {
             self.0.borrow_mut().push((selection, text.to_owned()));
             true
         }
+    }
+
+    /// Remembers what was exported.
+    #[derive(Default)]
+    struct Exports(Rc<std::cell::RefCell<Vec<String>>>);
+
+    impl Exporter for Exports {
+        fn export(&self, text: &str) -> std::io::Result<PathBuf> {
+            self.0.borrow_mut().push(text.to_owned());
+            Ok("/books/Book - notes.md".into())
+        }
+    }
+
+    #[test]
+    fn notes_are_exported_with_the_pages_they_are_on() {
+        let kept = Rc::new(std::cell::RefCell::new(Vec::new()));
+        // A book of fixed pages: a page highlighted in its text, and one
+        // bookmarked.
+        let mut reader = reader_of(Box::new(Sheets::new(5)), Zoom::FitPage, PageMode::One, 320.0, false);
+        reader.set_fallback_title("Sheets of # paper".into());
+        reader.execute(Command::Export);
+        assert_eq!(reader.notice.as_deref(), Some("There is nowhere to export to"));
+        reader.set_exporter(Box::new(Exports(Rc::clone(&kept))));
+        reader.execute(Command::Export);
+        assert_eq!(reader.notice.as_deref(), Some("No highlights, notes or bookmarks to export"));
+        assert!(kept.borrow().is_empty());
+        reader.execute(Command::PageDown);
+        reader.execute(Command::Bookmark);
+        let stretch = Stretch { page: 2, from: 0, to: 6 };
+        reader.session.highlight_stretch(stretch, HighlightColor::Blue, "page 3".into()).unwrap();
+        reader.execute(Command::Export);
+        assert_eq!(reader.notice.as_deref(), Some("Exported to Book - notes.md  (in /books)"));
+        let text = kept.borrow()[0].clone();
+        assert!(text.starts_with("# Sheets of \\# paper\n"), "{text}");
+        assert!(text.contains("### Section 3\n\n> page 3\n>\n> — page 3\n"), "{text}");
+        assert!(text.ends_with("## Bookmarks\n\n- page 2\n"), "{text}");
+        // From the list of highlights too, which stays.
+        reader.execute(Command::Highlights);
+        reader.execute(Command::Export);
+        assert!(reader.drawer.is_some() && kept.borrow().len() == 2);
     }
 
     #[test]
