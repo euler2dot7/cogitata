@@ -1,11 +1,11 @@
 //! The panel of how the book looks: a setting on each line, with its
-//! choices side by side and the one in force filled in. Unlike a menu
+//! choices side by side and the one in force raised. Unlike a menu
 //! it stays open, so that the effect of each choice is seen on the page.
 //!
 //! [`Setting`]s say what there is to choose; [`Appearance`] shows them.
 
 use cogitata_fonts::FontBackend;
-use cogitata_render::{draw_text, Canvas, Theme};
+use cogitata_render::{draw_text, Canvas, Color, Theme};
 
 use crate::chrome::{border, draw_popup, elide, fill_rounded, surface, UI_BOLD, UI_FONT};
 use crate::command::Command;
@@ -93,6 +93,18 @@ pub enum LookHit {
 
 /// A rectangle: left, top, width, height.
 type Frame = (f32, f32, f32, f32);
+
+/// The trough that the choices lie in, and the one in force, raised from
+/// it. Made of the theme's page and text colours only, so that the panel
+/// stays as quiet as the page; raised is always the lighter of the two.
+fn trough_and_raised(theme: &Theme) -> (Color, Color) {
+    let light = |Color(r, g, b): Color| u32::from(r) + u32::from(g) + u32::from(b);
+    if light(theme.background) > light(theme.text) {
+        (surface(theme).mix(theme.text, 26), theme.background)
+    } else {
+        (theme.background, surface(theme).mix(theme.text, 42))
+    }
+}
 
 #[derive(Debug)]
 pub struct Appearance {
@@ -195,6 +207,7 @@ impl Appearance {
         let control_width = (left + width - padding - keys_width - control_x).max(1.0).round();
         let control_height = (CONTROL_HEIGHT * scale).min(row_height - 2.0).round();
         let round = ROUND * scale;
+        let (trough, raised) = trough_and_raised(theme);
         self.controls.clear();
         for (row, setting) in self.settings.iter().enumerate() {
             let row_top = top + heading + row as f32 * row_height;
@@ -212,29 +225,31 @@ impl Appearance {
             }
 
             // The trough the choices lie in, with a hairline around it;
-            // the accent colour while the keys are on it.
-            let line = if self.selected == Some(row) { theme.link } else { border(theme) };
+            // the colour of text while the keys are on it.
+            let line = if self.selected == Some(row) { theme.text } else { border(theme) };
             fill_rounded(canvas, control, (true, true), round, line);
             let inner = (control_x + 1.0, y + 1.0, control_width - 2.0, control_height - 2.0);
-            fill_rounded(canvas, inner, (true, true), round - 1.0, theme.background);
+            fill_rounded(canvas, inner, (true, true), round - 1.0, trough);
             let count = setting.choices.len();
             for (index, choice) in setting.choices.iter().enumerate() {
                 let at = |index: usize| (inner.0 + inner.2 * index as f32 / count as f32).round();
                 let (from, to) = (at(index), at(index + 1));
                 let hovered = self.hovered == Some((row, index));
                 let shade = match (choice.on, hovered) {
-                    (true, _) => Some(theme.link),
-                    (false, true) => Some(surface(theme).mix(theme.text, 30)),
-                    (false, false) => None,
+                    // A size is a value, not one of the choices beside it.
+                    (true, _) if !setting.steps => Some(raised),
+                    (_, true) => Some(trough.mix(raised, 110)),
+                    (_, false) => None,
                 };
                 if let Some(shade) = shade {
                     let ends = (index == 0, index + 1 == count);
                     fill_rounded(canvas, (from, inner.1, to - from, inner.3), ends, round - 1.0, shade);
                 }
                 let (font, color) = match (choice.on, hovered) {
-                    (true, _) => (UI_BOLD, theme.background),
+                    (true, _) => (UI_BOLD, theme.text),
                     (false, true) => (UI_FONT, theme.text),
-                    (false, false) => (UI_FONT, theme.muted),
+                    // Darker than other quiet text: the trough is not as light as the page.
+                    (false, false) => (UI_FONT, theme.muted.mix(theme.text, 100)),
                 };
                 let label = elide(fonts, font, px, &choice.label, to - from);
                 let x = from + (to - from - fonts.text_width(font, px, &label)) / 2.0;
@@ -286,6 +301,15 @@ mod tests {
             }
             assert_eq!(panel.hit(left + 3.0, top + 3.0), LookHit::Inside);
             assert_eq!(panel.hit(left + 3.0, top - 3.0), LookHit::Outside);
+        }
+    }
+
+    #[test]
+    fn the_choice_in_force_is_raised_in_every_theme() {
+        let light = |Color(r, g, b): Color| u32::from(r) + u32::from(g) + u32::from(b);
+        for theme in [Theme::LIGHT, Theme::SEPIA, Theme::DARK] {
+            let (trough, raised) = trough_and_raised(&theme);
+            assert!(light(raised) > light(trough) + 30, "{raised:?} on {trough:?}");
         }
     }
 
