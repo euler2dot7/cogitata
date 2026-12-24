@@ -10,7 +10,7 @@
 
 use std::rc::Rc;
 
-use cogitata_engine::Stretch;
+use cogitata_engine::{words_around, Stretch};
 use cogitata_model::{PageAim, PageRun, PageSource};
 use cogitata_render::{Canvas, Color, Theme};
 
@@ -146,6 +146,18 @@ impl PageText {
         let text: String = self.chars.get(from..to.min(self.chars.len())).unwrap_or(&[]).iter().collect();
         // Lines of a page are joined as they would be read.
         text.replace("-\n", "").replace('\n', " ")
+    }
+
+    /// Characters `from..to` with some of the text around them, as a
+    /// list of places shows them.
+    pub fn around(&self, from: usize, to: usize) -> String {
+        // (More than is shown; not the whole page for every place.)
+        let near = 200;
+        words_around(
+            &self.slice(from.saturating_sub(near), from),
+            &self.slice(from, to),
+            &self.slice(to, to + near),
+        )
     }
 
     /// Where `needle` (folded: see [`fold`]) occurs.
@@ -348,6 +360,28 @@ impl Paged {
         self.search.is_some()
     }
 
+    /// The words being looked for.
+    pub fn query(&self) -> Option<&str> {
+        self.search.as_ref().map(|search| search.query.as_str())
+    }
+
+    /// The place found that is shown: its page, and which of those on it.
+    pub fn current_hit(&self) -> Option<(usize, usize)> {
+        self.search.as_ref().map(|search| (search.page, search.current))
+    }
+
+    /// Show one of the places on a page where the words looked for stand.
+    pub fn go_to_hit(&mut self, source: &dyn PageSource, page: usize, nth: usize) -> String {
+        let Some(needle) = self.search.as_ref().map(|search| search.needle.clone()) else {
+            return String::new();
+        };
+        let hits = self.text(source, page).find(&needle);
+        if let Some(search) = self.search.as_mut().filter(|_| nth < hits.len()) {
+            (search.page, search.hits, search.current) = (page, hits, nth);
+        }
+        self.show_hit(source)
+    }
+
     pub fn end_search(&mut self) {
         self.search = None;
     }
@@ -422,7 +456,7 @@ impl Paged {
         let spot = self.text(source, page).boxes(hit.0, hit.1).first().map_or(0.0, |rect| rect[1]);
         self.view.show_spot(page, spot);
         format!(
-            "\u{201c}{query}\u{201d}: {} of {count} on page {}   Enter or N next  ·  P previous  ·  Esc done",
+            "\u{201c}{query}\u{201d}: {} of {count} on page {}   Enter or N next  ·  P previous  ·  L list  ·  Esc done",
             current + 1,
             page + 1
         )

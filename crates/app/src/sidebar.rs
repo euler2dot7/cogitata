@@ -1,5 +1,6 @@
 //! The sidebar: a panel on the left with the table of contents, the
-//! bookmarks and the highlights, one tab each.
+//! bookmarks and the highlights, one tab each - and, while words are
+//! looked for, the places where they stand.
 //!
 //! It only shows rows and reports what was pointed at; what a row *means*
 //! (where it leads) is the caller's business. A title too long for one
@@ -50,16 +51,25 @@ pub enum Tab {
     Contents,
     Bookmarks,
     Highlights,
+    /// The places where the words looked for stand: there only while a
+    /// search is in hand.
+    Search,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Contents, Tab::Bookmarks, Tab::Highlights];
+    const ALL: [Tab; 4] = [Tab::Contents, Tab::Bookmarks, Tab::Highlights, Tab::Search];
+
+    /// The tabs there are, while words are looked for and otherwise.
+    fn all(searching: bool) -> &'static [Tab] {
+        &Self::ALL[..if searching { 4 } else { 3 }]
+    }
 
     fn label(self) -> &'static str {
         match self {
             Tab::Contents => "Contents",
             Tab::Bookmarks => "Bookmarks",
             Tab::Highlights => "Highlights",
+            Tab::Search => "Search",
         }
     }
 
@@ -71,15 +81,14 @@ impl Tab {
             Tab::Highlights => {
                 "No highlights yet.\nDrag over text to select it, then press H to highlight it or M to add a note."
             }
+            Tab::Search => "Looking for it…",
         }
     }
 
-    pub fn next(self) -> Self {
-        match self {
-            Tab::Contents => Tab::Bookmarks,
-            Tab::Bookmarks => Tab::Highlights,
-            Tab::Highlights => Tab::Contents,
-        }
+    pub fn next(self, searching: bool) -> Self {
+        let all = Self::all(searching);
+        let at = all.iter().position(|&tab| tab == self).unwrap_or(all.len() - 1);
+        all[(at + 1) % all.len()]
     }
 }
 
@@ -127,6 +136,10 @@ pub enum Hit {
 #[derive(Debug)]
 pub struct Sidebar {
     tab: Tab,
+    /// Words are being looked for: there is a tab for the places found.
+    searching: bool,
+    /// What an empty list says, if not what its tab does.
+    hint: Option<String>,
     rows: Vec<Row>,
     selected: usize,
     /// Row marked as "you are here".
@@ -141,7 +154,7 @@ pub struct Sidebar {
     width: f32,
     tabs_height: f32,
     /// Horizontal extent of each tab's click area.
-    tab_spans: [(f32, f32); 3],
+    tab_spans: [(f32, f32); 4],
     /// The rows shown.
     slots: Vec<Slot>,
 }
@@ -150,6 +163,8 @@ impl Sidebar {
     pub fn new(tab: Tab, rows: Vec<Row>, current: Option<usize>) -> Self {
         Self {
             tab,
+            searching: tab == Tab::Search,
+            hint: None,
             rows,
             selected: current.unwrap_or(0),
             current,
@@ -158,13 +173,32 @@ impl Sidebar {
             follow_selection: true,
             width: 0.0,
             tabs_height: 0.0,
-            tab_spans: [(0.0, 0.0); 3],
+            tab_spans: [(0.0, 0.0); 4],
             slots: Vec::new(),
         }
     }
 
     pub fn tab(&self) -> Tab {
         self.tab
+    }
+
+    pub fn searching(&self) -> bool {
+        self.searching
+    }
+
+    /// Whether there is a tab for the places found by a search.
+    pub fn set_searching(&mut self, searching: bool) {
+        self.searching = searching;
+    }
+
+    /// What is said in place of the rows while there are none.
+    pub fn set_hint(&mut self, hint: String) {
+        self.hint = Some(hint);
+    }
+
+    /// The row marked as "you are here".
+    pub fn current(&self) -> Option<usize> {
+        self.current
     }
 
     /// Rows that fit on screen (known after the first draw).
@@ -223,8 +257,11 @@ impl Sidebar {
             if x >= self.width - PIN_WIDTH * (self.tabs_height / TABS_HEIGHT) {
                 return Hit::Pin;
             }
-            let tab = Tab::ALL.into_iter().zip(self.tab_spans).find(|&(_, (from, to))| x >= from && x < to);
-            return tab.map_or(Hit::Background, |(tab, _)| Hit::Tab(tab));
+            let tab = Tab::all(self.searching)
+                .iter()
+                .zip(self.tab_spans)
+                .find(|&(_, (from, to))| x >= from && x < to);
+            return tab.map_or(Hit::Background, |(&tab, _)| Hit::Tab(tab));
         }
         match self.slots.iter().find(|slot| y >= slot.top && y < slot.top + slot.height) {
             Some(slot) if slot.arrow.is_some_and(|(from, to)| x >= from && x < to) => Hit::Fold(slot.row),
@@ -270,6 +307,19 @@ impl Sidebar {
         lines
     }
 
+    /// The same for a piece of text from the book, which is read from
+    /// its start: cut at the end of the second line.
+    fn text_lines(fonts: &dyn FontBackend, font: FontKey, px: f32, text: &str, width: f32) -> Vec<String> {
+        let width = width.max(px);
+        let mut lines = wrap(fonts, font, px, text, width);
+        if lines.len() > 2 {
+            let rest = lines[1..].join(" ");
+            lines.truncate(1);
+            lines.push(elide(fonts, font, px, &rest, width).into_owned());
+        }
+        lines
+    }
+
     /// Draw the sidebar `width` pixels wide. `docked`: it stands beside
     /// the page (which has been given the rest of the window) rather
     /// than lying over it.
@@ -303,10 +353,18 @@ impl Sidebar {
 
         // Tabs: the open one in the text colour with an accent line under it.
         let tabs_height = (TABS_HEIGHT * scale).round();
-        let px = TAB_PX * scale;
-        let gap = TAB_GAP * scale;
+        let tabs = Tab::all(self.searching);
+        // As many as there are fit before the pin: closer together, and
+        // if that is not enough, in smaller letters.
+        let room = width - padding - PIN_WIDTH * scale;
+        let labels = |px: f32| tabs.iter().map(|tab| fonts.text_width(UI_BOLD, px, tab.label())).sum::<f32>();
+        let between = (tabs.len() - 1) as f32;
+        let gap = ((room - labels(TAB_PX * scale)) / between).clamp(TAB_GAP * 0.5 * scale, TAB_GAP * scale);
+        let fit = ((room - gap * between) / labels(TAB_PX * scale)).clamp(0.75, 1.0);
+        let px = TAB_PX * scale * fit;
         let mut x = padding;
-        for (index, tab) in Tab::ALL.into_iter().enumerate() {
+        self.tab_spans = Default::default();
+        for (index, &tab) in tabs.iter().enumerate() {
             let active = tab == self.tab;
             let quiet = theme.text.mix(theme.background, 90);
             let (font, color) = if active { (UI_BOLD, theme.text) } else { (UI_FONT, quiet) };
@@ -343,7 +401,8 @@ impl Sidebar {
 
         if self.rows.is_empty() {
             let mut baseline = list_y + row_height * 0.7;
-            for line in wrap(fonts, UI_FONT, row_px, self.tab.empty_hint(), width - 2.0 * padding) {
+            let hint = self.hint.as_deref().unwrap_or(self.tab.empty_hint());
+            for line in wrap(fonts, UI_FONT, row_px, hint, width - 2.0 * padding) {
                 draw_text(canvas, fonts, UI_FONT, row_px, padding, baseline, &line, theme.muted);
                 baseline += (row_px * 1.5).round();
             }
@@ -365,7 +424,11 @@ impl Sidebar {
             }
             let detail = row.detail.as_deref().map_or(0.0, |d| fonts.text_width(UI_FONT, small, d) + row_px);
             let font = if Some(index) == current { UI_BOLD } else { UI_FONT };
-            let lines = Self::title_lines(fonts, font, row_px, &row.title, width - left - padding - detail);
+            let room = width - left - padding - detail;
+            let lines = match self.tab {
+                Tab::Search => Self::text_lines(fonts, font, row_px, &row.title, room),
+                _ => Self::title_lines(fonts, font, row_px, &row.title, room),
+            };
             let tall = row_height + (lines.len().saturating_sub(1)) as f32 * line_height;
             (left, font, lines, tall)
         };
@@ -487,6 +550,8 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert!(lines[0].starts_with("Chapter four."));
         assert!(lines[1].contains('…') && lines[1].ends_with("Part one"), "{lines:?}");
+        let text = Sidebar::text_lines(&BlockFont, UI_FONT, 14.0, &format!("{long} one"), 288.0);
+        assert!(text.len() == 2 && text[1].ends_with('…') && text[1].matches('…').count() == 1, "{text:?}");
         let other = Sidebar::title_lines(&BlockFont, UI_FONT, 14.0, &format!("{long} two"), 288.0);
         assert_ne!(lines, other, "parts of one chapter can be told apart");
         let rows = vec![row("Short", Some("3")), row(&format!("{long} one"), Some("12")), row("Next", None)];
@@ -549,6 +614,26 @@ mod tests {
         next.keep_scroll(sidebar.scroll());
         draw(&mut next, (1000, 400), 320.0, false);
         assert_eq!(next.slots[0].row, 12);
+    }
+
+    #[test]
+    fn a_search_has_a_tab_that_fits_beside_the_others() {
+        // (In the narrowest panel the keys L and Tab lead to it.)
+        for width in [DEFAULT_WIDTH, 420.0] {
+            let mut sidebar = Sidebar::new(Tab::Contents, vec![row("a", None)], None);
+            sidebar.set_searching(true);
+            let mut pixels = vec![0u32; 1000 * 400];
+            let mut canvas = Canvas::new(&mut pixels, 1000, 400).unwrap();
+            sidebar.draw(&mut canvas, &BlockFont, &Theme::LIGHT, 1.0, width, false);
+            let (from, to) = sidebar.tab_spans[3];
+            assert_eq!(sidebar.hit((from + to) / 2.0, 20.0), Hit::Tab(Tab::Search), "{width}");
+            sidebar.set_searching(false);
+            assert_ne!(sidebar.hit((from + to) / 2.0, 20.0), Hit::Tab(Tab::Search));
+        }
+        let round = |searching| {
+            std::iter::successors(Some(Tab::Contents), move |tab| Some(tab.next(searching))).take(5).last()
+        };
+        assert_eq!((round(true), round(false)), (Some(Tab::Contents), Some(Tab::Bookmarks)));
     }
 
     #[test]

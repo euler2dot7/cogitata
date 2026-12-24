@@ -644,6 +644,25 @@ fn finds_text_through_the_book_and_round_its_end() {
 }
 
 #[test]
+fn every_place_of_some_words_can_be_listed_and_gone_to() {
+    let mut session = open(None);
+    let all: Vec<_> = (0..3).flat_map(|chapter| session.find_all(chapter, " P1 ", 100)).collect();
+    // p1, p10 and p11 of the first chapter and of the last; the one
+    // between cannot be read.
+    let contexts: Vec<&str> = all.iter().map(|found| found.context.as_str()).collect();
+    assert_eq!(contexts, ["c0p1", "c0p10", "c0p11", "c2p1", "c2p10", "c2p11"]);
+    assert!(session.go_to_found(&all[4]) && session.is_at(&all[4]));
+    assert_eq!((session.locator(), session.selected_text().as_deref()), (all[4].start, Some("c2p10")));
+    // The search goes on from there, and "back" returns.
+    assert!(session.find("p1", true));
+    assert!(session.is_at(&all[5]) && !session.is_at(&all[4]));
+    assert!(session.back());
+    assert_eq!(session.locator().chapter, 0);
+    assert_eq!(session.find_all(2, "p1", 2).len(), 2, "no more than asked for");
+    assert!(session.find_all(0, " ", 9).is_empty());
+}
+
+#[test]
 fn finds_phrases_whatever_looks_their_words_have() {
     /// One paragraph: "Some *Bold* wo|rds" (cut inside a word, with an
     /// anchor between), a line break, "on. Bold", a picture, "end".

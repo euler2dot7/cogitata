@@ -269,7 +269,7 @@ judgement of how frequently a reader needs the feature.
 | U4 | **Done.** A menu on the right mouse button: for a selection, a highlight, a link, and the page | Left: the colours of a highlight as choices; a menu on a picture (U10) and on the side panel | - |
 | U5 | **Done.** Footnotes shown in place: in a box under the pointer, and on a page of their own on a click | Left: the same in the terminal reader | - |
 | U6 | Window size and position kept between runs | The window always opens at 820 x 1040 | Small |
-| U7 | Search results as a list in the side panel, with the words around each | Search goes to the next or previous result only | Medium |
+| U7 | **Done.** `L` lists all the places a search finds in the side panel, with the words around each | Left: the same in the terminal reader | - |
 | U8 | Export of highlights and notes to a text or Markdown file | They are stored for each book, but not in a form to read | Small |
 | U9 | **Done.** `G` goes to a page by its number (or `40%`), counted through the whole book of text; Shift+Backspace is "forward" after "back" | Left: "forward" in the terminal reader | - |
 | U10 | A picture shown larger (click to zoom and move) | A picture has the width of the page at most | Medium |

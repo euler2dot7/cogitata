@@ -55,6 +55,8 @@ The place in the book left behind is kept first.
 | Right, Left (in the contents) | open the selected part, or close it; a click on the small arrow before a title does the same. Contents of more than 40 entries begin with their parts closed, except the one being read |
 | Shift+B | sidebar: bookmarks |
 | A | sidebar: highlights and notes |
+| / or Ctrl+F | search; Enter or N next, P previous, Esc done |
+| L | sidebar: all the places a search finds, each with the words around it and its page (up to 1000); Enter or a click goes there, and N goes on from it. The list is made in quiet moments, while it is in view |
 | Tab | open the sidebar / next tab; Del removes the selected bookmark or highlight |
 | O | open another book: those read before, or one from a folder |
 | B | bookmark the page, or remove its bookmark |
@@ -293,7 +295,7 @@ pages sit side by side, almost touching.
 | `D`, `Shift+D` | One page, two, or automatic; pairs from page 1, or after a cover that stands alone (as in the printed book) |
 | `C` | Colours: light, sepia paper, or night (paper dark, ink light, colours keeping their hue) |
 | `G` digits Enter | Go to a page; Backspace afterwards returns |
-| `/` or Ctrl+F | Search the book; Enter or `N` next, `P` previous, Esc done |
+| `/` or Ctrl+F | Search the book; Enter or `N` next, `P` previous, `L` all places as a list, Esc done |
 | drag over text | Select it (double click: a word); Ctrl+C copies, `H` highlights, `M` adds a note. Selected text is also what the middle mouse button pastes. Held at the top or bottom edge of the window, the pages move on and the selection runs over as many of them as you like (highlighted, it is a highlight on each page) |
 | drag beside text | Move the page |
 | click | Follow a link inside the page (contents pages, references) |

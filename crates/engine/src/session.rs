@@ -16,6 +16,7 @@ use crate::images::ImageStore;
 use crate::marker;
 use crate::note::{self, Excerpt};
 use crate::pagemap::{BookPages, PageMap};
+use crate::search::{self, find_in, Found};
 use crate::settings::{PageMode, ViewSettings};
 use crate::stretch::Stretch;
 
@@ -1227,17 +1228,54 @@ impl Session {
                 self.book.chapter(index).ok().and_then(|chapter| find_in(&chapter, &needle, None, forward))
             };
             if let Some((start, end)) = found {
+                let start = Locator { chapter: index, position: start };
                 if index == self.chapter_index {
-                    self.show_locator(Locator { chapter: index, position: start }, false);
+                    self.show_locator(start, false);
                 } else {
-                    self.jump(Locator { chapter: index, position: start }, false);
+                    self.jump(start, false);
                 }
-                self.selection = Some((start, end));
-                self.selected_in = self.chapter_index;
+                self.select_found(start, end);
                 return true;
             }
         }
         false
+    }
+
+    /// Whether a place found is the one selected now. (Not to be told
+    /// from [`Session::selection`], which is widened to whole words.)
+    pub fn is_at(&self, found: &Found) -> bool {
+        self.selected_in == found.start.chapter && self.selection == Some((found.start.position, found.end))
+    }
+
+    fn select_found(&mut self, start: Locator, end: Position) {
+        self.selection = Some((start.position, end));
+        self.selected_in = start.chapter;
+    }
+
+    /// Every place in a chapter where text stands, in reading order, but
+    /// no more than `most`: for a list of them, made chapter by chapter.
+    pub fn find_all(&self, chapter: usize, query: &str, most: usize) -> Vec<Found> {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        if chapter == self.chapter_index {
+            return search::find_all(&self.chapter, chapter, &needle, most);
+        }
+        self.book
+            .chapter(chapter)
+            .map_or_else(|_| Vec::new(), |c| search::find_all(&c, chapter, &needle, most))
+    }
+
+    /// Go to a place found by [`Session::find_all`] and select what
+    /// stands there; [`Session::find`] goes on from it, and "back"
+    /// returns.
+    pub fn go_to_found(&mut self, found: &Found) -> bool {
+        let went = self.jump(found.start, false);
+        if went {
+            self.select_found(found.start, found.end);
+        }
+        went
     }
 
     /// Highlight a part of the text of a fixed page, `quote` being that
@@ -1493,74 +1531,4 @@ fn notice(message: &str) -> Chapter {
     let run = TextRun { text: message.to_owned(), style: Default::default(), link: None };
     let paragraph = Paragraph { style: Default::default(), inlines: vec![Inline::Text(run)] };
     Chapter { blocks: vec![Block::Paragraph(paragraph)], links: Vec::new() }
-}
-
-/// The text of a paragraph in one piece, as it is searched: in lower
-/// case, whatever looks its words are set in.
-struct Searched<'a> {
-    text: String,
-    /// The runs it is made of: where each begins in `text`, its number
-    /// among the inlines, and the run as it is written.
-    runs: Vec<(usize, u32, &'a str)>,
-}
-
-impl<'a> Searched<'a> {
-    fn new(paragraph: &'a Paragraph) -> Self {
-        let (mut text, mut runs) = (String::new(), Vec::new());
-        for (inline, piece) in paragraph.inlines.iter().enumerate() {
-            match piece {
-                Inline::Text(run) => {
-                    runs.push((text.len(), inline as u32, run.text.as_str()));
-                    // In lower case, where that leaves every letter in
-                    // its place; otherwise as written.
-                    let lower = run.text.to_lowercase();
-                    text.push_str(if lower.len() == run.text.len() { &lower } else { &run.text });
-                }
-                // Words on two lines are apart, as if by a space.
-                Inline::LineBreak => text.push(' '),
-                // Nothing is found across a picture.
-                Inline::Image(_) => text.push('\u{fffc}'),
-                Inline::Anchor(_) => {}
-            }
-        }
-        Self { text, runs }
-    }
-
-    /// The place in the chapter of a byte of the text. Between two runs
-    /// it is the start of the second, or for the end of a range
-    /// (`is_end`) the end of the first.
-    fn place(&self, block: u32, at: usize, is_end: bool) -> Option<Position> {
-        let after = self.runs.partition_point(|&(from, ..)| if is_end { from < at } else { from <= at });
-        let &(from, inline, written) = self.runs.get(after.checked_sub(1)?)?;
-        let byte = at - from;
-        (written.is_char_boundary(byte)).then_some(Position { block, inline, byte: byte as u32 })
-    }
-}
-
-/// The first place in a chapter where `needle` (in lower case) stands,
-/// at or after `bound` - or the last before it, going backwards.
-fn find_in(
-    chapter: &Chapter,
-    needle: &str,
-    bound: Option<Position>,
-    forward: bool,
-) -> Option<(Position, Position)> {
-    let mut best: Option<(Position, Position)> = None;
-    for (block, content) in chapter.blocks.iter().enumerate() {
-        let Block::Paragraph(paragraph) = content else { continue };
-        let searched = Searched::new(paragraph);
-        for (at, _) in searched.text.match_indices(needle) {
-            let place = |byte, is_end| searched.place(block as u32, byte, is_end);
-            let (Some(start), Some(end)) = (place(at, false), place(at + needle.len(), true)) else {
-                continue;
-            };
-            match (forward, bound) {
-                (true, Some(bound)) if start < bound => {}
-                (true, _) => return Some((start, end)),
-                (false, Some(bound)) if start >= bound => return best,
-                (false, _) => best = Some((start, end)),
-            }
-        }
-    }
-    best
 }

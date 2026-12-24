@@ -64,6 +64,8 @@ pub enum Command {
     Cover,
     /// Ask for words to look for.
     Search,
+    /// Open or close the list of all the places where they stand.
+    Results,
     /// Copy the selected text.
     Copy,
     /// Choices of the menu of the right mouse button, about what was
@@ -167,6 +169,7 @@ pub const HELP: &[HelpSection] = &[
             ("T", "Table of contents"),
             ("Shift+B", "Bookmarks"),
             ("A", "Highlights and notes"),
+            ("L", "All the places found by a search"),
             ("Tab", "Next tab"),
             ("Enter", "Go to the selected entry"),
             ("Right  Left", "Contents: open a part, or close it"),
@@ -283,6 +286,7 @@ pub fn command_for(key: KeyCode, shift: bool) -> Option<Command> {
         KeyCode::F10 | KeyCode::ContextMenu => Menu,
         KeyCode::KeyW => Fit,
         KeyCode::KeyG => GoToPage,
+        KeyCode::KeyL => Results,
         KeyCode::KeyO => Open,
         KeyCode::F1 => Help,
         KeyCode::KeyF | KeyCode::F11 => Fullscreen,

@@ -31,6 +31,7 @@ use crate::opener::Opener;
 use crate::paged::Paged;
 use crate::pageview::{Arrangement, PageView, Zoom};
 use crate::progress::{Mark, ProgressLine};
+use crate::results::{Place, Results};
 use crate::sidebar::{self, Hit, Row, Sidebar, Tab};
 use crate::topbar::TopBar;
 use crate::topbar::{BarButton, BarState};
@@ -74,6 +75,8 @@ const WHEEL_LINES: f32 = 3.0;
 /// The text of a book, and of a note, moves a line per notch: the eye
 /// keeps its place in what it is reading.
 const WHEEL_TEXT_LINES: f32 = 1.0;
+/// How often a list of places that is being made is drawn again.
+const LIST_INTERVAL: Duration = Duration::from_millis(100);
 /// Rows a list moves for one wheel event at most.
 const WHEEL_MAX_ROWS: f32 = 8.0;
 
@@ -175,6 +178,8 @@ impl Preferences {
 enum Entry {
     Section(Target),
     Annotation(AnnotationId),
+    /// One of the places found, by its number in the list of them.
+    Found(usize),
 }
 
 /// The open sidebar together with what its rows stand for.
@@ -257,6 +262,10 @@ pub struct Reader {
     text_search: Option<String>,
     /// What the status line says for as long as a search is in hand.
     search_status: Option<String>,
+    /// The list of all the places where those words stand, once it was
+    /// asked for, and when it was last shown.
+    results: Option<Results>,
+    listed: Instant,
     /// The menu, while it is open.
     menu: Option<Menu>,
     /// The panel of how the book looks, while it is open.
@@ -330,6 +339,8 @@ impl Reader {
             repaint: false,
             text_search: None,
             search_status: None,
+            results: None,
+            listed: Instant::now(),
             menu: None,
             look: None,
             count_due: Instant::now() + COUNT_DELAY,
@@ -812,7 +823,8 @@ impl Reader {
             Command::PrevChapter => Some(false),
             _ => None,
         };
-        match (command, stepping.filter(|_| paged.searching())) {
+        let stepping = stepping.filter(|_| paged.searching());
+        match (command, stepping) {
             (_, Some(forward)) => {
                 let status = paged.search_next(source, forward);
                 self.search_status = paged.searching().then(|| status.clone());
@@ -879,6 +891,9 @@ impl Reader {
             (arrangement.zoom, arrangement.trim, arrangement.cover);
         self.focused = None;
         self.lead_session();
+        if stepping.is_some() || command == Command::Cancel {
+            self.follow_search();
+        }
         Some(Effect::Redraw)
     }
 
@@ -922,6 +937,84 @@ impl Reader {
         self.search_status = paged.searching().then(|| status.clone());
         self.notice = Some(status);
         self.lead_session();
+        self.follow_search();
+    }
+
+    /// The words being looked for, on fixed pages or in the text.
+    fn query(&self) -> Option<&str> {
+        match &self.pages {
+            Some(paged) => paged.query(),
+            None => self.text_search.as_deref(),
+        }
+    }
+
+    /// The side panel, wherever it is.
+    fn panel(&self) -> Option<&Drawer> {
+        self.drawer.as_ref().or(self.docked.as_ref())
+    }
+
+    /// The search has gone on to another place, or to other words, or
+    /// has ended: a list of the places beside the page follows.
+    fn follow_search(&mut self) {
+        let searching = self.query().is_some();
+        if !searching {
+            self.results = None;
+        }
+        let Some(sidebar) = self.panel().map(|drawer| &drawer.sidebar) else { return };
+        if sidebar.tab() == Tab::Search || sidebar.searching() != searching {
+            self.open_drawer(sidebar.tab(), None);
+        }
+    }
+
+    /// Look through a little more of the book for the list of places, if
+    /// it is in view and not finished. `false`: there was nothing to do.
+    fn list_more(&mut self) -> bool {
+        let shown = self.panel().is_some_and(|drawer| drawer.sidebar.tab() == Tab::Search);
+        let Some(results) = self.results.as_mut().filter(|results| shown && !results.done()) else {
+            return false;
+        };
+        // A list that was empty shows its first places at once.
+        let first = results.places().is_empty();
+        let found = results.look_on(&self.session);
+        if results.done() || (found && first) || self.listed.elapsed() >= LIST_INTERVAL {
+            self.listed = Instant::now();
+            self.refresh_drawer();
+            self.repaint = true;
+        }
+        true
+    }
+
+    /// The place in the list that the search is at.
+    fn current_result(&self) -> Option<usize> {
+        let places = self.results.as_ref()?.places();
+        match &self.pages {
+            Some(paged) => {
+                let at = paged.current_hit()?;
+                places.iter().position(|p| matches!(p, Place::Page { page, nth, .. } if (*page, *nth) == at))
+            }
+            None => places
+                .iter()
+                .position(|place| matches!(place, Place::Text(found) if self.session.is_at(found))),
+        }
+    }
+
+    /// Go to one of the places in the list; the search goes on from it.
+    fn go_to_result(&mut self, index: usize) {
+        let Some(place) = self.results.as_ref().and_then(|results| results.places().get(index)) else {
+            return;
+        };
+        match place {
+            Place::Text(found) => {
+                self.session.go_to_found(found);
+            }
+            &Place::Page { page, nth, .. } => {
+                if let (Some(paged), Some(source)) = (&mut self.pages, self.session.book().pages()) {
+                    let status = paged.go_to_hit(source, page, nth);
+                    self.search_status = Some(status);
+                }
+                self.lead_session();
+            }
+        }
     }
 
     /// What is selected, on a fixed page or in the text.
@@ -1083,6 +1176,14 @@ impl Reader {
         }
     }
 
+    /// What the status line says of a search in hand; with the list of
+    /// places in view, how many there are.
+    fn search_words(&self) -> Option<String> {
+        let list = self.panel().is_some_and(|drawer| drawer.sidebar.tab() == Tab::Search);
+        let listed = self.results.as_ref().filter(|_| list).map(Results::summary);
+        listed.or_else(|| self.search_status.clone())
+    }
+
     /// What the status line says while something is typed into it.
     fn prompt(&self) -> Option<String> {
         let (kind, typed) = self.entry.as_ref()?;
@@ -1104,11 +1205,14 @@ impl Reader {
         let found = self.session.find(&query, forward);
         self.focused = None;
         self.notice = Some(match found {
-            true => format!("\u{201c}{query}\u{201d}   Enter or N next  ·  P previous  ·  Esc done"),
+            true => {
+                format!("\u{201c}{query}\u{201d}   Enter or N next  ·  P previous  ·  L list  ·  Esc done")
+            }
             false => format!("\u{201c}{query}\u{201d} not found"),
         });
         self.search_status = if found { self.notice.clone() } else { None };
         self.text_search = found.then_some(query);
+        self.follow_search();
     }
 
     /// The highlights on the pages in view, as stretches of their text.
@@ -1252,6 +1356,7 @@ impl Reader {
                 Command::Cancel => {
                     self.text_search = None;
                     self.search_status = None;
+                    self.follow_search();
                 }
                 _ => {}
             }
@@ -1283,12 +1388,17 @@ impl Reader {
             Command::Sidebar if self.docked.is_some() => self.close_sidebar(),
             Command::Sidebar => self.open_drawer(self.last_tab, None),
             Command::NextTab => {
-                let tab = self.docked.as_ref().map_or(self.last_tab, |drawer| drawer.sidebar.tab().next());
+                let searching = self.query().is_some();
+                let next = |drawer: &Drawer| drawer.sidebar.tab().next(searching);
+                let tab = self.docked.as_ref().map_or(self.last_tab, next);
                 self.open_drawer(tab, None);
             }
             Command::Contents => self.toggle_tab(Tab::Contents),
             Command::Bookmarks => self.toggle_tab(Tab::Bookmarks),
             Command::Highlights => self.toggle_tab(Tab::Highlights),
+            Command::Results if self.query().is_some() => self.toggle_tab(Tab::Search),
+            // Nothing is looked for yet: that comes first.
+            Command::Results => self.entry = Some((EntryKind::Search, String::new())),
             Command::Bookmark => {
                 let toggled = self.session.toggle_bookmark();
                 let message = if self.check(toggled) { "Page bookmarked" } else { "Bookmark removed" };
@@ -1364,6 +1474,14 @@ impl Reader {
     /// to the reading position selected.
     fn open_drawer(&mut self, tab: Tab, selected: Option<usize>) {
         self.menu = None;
+        let query = self.query().map(str::to_owned);
+        // (The list of places goes with the search it is of.)
+        let tab = if tab == Tab::Search && query.is_none() { Tab::Contents } else { tab };
+        if let Some(query) = query.as_deref().filter(|_| tab == Tab::Search) {
+            if self.results.as_ref().is_none_or(|results| results.query() != query) {
+                self.results = Some(Results::new(query));
+            }
+        }
         let theme = self.session.settings().theme;
         // Where a place in the book is, as rows say it: its page.
         let pages = self.session.book().pages();
@@ -1439,9 +1557,28 @@ impl Reader {
                     entries.push(Entry::Annotation(annotation.id));
                 }
             }
+            Tab::Search => {
+                for found in self.results.iter().flat_map(|results| results.places()) {
+                    let page = match found {
+                        Place::Text(found) => session.book_page_of(&found.start),
+                        Place::Page { page, .. } => *page,
+                    };
+                    let title = found.context().to_owned();
+                    let detail = Some((page + 1).to_string());
+                    entries.push(Entry::Found(rows.len()));
+                    rows.push(Row { depth: 0, title, swatch: None, detail, fold: None });
+                }
+                nearest = self.current_result();
+            }
         }
-        // Only the contents have a "you are here" entry.
-        let mut sidebar = Sidebar::new(tab, rows, nearest.filter(|_| tab == Tab::Contents));
+        // The contents have a "you are here" entry, and so have the
+        // places found.
+        let here = nearest.filter(|_| matches!(tab, Tab::Contents | Tab::Search));
+        let mut sidebar = Sidebar::new(tab, rows, here);
+        sidebar.set_searching(query.is_some());
+        if let Some(results) = self.results.as_ref().filter(|_| tab == Tab::Search) {
+            sidebar.set_hint(results.summary());
+        }
         sidebar.select(selected.or(nearest).unwrap_or(0));
         self.last_tab = tab;
         let drawer = Drawer { sidebar, entries, nodes };
@@ -1523,8 +1660,14 @@ impl Reader {
 
     /// Rebuild the sidebar's rows after something they show has changed.
     fn refresh_drawer(&mut self) {
-        if let Some(drawer) = self.drawer.as_ref().or(self.docked.as_ref()) {
+        if let Some(drawer) = self.panel() {
             let scroll = drawer.sidebar.scroll();
+            // A list still being made keeps to where the search is, until
+            // the reader moves in it.
+            let list = &drawer.sidebar;
+            if list.tab() == Tab::Search && scroll.1 && list.selected() == list.current().unwrap_or(0) {
+                return self.open_drawer(Tab::Search, None);
+            }
             self.open_drawer(drawer.sidebar.tab(), Some(drawer.sidebar.selected()));
             if let Some(drawer) = self.drawer.as_mut().or(self.docked.as_mut()) {
                 drawer.sidebar.keep_scroll(scroll);
@@ -1791,10 +1934,11 @@ impl Reader {
                 self.notice.get_or_insert_with(|| message.into());
                 self.open_drawer(tab, None);
             }
-            Command::NextTab => self.open_drawer(tab.next(), None),
+            Command::NextTab => self.open_drawer(tab.next(self.query().is_some()), None),
             Command::Contents => self.toggle_tab(Tab::Contents),
             Command::Bookmarks => self.toggle_tab(Tab::Bookmarks),
             Command::Highlights => self.toggle_tab(Tab::Highlights),
+            Command::Results if self.query().is_some() => self.toggle_tab(Tab::Search),
             Command::Sidebar | Command::Cancel | Command::Back => self.close_sidebar(),
             Command::NextTheme => {
                 self.next_theme();
@@ -1824,6 +1968,7 @@ impl Reader {
                 let highlight = self.session.annotations().get(id).is_some_and(|a| !a.is_bookmark());
                 self.focused = highlight.then_some(id);
             }
+            Some(&Entry::Found(index)) => self.go_to_result(index),
             None => {}
         }
     }
@@ -2694,6 +2839,10 @@ impl Reader {
     /// Use a quiet moment: draw the page that will be wanted next.
     /// `true` if something was done (and more may be left to do).
     pub fn idle(&mut self) -> bool {
+        // What the reader is waiting for comes first.
+        if self.list_more() {
+            return true;
+        }
         if self.pages.is_none() {
             return self.count_pages();
         }
@@ -2818,6 +2967,7 @@ impl Reader {
         }
         let (width, height) = (canvas.width() as f32, canvas.height() as f32);
         let prompt = self.prompt();
+        let searching = self.search_words();
         let highlights: Vec<(Stretch, Color)> =
             self.page_highlights(&theme).into_iter().map(|(_, stretch, color)| (stretch, color)).collect();
         // What the bar's worded buttons say, and how far the reader is.
@@ -2852,7 +3002,6 @@ impl Reader {
                 });
                 // The pages have the whole window. A status line is laid
                 // over them only when there is something to say.
-                let searching = self.search_status.clone();
                 if self.notice.is_some() || prompt.is_some() || pointing.is_some() || searching.is_some() {
                     let right = format!("{pages}  ·  {:.0}%", view.zoom_factor() * 100.0);
                     let left = prompt
@@ -2907,7 +3056,7 @@ impl Reader {
                     .clone()
                     .or(pointing)
                     .or_else(|| self.notice.clone())
-                    .or_else(|| self.search_status.clone())
+                    .or(searching)
                     .unwrap_or_else(|| self.section_title());
                 let baseline = height - self.session.settings().margin_bottom * 0.42;
                 draw_status(canvas, &*fonts, &theme, self.scale, (area.x, area.w), baseline, &left, &right);
@@ -3557,6 +3706,86 @@ mod tests {
     /// A reader of such a book in a window, as the program sets one up.
     fn reader(sidebar_width: f32, sidebar_pinned: bool) -> Reader {
         reader_of(Box::new(Sheets::new(40)), Zoom::FitPage, PageMode::One, sidebar_width, sidebar_pinned)
+    }
+
+    /// Quiet moments, until nothing is left to do in them.
+    fn rest(reader: &mut Reader) {
+        for _ in 0..10_000 {
+            if !reader.idle() {
+                return;
+            }
+        }
+        panic!("never at rest");
+    }
+
+    fn typed_search(reader: &mut Reader, words: &str) {
+        reader.execute(Command::Search);
+        reader.insert_text(words);
+        reader.execute(Command::Confirm);
+    }
+
+    #[test]
+    fn the_places_found_in_a_text_are_listed_and_gone_to() {
+        let mut reader =
+            reader_of(Box::new(Prose(Metadata::default())), Zoom::FitPage, PageMode::One, 320.0, true);
+        // Nothing is looked for: L asks for words first.
+        reader.execute(Command::Results);
+        assert!(reader.wants_text() && reader.panel().is_none());
+        reader.execute(Command::Cancel);
+        // "Paragraph 1", 1x, 1xx: 1 + 10 + 100 places.
+        typed_search(&mut reader, "paragraph 1");
+        assert!(reader.results.is_none(), "no list is made until it is asked for");
+        reader.execute(Command::Results);
+        rest(&mut reader);
+        let results = reader.results.as_ref().unwrap();
+        assert_eq!((results.places().len(), results.done()), (111, true));
+        assert_eq!(results.places()[1].context(), "Paragraph 10.");
+        assert_eq!(reader.search_words().unwrap(), "\u{201c}paragraph 1\u{201d}: 111 places");
+        let row = |reader: &Reader| reader.panel().map(|drawer| drawer.sidebar.selected());
+        assert_eq!(row(&reader), Some(0), "the one the search is at");
+        // The search goes on, and the list beside the page with it.
+        reader.execute(Command::Confirm);
+        assert_eq!(row(&reader), Some(1));
+        // A row is gone to; the search goes on from there.
+        reader.docked.as_mut().unwrap().sidebar.select(50);
+        reader.drawer = reader.docked.take();
+        reader.open_selected();
+        assert_eq!(reader.session.selected_text().as_deref(), Some("Paragraph 139"));
+        reader.open_drawer(Tab::Search, None);
+        assert_eq!(row(&reader), Some(50));
+        reader.execute(Command::Confirm);
+        assert_eq!(row(&reader), Some(51));
+        // The end of the search takes its tab along.
+        reader.execute(Command::Cancel);
+        assert_eq!(reader.panel().map(|drawer| drawer.sidebar.tab()), Some(Tab::Contents));
+        assert!(reader.results.is_none());
+    }
+
+    #[test]
+    fn the_places_found_on_fixed_pages_are_listed_and_gone_to() {
+        let mut reader = reader_of(Box::new(Sheets::new(30)), Zoom::FitPage, PageMode::One, 320.0, false);
+        typed_search(&mut reader, "line 1");
+        // A panel over the page: made while it is there.
+        reader.execute(Command::Results);
+        assert!(reader.drawer.is_some());
+        rest(&mut reader);
+        // "line 1" and "line 10" to "line 19" on each page.
+        let places = reader.results.as_ref().unwrap().places();
+        assert_eq!(places.len(), 30 * 11);
+        assert!(
+            matches!(&places[12], Place::Page { page: 1, nth: 1, context } if context.contains("line 10"))
+        );
+        // The second place of page 2: gone to, and the search goes on.
+        reader.execute(Command::LineDown);
+        reader.drawer.as_mut().unwrap().sidebar.select(12);
+        reader.execute(Command::Confirm);
+        assert!(reader.drawer.is_none());
+        let hit = |reader: &Reader| reader.pages.as_ref().unwrap().current_hit();
+        assert_eq!((hit(&reader), reader.session.locator().chapter), (Some((1, 1)), 1));
+        reader.execute(Command::Confirm);
+        assert_eq!(hit(&reader), Some((1, 2)));
+        reader.execute(Command::Results);
+        assert_eq!(reader.panel().unwrap().sidebar.selected(), 13);
     }
 
     fn reader_of(
