@@ -19,6 +19,10 @@ const BIG_NEGATIVE: i32 = -262_143;
 /// Refuse images and shapes beyond these sizes (memory guards).
 const MAX_SIDE: i32 = 32_000;
 const MAX_SHAPES: usize = 1 << 20;
+/// No shape is placed further from the page's corner than this, many
+/// times the size of any page. Each place is told from the last one, so
+/// that damaged data could step on until the numbers overflow.
+const MAX_DISTANCE: i32 = 1 << 24;
 
 /// A small black-and-white picture: one byte per pixel, 1 is black.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -431,6 +435,9 @@ impl<'a> Codec<'a> {
             sorted.sort_unstable();
             self.last_bottom = sorted[1];
         }
+        if left.abs().max(bottom.abs()) > MAX_DISTANCE {
+            return None;
+        }
         self.last_left = left;
         self.last_right = left + width - 1;
         Some((left - 1, bottom - 1))
@@ -628,6 +635,56 @@ mod tests {
             let mask = Mask::decode(data, None);
             assert!(mask.placed.len() < 1000);
             assert!(Dictionary::decode(data).shapes.len() < 1000);
+        }
+    }
+
+    #[test]
+    fn shapes_that_step_off_without_end_stop_at_a_distance() {
+        // A page of 100 x 50 with a shape of 4 x 4 at a corner, and 9000
+        // more, each as far as can be from the one before: to the right,
+        // to the left, up, down. (Start, how many bytes of ones, end.)
+        let pages: [(&[u8], usize, &[u8]); 4] = [
+            (
+                &[
+                    0x81, 0x6a, 0xb5, 0xd0, 0xe7, 0x27, 0xaf, 0xc2, 0x30, 0x70, 0x42, 0x00, 0x00, 0x00, 0x79,
+                    0xb4, 0x5f,
+                ],
+                48,
+                &[0xfd, 0x3a, 0xe7, 0xff, 0xff],
+            ),
+            (
+                &[
+                    0x81, 0x6a, 0xb5, 0xd0, 0xe7, 0x27, 0xaf, 0xc2, 0x30, 0x74, 0xdf, 0xc0, 0x00, 0x00, 0x79,
+                    0xb4, 0x5f,
+                ],
+                48,
+                &[0xfd, 0x3a, 0xe7, 0xff, 0xff],
+            ),
+            (
+                &[
+                    0x81, 0x6a, 0xb5, 0xd0, 0xe7, 0x27, 0xaf, 0xc2, 0x30, 0x7e, 0x1b, 0x40, 0x00, 0x00, 0x2f,
+                    0x4d, 0x23,
+                ],
+                43,
+                &[0xf7, 0xa3, 0x9f, 0xff, 0xff],
+            ),
+            (
+                &[
+                    0x81, 0x6a, 0xb5, 0xd0, 0xe7, 0x27, 0xaf, 0xc2, 0x30, 0x80, 0xfd, 0xd8, 0x00, 0x00, 0xc0,
+                    0x21, 0xaf,
+                ],
+                42,
+                &[0xf9, 0x92, 0x8f, 0xff, 0xff],
+            ),
+        ];
+        for (start, ones, end) in pages {
+            let data = [start, &vec![0xff; ones], end].concat();
+            let mask = Mask::decode(&data, None);
+            // What came before the damage is kept.
+            assert_eq!((mask.width, mask.height), (100, 50));
+            assert_eq!((mask.placed[0].left, mask.placed[0].bottom), (9, 36));
+            assert!((50..100).contains(&mask.placed.len()), "{}", mask.placed.len());
+            assert_eq!(mask.pixels().iter().filter(|&&ink| ink != 0).count(), 16);
         }
     }
 }
