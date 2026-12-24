@@ -644,6 +644,73 @@ fn finds_text_through_the_book_and_round_its_end() {
 }
 
 #[test]
+fn finds_phrases_whatever_looks_their_words_have() {
+    /// One paragraph: "Some *Bold* wo|rds" (cut inside a word, with an
+    /// anchor between), a line break, "on. Bold", a picture, "end".
+    struct Styled(FakeBook);
+    impl BookSource for Styled {
+        fn metadata(&self) -> &Metadata {
+            self.0.metadata()
+        }
+        fn toc(&self) -> &[TocEntry] {
+            self.0.toc()
+        }
+        fn chapter_count(&self) -> usize {
+            1
+        }
+        fn chapter(&self, _: usize) -> Result<Chapter> {
+            let run = |text: &str, bold| {
+                let style = TextStyle { bold, ..TextStyle::default() };
+                Inline::Text(TextRun { text: text.into(), style, link: None })
+            };
+            let picture = Inline::Image(cogitata_model::ImageRef { src: "x".into(), link: None });
+            let inlines = vec![
+                run("Some ", false),
+                run("Bold", true),
+                run(" wo", false),
+                Inline::Anchor("here".into()),
+                run("rds", true),
+                Inline::LineBreak,
+                run("on. Bold", false),
+                picture,
+                run("end", false),
+            ];
+            let blocks = vec![Block::Paragraph(Paragraph { style: BlockStyle::default(), inlines })];
+            Ok(Chapter { blocks, links: Vec::new() })
+        }
+        fn chapter_weight(&self, _: usize) -> u64 {
+            1
+        }
+        fn resource(&self, path: &str) -> Result<Vec<u8>> {
+            self.0.resource(path)
+        }
+    }
+    let open =
+        || Session::open(Box::new(Styled(FakeBook::new())), Rc::new(BlockFont), settings(), (400, 50), None);
+    for (query, selected) in [
+        ("some bold words", "Some Bold words"),
+        ("bold wor", "Bold words"),
+        ("words on.", "words\non."),
+        ("bold", "Bold"),
+    ] {
+        let mut session = open();
+        assert!(session.find(query, true), "{query}");
+        assert_eq!(session.selected_text().as_deref(), Some(selected), "{query}");
+    }
+    // What is found begins and ends in the runs that hold its letters.
+    let mut session = open();
+    assert!(session.find("bold", true));
+    let place = |inline, byte| Position { block: 0, inline, byte };
+    assert_eq!(session.selection(), Some((place(1, 0), place(1, 4))));
+    // Onwards to the second, and back to the first.
+    assert!(session.find("bold", true));
+    assert_eq!(session.selection(), Some((place(6, 4), place(6, 8))));
+    assert!(session.find("bold", false));
+    assert_eq!(session.selection(), Some((place(1, 0), place(1, 4))));
+    assert!(!session.find("boldend", true), "not across a picture");
+}
+
+#[test]
 fn goes_to_a_share_of_the_book() {
     let mut session = open(None);
     assert_eq!((session.chapter_fraction(0), session.chapter_fraction(2)), (0.0, 2.0 / 3.0));
