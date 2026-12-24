@@ -221,8 +221,13 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Parsed, St
             "-V" | "--version" => return Ok(Parsed::Version),
             "--font-size" => {
                 let px: f32 = value("--font-size")?.parse().map_err(|_| "--font-size: expected a number")?;
-                if !(8.0..=72.0).contains(&px) {
-                    return Err("--font-size: must be between 8 and 72".into());
+                #[cfg(feature = "gui")]
+                {
+                    let sizes = crate::reader::Preferences::FONT_SIZES;
+                    if !sizes.contains(&px) {
+                        let (least, most) = sizes.into_inner();
+                        return Err(format!("--font-size: must be between {least} and {most}"));
+                    }
                 }
                 args.font_px = Some(px);
             }
@@ -334,6 +339,7 @@ mod tests {
             "--bogus a.epub",
             "--tui --gui a.epub",
             "--font-size",
+            #[cfg(feature = "gui")]
             "--font-size 500 a.epub",
             "--size 9x9 a.epub",
             "--pages 3 a.epub",

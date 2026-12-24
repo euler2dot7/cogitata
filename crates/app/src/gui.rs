@@ -213,7 +213,7 @@ pub fn run(args: Args) -> Result<(), Error> {
         None => state.theme.as_deref().and_then(Preferences::theme_index).unwrap_or(0),
     };
     let preferences = Preferences {
-        font_px: args.font_px.or(state.font_px).unwrap_or(DEFAULT_FONT_PX),
+        font_px: Preferences::font_size(args.font_px.or(state.font_px).unwrap_or(DEFAULT_FONT_PX)),
         theme,
         pages: args
             .pages

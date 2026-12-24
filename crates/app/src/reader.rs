@@ -6,6 +6,7 @@
 //! [`Canvas`]; it never talks to the window system, so it also drives the
 //! headless `--render` mode and can be tested without a display.
 
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -140,6 +141,15 @@ pub struct Preferences {
 }
 
 impl Preferences {
+    /// The sizes text can have, in logical pixels.
+    pub const FONT_SIZES: RangeInclusive<f32> = 8.0..=72.0;
+
+    /// The size nearest to `px` that text can have: a size may come from
+    /// a file that anything can be written in.
+    pub fn font_size(px: f32) -> f32 {
+        px.clamp(*Self::FONT_SIZES.start(), *Self::FONT_SIZES.end())
+    }
+
     pub fn theme_name(&self) -> &'static str {
         THEMES[self.theme % THEMES.len()].0
     }
@@ -558,7 +568,7 @@ impl Reader {
 
     fn set_font(&mut self, px: f32) {
         // Round to half pixels so repeated steps return to the same sizes.
-        self.preferences.font_px = ((px * 2.0).round() / 2.0).clamp(8.0, 72.0);
+        self.preferences.font_px = Preferences::font_size((px * 2.0).round() / 2.0);
         self.apply_preferences();
     }
 
@@ -4287,6 +4297,22 @@ mod tests {
             reader.execute(Command::Copy);
             assert_eq!(copied.borrow().last(), Some(&(ForPasting, expected.to_owned())));
             assert_eq!(reader.notice.as_deref(), Some("Copied"));
+        }
+    }
+
+    #[test]
+    fn any_saved_text_size_is_drawn_in_any_window() {
+        for px in [-1000.0, -1.0, 0.0, 0.001, 5000.0, f32::MAX] {
+            let mut reader =
+                reader_of(Box::new(Prose(Metadata::default())), Zoom::FitPage, PageMode::Auto, 260.0, false);
+            reader.preferences.font_px = Preferences::font_size(px);
+            reader.apply_preferences();
+            assert!(Preferences::FONT_SIZES.contains(&reader.preferences.font_px));
+            for (width, height) in [(1, 1), (20, 20), (60, 60), (150, 60)] {
+                reader.resize(width, height);
+                let mut pixels = vec![0u32; width as usize * height as usize];
+                reader.paint(&mut Canvas::new(&mut pixels, width, height).unwrap());
+            }
         }
     }
 }
