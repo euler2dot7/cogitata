@@ -12,6 +12,10 @@ pub enum Syntax {
     Html,
 }
 
+/// Elements nest at most this deep in the tree, so that whoever walks it
+/// may call itself for each level. Deeper ones are kept, each with its
+/// text, but side by side at this depth. (Real books stay far below.)
+const MAX_DEPTH: usize = 256;
 const VOID_ELEMENTS: &[&str] = &["area", "base", "br", "col", "hr", "img", "input", "link", "meta", "wbr"];
 const RAW_TEXT_ELEMENTS: &[&str] = &["script", "style"];
 
@@ -48,8 +52,16 @@ impl<'a> Parser<'a> {
         &self.input[self.pos..]
     }
 
+    /// The innermost open element: text belongs to it.
     fn current(&self) -> NodeId {
         *self.open.last().expect("root is never popped")
+    }
+
+    /// The element a new one is put into: the innermost open one, unless
+    /// that is as deep as elements go.
+    fn parent_of_next(&self) -> NodeId {
+        // (The root is open too, at depth 0.)
+        self.open.get(MAX_DEPTH - 1).copied().unwrap_or_else(|| self.current())
     }
 
     /// Advance past the next occurrence of `end`, or to the end of input.
@@ -160,7 +172,7 @@ impl<'a> Parser<'a> {
             attrs.push((Box::from(key), Box::from(&*decode(value))));
         }
 
-        let id = self.doc.push_element(self.current(), name, attrs);
+        let id = self.doc.push_element(self.parent_of_next(), name, attrs);
         if self_closing {
             return;
         }
@@ -234,6 +246,25 @@ mod tests {
         assert_eq!(kids, ["<b>", "\"text\"", "<c>"]);
         assert_eq!(a.text(), "textmore");
         assert_eq!(a.child("c").unwrap().parent().unwrap().id(), a.id());
+    }
+
+    #[test]
+    fn a_tree_has_a_greatest_depth_and_loses_nothing_to_it() {
+        let deep = 100_000;
+        let source = format!("<r>{}<p>in</p>{}<p>after</p></r>", "<div>".repeat(deep), "</div>".repeat(deep));
+        let doc = parse(&source, Syntax::Xml);
+        let root = doc.root().child("r").unwrap();
+        // Text stays in its own element, and every close tag closes its own.
+        let paragraphs: Vec<_> =
+            root.descendants().filter(|node| node.local_name() == "p").map(|node| node.text()).collect();
+        assert_eq!(paragraphs, ["in", "after"]);
+        let names: Vec<_> = root.elements().map(|node| node.local_name().to_owned()).collect();
+        assert_eq!(names, ["div", "p"]);
+        let (mut node, mut depth) = (root, 1);
+        while let Some(child) = node.child("div") {
+            (node, depth) = (child, depth + 1);
+        }
+        assert_eq!(depth, MAX_DEPTH);
     }
 
     #[test]

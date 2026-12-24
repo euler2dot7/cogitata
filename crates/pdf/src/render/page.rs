@@ -12,7 +12,7 @@
 use std::rc::Rc;
 
 use crate::colour::Space;
-use crate::content::Fonts;
+use crate::content::{Allowance, Fonts};
 use crate::file::File;
 use crate::font::Font;
 use crate::matrix::{self, apply, scale_of, then, Matrix, IDENTITY};
@@ -113,6 +113,7 @@ pub(crate) struct Painter<'a> {
     pub glyphs: &'a Glyphs,
     pub jpeg: Option<&'a dyn JpegDecoder>,
     pub canvas: Canvas,
+    pub nested: Allowance,
 }
 
 impl Painter<'_> {
@@ -123,6 +124,9 @@ impl Painter<'_> {
     }
 
     fn run(&mut self, content: &[u8], resources: &Dict, mut state: State, depth: u32) {
+        if depth > 0 && !self.nested.take(content) {
+            return;
+        }
         let file = self.file;
         let lookup = |kind: &str, name: Option<&str>| -> Option<Object> {
             file.dict(&file.value(resources, kind))?.get(name?).cloned()

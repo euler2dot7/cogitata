@@ -15,6 +15,8 @@ use super::outline::Outline;
 
 /// Glyphs made of other glyphs nest at most this deep.
 const MAX_PARTS_DEPTH: u32 = 6;
+/// And have at most this many parts in all, those of their parts included.
+const MAX_PARTS: u32 = 512;
 
 #[derive(Debug)]
 pub(crate) struct TrueType {
@@ -215,18 +217,18 @@ impl TrueType {
             return None;
         }
         let mut outline = Outline::default();
-        self.add_glyph(glyph, &mut outline, 0)?;
+        self.add_glyph(glyph, &mut outline, 0, &mut 0)?;
         Some(outline)
     }
 
-    fn add_glyph(&self, glyph: u32, outline: &mut Outline, depth: u32) -> Option<()> {
+    fn add_glyph(&self, glyph: u32, outline: &mut Outline, depth: u32, parts: &mut u32) -> Option<()> {
         let data = self.glyph_data(glyph)?;
         if data.len() < 10 {
             return Some(());
         }
         let contours = i16_at(data, 0)?;
         if contours < 0 {
-            return if depth < MAX_PARTS_DEPTH { self.add_parts(data, outline, depth) } else { None };
+            return if depth < MAX_PARTS_DEPTH { self.add_parts(data, outline, depth, parts) } else { None };
         }
         let contours = contours as usize;
         let last_point = |contour: usize| u16_at(data, 10 + contour * 2).map(usize::from);
@@ -277,7 +279,8 @@ impl TrueType {
     }
 
     /// A glyph put together from others, each moved and perhaps scaled.
-    fn add_parts(&self, data: &[u8], outline: &mut Outline, depth: u32) -> Option<()> {
+    /// `parts`: how many the whole glyph has so far.
+    fn add_parts(&self, data: &[u8], outline: &mut Outline, depth: u32, parts: &mut u32) -> Option<()> {
         let mut at = 10;
         loop {
             let (flags, glyph) = (u16_at(data, at)?, u16_at(data, at + 2)?);
@@ -308,8 +311,12 @@ impl TrueType {
             };
             let placed: Matrix =
                 [a, b, c, d, f64::from(dx / self.units_per_em), f64::from(dy / self.units_per_em)];
+            *parts += 1;
+            if *parts > MAX_PARTS {
+                return Some(());
+            }
             let mut part = Outline::default();
-            if self.add_glyph(u32::from(glyph), &mut part, depth + 1).is_some() {
+            if self.add_glyph(u32::from(glyph), &mut part, depth + 1, parts).is_some() {
                 outline.extend(&part, &placed);
             }
             if flags & 0x20 == 0 {
@@ -448,6 +455,26 @@ pub(crate) mod tests {
         assert_eq!((font.advance(0), font.advance(1), font.advance(2)), (Some(0.25), Some(0.6), Some(0.6)));
         assert!(font.cff().is_none());
         assert!(TrueType::parse(Rc::from(&b"not a font"[..])).is_none());
+    }
+
+    #[test]
+    fn a_glyph_made_of_itself_comes_to_an_end() {
+        // The glyph of two squares, made to consist of itself, twice.
+        let mut data = sample().to_vec();
+        for part in [[0, 0x23, 0, 1], [0, 0x0b, 0, 1]] {
+            let at = data.windows(4).rposition(|bytes| bytes == part).unwrap();
+            data[at + 3] = 2;
+        }
+        let font = TrueType::parse(data.into()).unwrap();
+        assert!(font.outline(2).unwrap().is_empty());
+        // With a hundred parts to each level, a limit to the depth
+        // alone would never be reached.
+        let mut parts = 0;
+        let mut many = words(&[-1, 0, 0, 0, 0]);
+        (0..100).for_each(|_| many.extend(words(&[0x0023, 2, 0, 0])));
+        many.extend(words(&[0x0003, 2, 0, 0]));
+        font.add_parts(&many, &mut Outline::default(), 0, &mut parts);
+        assert!(parts > 100 && parts <= MAX_PARTS + 200, "{parts}");
     }
 
     #[test]

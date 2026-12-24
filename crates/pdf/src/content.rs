@@ -106,15 +106,41 @@ const MAX_SLANT: f64 = 0.3;
 /// that the file did not bother to write as one.
 const WORD_GAP: f64 = 0.15;
 
+/// How much nested content (forms, glyphs that are drawings) a page may
+/// run, counted each time it is run. Forms that draw each other several
+/// times over multiply with every level, so that a limit to the depth
+/// alone is none.
+pub(crate) struct Allowance(usize);
+
+impl Default for Allowance {
+    fn default() -> Self {
+        Self(64 << 20)
+    }
+}
+
+impl Allowance {
+    /// What running a piece of content takes besides its bytes.
+    const EACH: usize = 256;
+
+    /// Whether a piece of nested content may still be run; it is then
+    /// taken off.
+    pub fn take(&mut self, content: &[u8]) -> bool {
+        let left = self.0;
+        self.0 = left.saturating_sub(content.len() + Self::EACH);
+        left > 0
+    }
+}
+
 pub(crate) struct Interpreter<'a> {
     file: &'a File,
     fonts: &'a Fonts,
     out: &'a mut PageContent,
+    nested: Allowance,
 }
 
 impl<'a> Interpreter<'a> {
     pub fn new(file: &'a File, fonts: &'a Fonts, out: &'a mut PageContent) -> Self {
-        Self { file, fonts, out }
+        Self { file, fonts, out, nested: Allowance::default() }
     }
 
     /// Run `content` with the given resources (fonts, forms, images).
@@ -123,6 +149,9 @@ impl<'a> Interpreter<'a> {
     }
 
     fn run_in(&mut self, content: &[u8], resources: &Dict, ctm: Matrix, depth: u32) {
+        if depth > 0 && !self.nested.take(content) {
+            return;
+        }
         let file = self.file;
         let font_names = file.dict(&file.value(resources, "Font"));
         let xobjects = file.dict(&file.value(resources, "XObject"));

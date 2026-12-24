@@ -34,6 +34,7 @@ pub fn decode_jbig2(globals: &[u8], page: &[u8]) -> Option<(usize, usize, Vec<u8
 }
 
 use crate::book::PdfBook;
+use crate::content::Allowance;
 use crate::pages::PageRenderer;
 
 /// The renderer built into this crate. See the module documentation
@@ -106,6 +107,7 @@ impl PageRenderer for Native {
             glyphs: &self.glyphs,
             jpeg: self.jpeg.as_deref(),
             canvas: raster::Canvas::new(width, height),
+            nested: Allowance::default(),
         };
         painter.paint(&job.content, &job.resources, base);
         painter.annotations(job.page, base);
@@ -172,6 +174,27 @@ mod tests {
         // multiplied onto white once, not twice.
         let page = drawn("/M gs 0.5 g BT /F 100 Tf 10 100 Td [<01> 250 <01>] TJ ET");
         assert_eq!(at(&page, 57, 75), at(&page, 30, 75));
+    }
+
+    #[test]
+    fn forms_that_draw_themselves_come_to_an_end() {
+        let form = stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources << /XObject << /X 5 0 R >> >>",
+            "0 0 20 20 re f /X Do /X Do /X Do /X Do /X Do /X Do /X Do /X Do".as_bytes(),
+        );
+        let book = PdfBook::from_bytes(build(&[
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /XObject << /X 5 0 R >> >> >>",
+            &stream("", b"/X Do 100 100 20 20 re f"),
+            &form,
+        ]))
+        .unwrap();
+        let picture = Native::new().render(&book, 0, 200, 200).unwrap();
+        let page = &picture[picture.len() - 200 * 200 * 3..];
+        // The form, and what the page draws after it.
+        assert_eq!((at(page, 10, 190), at(page, 110, 90), at(page, 60, 60)), (0, 0, 255));
+        assert!(book.page_runs(0).is_empty());
     }
 
     #[test]

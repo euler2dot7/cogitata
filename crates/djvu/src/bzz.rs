@@ -10,6 +10,9 @@ use crate::zp::{Context, Decoder};
 
 /// Refuse blocks larger than this (the format's own limit is 4 MB).
 const MAX_BLOCK: usize = 8 * 1024 * 1024;
+/// Decompress no more than about this much: a few bytes can stand for a
+/// great many, and no page has nearly so much text.
+const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 /// How many of the list's first places keep a count of their use.
 const COUNTED: usize = 4;
 
@@ -20,7 +23,7 @@ pub(crate) fn decode(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     while let Some(block) = decode_block(&mut decoder, &mut contexts) {
         out.extend(block);
-        if decoder.exhausted() {
+        if decoder.exhausted() || out.len() >= MAX_OUTPUT {
             break;
         }
     }

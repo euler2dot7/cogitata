@@ -690,6 +690,14 @@ mod tests {
     }
 
     #[test]
+    fn sections_nested_without_end_keep_their_text() {
+        let (open, close) = ("<section>".repeat(50_000), "</section>".repeat(50_000));
+        let xml = format!("<FictionBook><body>{open}<p>Far down.</p>{close}</body></FictionBook>");
+        let book = Fb2Book::from_bytes(xml.as_bytes()).unwrap();
+        assert_eq!(show(&book.chapter(0).unwrap()).concat(), "Far down.");
+    }
+
+    #[test]
     fn a_description_after_the_text_still_names_the_book() {
         let book = Fb2Book::from_bytes(
             b"<FictionBook><body><section><p>x</p></section></body><description><title-info>\

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
@@ -130,7 +130,7 @@ impl PdfBook {
         let mut pages = Vec::new();
         let mut ids = HashMap::new();
         if let Some(tree) = root.get("Pages") {
-            collect_pages(&file, tree, &Inherited::default(), 0, &mut pages, &mut ids);
+            collect_pages(&file, tree, &Inherited::default(), 0, &mut HashSet::new(), &mut pages, &mut ids);
         }
         if pages.is_empty() {
             return Err(BookError::Format("the PDF has no pages".into()));
@@ -431,11 +431,14 @@ struct Inherited {
 }
 
 /// Walk the page tree, depth first: the leaves in order are the pages.
+/// `seen`: the inner nodes met so far, each of which is entered once - a
+/// damaged tree may lead back into itself.
 fn collect_pages(
     file: &File,
     node: &Object,
     inherited: &Inherited,
     depth: u32,
+    seen: &mut HashSet<ObjectId>,
     pages: &mut Vec<Page>,
     ids: &mut HashMap<ObjectId, usize>,
 ) {
@@ -463,8 +466,11 @@ fn collect_pages(
     };
     match file.value(&dict, "Kids").as_array() {
         Some(kids) => {
+            if matches!(node, Object::Ref(id) if !seen.insert(*id)) {
+                return;
+            }
             for kid in kids {
-                collect_pages(file, kid, &inherited, depth + 1, pages, ids);
+                collect_pages(file, kid, &inherited, depth + 1, seen, pages, ids);
             }
         }
         None => {
@@ -516,7 +522,7 @@ fn destination_page(
         let new = || -> Option<Object> {
             let names = file.dict(&file.value(root, "Names"))?;
             let tree = file.dict(&file.value(&names, "Dests"))?;
-            find_name(file, &tree, &name, 0)
+            find_name(file, &tree, &name, 0, &mut HashSet::new())
         };
         destination = file.resolve(&old.or_else(new)?);
     }
@@ -533,7 +539,14 @@ fn destination_page(
 }
 
 /// Look a key up in a name tree: sorted (key, value) pairs in the leaves.
-fn find_name(file: &File, node: &Dict, key: &[u8], depth: u32) -> Option<Object> {
+/// `seen`: the nodes looked into so far, as in [`collect_pages`].
+fn find_name(
+    file: &File,
+    node: &Dict,
+    key: &[u8],
+    depth: u32,
+    seen: &mut HashSet<ObjectId>,
+) -> Option<Object> {
     if depth > MAX_TREE_DEPTH {
         return None;
     }
@@ -544,6 +557,9 @@ fn find_name(file: &File, node: &Dict, key: &[u8], depth: u32) -> Option<Object>
     }
     let kids = file.value(node, "Kids");
     for kid in kids.as_array()? {
+        if matches!(kid, Object::Ref(id) if !seen.insert(*id)) {
+            continue;
+        }
         let kid = file.dict(kid)?;
         // Skip subtrees whose range of keys cannot hold this one.
         let within = match file.value(&kid, "Limits").as_array() {
@@ -555,7 +571,7 @@ fn find_name(file: &File, node: &Dict, key: &[u8], depth: u32) -> Option<Object>
             _ => true,
         };
         if within {
-            if let Some(found) = find_name(file, &kid, key, depth + 1) {
+            if let Some(found) = find_name(file, &kid, key, depth + 1, seen) {
                 return Some(found);
             }
         }
@@ -847,6 +863,25 @@ pub(crate) mod tests {
         assert_eq!(chapters(3, &[]), vec![std::ops::Range { start: 0, end: 3 }]);
         assert_eq!(text_string(&[0xfe, 0xff, 0x04, 0x1f, 0x04, 0x40]), "Пр");
         assert_eq!(text_string(b"Caf\xe9"), "Café");
+    }
+
+    #[test]
+    fn trees_that_lead_back_into_themselves_are_walked_once() {
+        let page = b"<< /Type /Page /MediaBox [0 0 9 9] >>";
+        let link = b"<< /Title (Lost) /Dest (nowhere) >>";
+        let book = PdfBook::from_bytes(build(&[
+            b"<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R /Names << /Dests 4 0 R >> >>",
+            b"<< /Type /Pages /Kids [2 0 R 3 0 R 2 0 R] /Count 1 >>",
+            page,
+            b"<< /Kids [4 0 R 4 0 R] >>",
+            b"<< /First 6 0 R >>",
+            link,
+        ]))
+        .unwrap();
+        assert_eq!((book.page_count(), book.toc().len()), (1, 1));
+        // Nothing but a circle: no pages, and an end.
+        let circle = build(&[b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Kids [2 0 R 2 0 R] >>"]);
+        assert!(PdfBook::from_bytes(circle).is_err());
     }
 
     #[test]

@@ -16,6 +16,9 @@ use crate::text::Bookmark;
 /// Chapters hold at most this many pages: a chapter is what the reader
 /// lays out at a time.
 const CHAPTER_PAGES: usize = 40;
+/// Bookmarks nest at most this deep; those further down are listed beside
+/// the ones they are in.
+const MAX_BOOKMARK_DEPTH: usize = 64;
 /// Pages are said to be this many times their size in points, which is
 /// more than any screen shows: a reader that lays them out as pictures
 /// then scales each down to fit its view.
@@ -60,7 +63,7 @@ impl DjvuBook {
         let toc = if document.bookmarks.is_empty() {
             page_contents(&chapters)
         } else {
-            contents(&document.bookmarks, &targets, &chapters, &mut at, usize::MAX)
+            contents(&document.bookmarks, &targets, &chapters, &mut at, usize::MAX, 0)
         };
         Self { document, chapters, metadata: Metadata { title, ..Metadata::default() }, toc }
     }
@@ -121,12 +124,14 @@ fn contents(
     chapters: &[Range<usize>],
     at: &mut usize,
     count: usize,
+    depth: usize,
 ) -> Vec<TocEntry> {
     let mut entries = Vec::new();
     while *at < bookmarks.len() && entries.len() < count {
         let index = *at;
         *at += 1;
-        let children = contents(bookmarks, pages, chapters, at, bookmarks[index].children);
+        let inside = if depth < MAX_BOOKMARK_DEPTH { bookmarks[index].children } else { 0 };
+        let children = contents(bookmarks, pages, chapters, at, inside, depth + 1);
         entries.push(TocEntry {
             title: bookmarks[index].title.trim().to_owned(),
             target: target(pages[index], chapters),
@@ -281,12 +286,22 @@ mod tests {
         let marks = [mark("One", 0), mark("Two", 1), mark("Two, first", 0), mark("Three", 0)];
         let chapters = chapters(100, &[0, 30, 30, 80]);
         let mut at = 0;
-        let toc = contents(&marks, &[0, 30, 30, 80], &chapters, &mut at, usize::MAX);
+        let toc = contents(&marks, &[0, 30, 30, 80], &chapters, &mut at, usize::MAX, 0);
         let titles: Vec<(&str, usize, usize)> = toc
             .iter()
             .map(|entry| (entry.title.as_str(), entry.children.len(), entry.target.chapter))
             .collect();
         assert_eq!(titles, [("One", 0, 0), ("Two", 1, 1), ("Three", 0, 3)]);
         assert_eq!(toc[1].children[0].target.anchor.as_deref(), Some("page-31"));
+    }
+
+    #[test]
+    fn bookmarks_nested_without_end_are_all_listed() {
+        let mark = Bookmark { title: "In".into(), target: String::new(), children: 1 };
+        let marks = vec![mark; 100_000];
+        let toc = contents(&marks, &vec![0; marks.len()], &chapters(1, &[]), &mut 0, usize::MAX, 0);
+        let (mut listed, mut deepest) = (0, 0);
+        TocEntry::walk(&toc, &mut |depth, _| (listed, deepest) = (listed + 1, deepest.max(depth)));
+        assert_eq!((listed, deepest), (marks.len(), MAX_BOOKMARK_DEPTH));
     }
 }
