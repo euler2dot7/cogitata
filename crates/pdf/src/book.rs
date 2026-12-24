@@ -494,7 +494,7 @@ fn collect_pages(
 }
 
 /// A text string of the file as text: UTF-16 or UTF-8 if marked as such,
-/// otherwise PDF's own one-byte encoding, close to Latin-1.
+/// otherwise PDF's own one-byte encoding.
 pub(crate) fn text_string(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xfe, 0xff]) {
         let units = rest.as_chunks::<2>().0.iter().map(|pair| u16::from_be_bytes([pair[0], pair[1]]));
@@ -503,7 +503,7 @@ pub(crate) fn text_string(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]) {
         return String::from_utf8_lossy(rest).into_owned();
     }
-    bytes.iter().map(|&byte| crate::glyphs::Encoding::WinAnsi.char(byte).unwrap_or(' ')).collect()
+    bytes.iter().map(|&byte| crate::glyphs::Encoding::PdfDoc.char(byte).unwrap_or(' ')).collect()
 }
 
 /// The page a destination leads to. A destination is an array starting
@@ -869,6 +869,7 @@ pub(crate) mod tests {
         assert_eq!(chapters(3, &[]), vec![std::ops::Range { start: 0, end: 3 }]);
         assert_eq!(text_string(&[0xfe, 0xff, 0x04, 0x1f, 0x04, 0x40]), "Пр");
         assert_eq!(text_string(b"Caf\xe9"), "Café");
+        assert_eq!(text_string(b"Kant \x84 \x8dCritique\x8e"), "Kant — “Critique”");
     }
 
     #[test]

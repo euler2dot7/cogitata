@@ -8,6 +8,10 @@
 const WIN_ANSI_HIGH: &str = "€•‚ƒ„…†‡ˆ‰Š‹Œ•Ž••‘’“”•–—˜™š›œ•žŸ";
 /// What the bytes 0x80..=0xFF are in MacRomanEncoding.
 const MAC_ROMAN_HIGH: &str = "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»…\u{a0}ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ\u{f8ff}ÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ";
+/// Where PDFDocEncoding (titles, names of bookmarks) is not Latin-1:
+/// the bytes from 0x18 and those from 0x80 on.
+const PDF_DOC_LOW: &str = "˘ˇˆ˙˝˛˚˜";
+const PDF_DOC_HIGH: &str = "•†‡…—–ƒ⁄‹›−‰„“”‘’‚™ﬁﬂŁŒŠŸŽıłœšž";
 /// Where StandardEncoding differs from ASCII and what its upper half holds.
 const STANDARD: &[(u8, char)] = &[
     (0x27, '’'),
@@ -74,6 +78,8 @@ pub(crate) enum Encoding {
     Standard,
     WinAnsi,
     MacRoman,
+    /// Of the file's own texts, never of a font.
+    PdfDoc,
 }
 
 impl Encoding {
@@ -97,6 +103,13 @@ impl Encoding {
             },
             Encoding::MacRoman => match code {
                 0x80..=0xff => MAC_ROMAN_HIGH.chars().nth(usize::from(code - 0x80)),
+                _ => ascii,
+            },
+            Encoding::PdfDoc => match code {
+                0x18..=0x1f => PDF_DOC_LOW.chars().nth(usize::from(code - 0x18)),
+                0x80..=0x9e => PDF_DOC_HIGH.chars().nth(usize::from(code - 0x80)),
+                0xa0 => Some('€'),
+                0xa1..=0xff => Some(code as char),
                 _ => ascii,
             },
             Encoding::Standard => {
@@ -382,6 +395,11 @@ mod tests {
         assert_eq!(Encoding::Standard.char(0x80), None);
         assert_eq!(MAC_ROMAN_HIGH.chars().count(), 128);
         assert_eq!(WIN_ANSI_HIGH.chars().count(), 32);
+        assert_eq!((PDF_DOC_LOW.chars().count(), PDF_DOC_HIGH.chars().count()), (8, 31));
+        let own =
+            [0x41, 0x1f, 0x85, 0x8d, 0x8e, 0x90, 0x9e, 0xa0, 0xe9].map(|code| Encoding::PdfDoc.char(code));
+        assert_eq!(own.map(Option::unwrap), ['A', '˜', '–', '“', '”', '’', 'ž', '€', 'é']);
+        assert_eq!(Encoding::PdfDoc.char(0x9f), None);
         assert_eq!(Encoding::from_name("WinAnsiEncoding"), Some(Encoding::WinAnsi));
         assert_eq!(Encoding::WinAnsi.table()[0x20], ' ');
     }

@@ -326,7 +326,6 @@ These matter for some books, or for documents that are not books.
 | Shadings and patterns in PDF (now left empty) | Slides, posters, charts, magazines | Medium: some hundred lines for each kind |
 | Soft masks in PDF | Pages with transparency effects | Medium |
 | Dashed lines in PDF (now solid) | Diagrams, tables | Small |
-| Titles and bookmarks in PDFDocEncoding (review finding U9) | Old pdfLaTeX files show wrong dashes and quotation marks | Small: one table |
 | A password prompt for PDF | Files with a real password | Small after item 2 |
 | Fonts of the book in EPUB | Books that depend on a special typeface | Medium |
 | Right-to-left and vertical text | Arabic, Hebrew, some Japanese books | Large: layout and selection |
