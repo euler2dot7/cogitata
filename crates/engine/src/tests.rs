@@ -879,3 +879,171 @@ fn an_entry_of_the_contents_has_the_page_its_anchor_is_on() {
         assert_eq!(s.book_pages().first, said, "{target:?}");
     }
 }
+
+/// Books of fixed pages: how the pages and the session keep to one
+/// place, and what a quiet moment is used for.
+#[cfg(feature = "fixed-pages")]
+mod fixed_pages {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use cogitata_annotations::HighlightColor;
+    use cogitata_model::{
+        BookError, BookSource, Chapter, Locator, Metadata, PageRun, PageSource, Result, TocEntry,
+    };
+    use cogitata_render::Theme;
+
+    use super::{settings, BlockFont};
+    use crate::{Ahead, Arrangement, PageMode, PageView, Paged, Session, Stretch, Zoom};
+
+    /// Nine blank pages of 400 x 600 points with a line of text each;
+    /// each is a chapter of its own. It counts how often a page is drawn.
+    struct Sheets {
+        metadata: Metadata,
+        drawn: Rc<Cell<usize>>,
+    }
+
+    impl BookSource for Sheets {
+        fn metadata(&self) -> &Metadata {
+            &self.metadata
+        }
+        fn toc(&self) -> &[TocEntry] {
+            &[]
+        }
+        fn chapter_count(&self) -> usize {
+            9
+        }
+        fn chapter(&self, _: usize) -> Result<Chapter> {
+            Ok(Chapter::default())
+        }
+        fn chapter_weight(&self, _: usize) -> u64 {
+            1
+        }
+        fn resource(&self, path: &str) -> Result<Vec<u8>> {
+            Err(BookError::NotFound(path.to_owned()))
+        }
+        fn pages(&self) -> Option<&dyn PageSource> {
+            Some(self)
+        }
+    }
+
+    impl PageSource for Sheets {
+        fn page_count(&self) -> usize {
+            9
+        }
+        fn page_size(&self, _: usize) -> Option<(f32, f32)> {
+            Some((400.0, 600.0))
+        }
+        fn draw_page(&self, _: usize, width: u32, height: u32) -> Option<Vec<u8>> {
+            self.drawn.set(self.drawn.get() + 1);
+            Some(vec![255; (width * height * 3) as usize])
+        }
+        fn page_text(&self, page: usize) -> Vec<PageRun> {
+            let text = format!("words of page {}", page + 1);
+            vec![PageRun { x: 50.0, y: 100.0, width: 150.0, height: 20.0, text, offsets: Vec::new() }]
+        }
+        fn locator(&self, page: usize) -> Locator {
+            Locator::chapter_start(page)
+        }
+        fn page_at(&self, locator: &Locator) -> usize {
+            locator.chapter
+        }
+    }
+
+    /// The book in a session, with its pages one at a time in a view of
+    /// 400 x 600; and the count of pages drawn.
+    fn open(start: Option<Locator>) -> (Session, Paged, Rc<Cell<usize>>) {
+        let drawn = Rc::new(Cell::new(0));
+        let book = Sheets { metadata: Metadata::default(), drawn: Rc::clone(&drawn) };
+        let session = Session::open(Box::new(book), Rc::new(BlockFont), settings(), (400, 600), start);
+        let arrangement = Arrangement { zoom: Zoom::FitPage, mode: PageMode::One, trim: false, cover: false };
+        let source = session.book().pages().unwrap();
+        let mut paged = Paged::new(PageView::new(source, arrangement, (400, 600), 1.0));
+        paged.follow(&session);
+        (session, paged, drawn)
+    }
+
+    #[test]
+    fn the_pages_follow_the_session_and_the_session_the_pages() {
+        let (mut session, mut paged, _) = open(Some(Locator::chapter_start(4)));
+        assert_eq!(paged.view.current_page(), 4, "the pages begin where the session is");
+
+        // The pages are turned: the session goes with them, and "back" knows nothing of it.
+        assert!(paged.view.step(true, true));
+        paged.lead(&mut session);
+        assert_eq!(session.locator(), Locator::chapter_start(5));
+        assert!(!session.can_go_back());
+        // Led again without a move in between: nothing happens.
+        paged.lead(&mut session);
+        assert_eq!(session.locator(), Locator::chapter_start(5));
+
+        // The session goes somewhere (a bookmark, the contents): the pages follow.
+        assert!(session.go_to_locator(Locator::chapter_start(1)));
+        paged.follow(&session);
+        assert_eq!(paged.view.current_page(), 1);
+        // And "back" returns the session, and with it the pages, to where the jump was made.
+        assert!(session.back());
+        paged.follow(&session);
+        assert_eq!(paged.view.current_page(), 5);
+
+        // Following a session that has not moved leaves the pages where a finger put them.
+        assert!(paged.view.step(true, true));
+        paged.follow(&session);
+        assert_eq!(paged.view.current_page(), 6, "not pulled back to the session's page");
+        paged.lead(&mut session);
+        assert_eq!(session.locator(), Locator::chapter_start(6));
+    }
+
+    #[test]
+    fn a_quiet_moment_draws_the_page_that_comes_next_and_then_rests() {
+        let (session, mut paged, drawn) = open(None);
+        let source = session.book().pages().unwrap();
+        let theme = Theme::LIGHT;
+        let mut pixels = vec![0u32; 400 * 600];
+        let mut canvas = cogitata_render::Canvas::new(&mut pixels, 400, 600).unwrap();
+        paged.view.paint(&mut canvas, source, &theme);
+        assert_eq!(drawn.get(), 1, "the page in view");
+        assert_eq!(paged.work_ahead(source, &theme), Ahead::Worked);
+        assert_eq!(drawn.get(), 2, "the page after it, ahead of time");
+        assert_eq!(paged.work_ahead(source, &theme), Ahead::Nothing);
+        assert_eq!(drawn.get(), 2);
+        // Turning to it draws nothing.
+        assert!(paged.view.step(true, true));
+        paged.view.paint(&mut canvas, source, &theme);
+        assert_eq!(drawn.get(), 2);
+
+        // With margins to settle, that comes first: no page is drawn ahead that might be drawn again.
+        let _ = paged.view.set_trim(true, source);
+        assert!(paged.view.measuring());
+        let before = drawn.get();
+        let mut turns = 0;
+        while paged.view.measuring() {
+            assert_ne!(paged.work_ahead(source, &theme), Ahead::Nothing);
+            turns += 1;
+            assert!(turns < 50, "the measuring does not end");
+        }
+        assert!(drawn.get() > before, "pages were looked at for their margins");
+        // On the last page there is no next page to draw.
+        paged.view.go_to_end();
+        paged.view.paint(&mut canvas, source, &theme);
+        assert_eq!(paged.work_ahead(source, &theme), Ahead::Nothing);
+    }
+
+    #[test]
+    fn the_highlights_on_the_pages_in_view_are_found() {
+        let (mut session, mut paged, _) = open(None);
+        let made = session
+            .highlight_stretch(Stretch { page: 2, from: 0, to: 5 }, HighlightColor::ALL[1], "words".into())
+            .unwrap();
+        assert!(made.is_some());
+        session.toggle_bookmark_on_pages(2, 2).unwrap();
+        let theme = Theme::LIGHT;
+        let source = session.book().pages().unwrap();
+        assert!(paged.highlights(session.annotations(), source, &theme).is_empty(), "none on page 1");
+        paged.view.go_to_page(2);
+        let found = paged.highlights(session.annotations(), source, &theme);
+        // The highlight, in its colour; the bookmark of the page is no highlight.
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].1, found[0].2), (Stretch { page: 2, from: 0, to: 5 }, theme.highlights[1]));
+    }
+}
