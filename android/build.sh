@@ -136,10 +136,16 @@ say "resources"
 rm -rf ./android/build/tmp/{gen,classes,dex,system,apk,base.apk,res.zip}
 mkdir -p "$tmp/gen" "$tmp/classes" "$tmp/dex" "$tmp/system/java.base" "$tmp/apk"
 "$BUILD_TOOLS/aapt2" compile --dir "$app/res" -o "$tmp/res.zip"
+# The licence goes with the program, and the notices of what is built into it (the hyphenation
+# patterns): whoever has the APK has them, in its assets.
+rm -rf "$tmp/assets"
+mkdir -p "$tmp/assets"
+cp "$root/LICENSE" "$tmp/assets/LICENSE.txt"
+cp "$root/crates/hyphen/patterns/LICENCES.txt" "$tmp/assets/hyphenation-patterns.txt"
 "$BUILD_TOOLS/aapt2" link -I "$android_jar" --manifest "$app/AndroidManifest.xml" \
     --min-sdk-version $min_sdk --target-sdk-version $target_sdk \
     --version-code "$VERSION_CODE" --version-name "$version_name" \
-    --java "$tmp/gen" -o "$tmp/base.apk" "$tmp/res.zip"
+    -A "$tmp/assets" --java "$tmp/gen" -o "$tmp/base.apk" "$tmp/res.zip"
 
 # javac gets Android's own java.base instead of the JDK's, so a java.* class or method that Android
 # does not have is an error here and not a crash on the phone (--release 17 would let it through).
