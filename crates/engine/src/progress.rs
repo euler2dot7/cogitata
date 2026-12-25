@@ -1,12 +1,15 @@
-//! The line along the bottom of the window: how far into the book the
+//! The line along the bottom of the view: how far into the book the
 //! reader is, cut into the book's chapters.
 //!
 //! At rest it is a few pixels high and says two things at a glance:
-//! where one is, and how long the chapter in hand still runs. Under the
-//! pointer it grows, names the chapter pointed at, and a click goes
-//! there.
+//! where one is, and how long the chapter in hand still runs. Under a
+//! pointer (a window has one) it grows, names the chapter pointed at,
+//! and a click goes there.
 
+use cogitata_model::{Locator, TocEntry};
 use cogitata_render::{Canvas, Theme};
+
+use crate::Session;
 
 /// Heights in logical pixels: at rest, and under the pointer.
 const RESTING: f32 = 3.0;
@@ -24,6 +27,42 @@ pub struct Mark {
     /// 0 for the book's main divisions, 1 for those within them.
     pub depth: usize,
     pub title: String,
+}
+
+/// Where the book's chapters and parts begin: the first two levels of
+/// its table of contents, each as a share of the book. In a book of
+/// fixed pages that is the page an entry leads to; in a book of text,
+/// how much of the text lies before its chapter.
+pub fn marks(session: &Session) -> Vec<Mark> {
+    let pages = session.book().pages();
+    let mut marks = Vec::new();
+    TocEntry::walk(session.toc(), &mut |depth, entry| {
+        let at = match pages {
+            // Fixed pages: the page the entry leads to ("page-12").
+            Some(source) => {
+                let named = entry.target.anchor.as_deref().and_then(|anchor| anchor.strip_prefix("page-"));
+                let page = named.and_then(|number| number.parse::<usize>().ok()).map_or_else(
+                    || source.page_at(&Locator::chapter_start(entry.target.chapter)),
+                    |n| n.saturating_sub(1),
+                );
+                page as f32 / source.page_count().max(1) as f32
+            }
+            None => session.chapter_fraction(entry.target.chapter),
+        };
+        marks.push(Mark { at, depth, title: entry.title.clone() });
+    });
+    marks
+}
+
+/// How far the reader is, 0 to 1, for the line: in a book of text by
+/// how much of it lies before the page in view; in a book of fixed
+/// pages - `fixed` is the last page in view, from 0, and how many there
+/// are - by the pages read to the end of that one.
+pub fn read(session: &Session, fixed: Option<(usize, usize)>) -> f32 {
+    match fixed {
+        Some((last, count)) => ((last + 1) as f32 / count.max(1) as f32).clamp(0.0, 1.0),
+        None => session.page_info().progress,
+    }
 }
 
 #[derive(Debug, Default)]

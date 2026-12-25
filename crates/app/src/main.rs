@@ -36,8 +36,6 @@ mod opener;
 #[cfg(feature = "gui")]
 mod pdf;
 #[cfg(feature = "gui")]
-mod progress;
-#[cfg(feature = "gui")]
 mod reader;
 #[cfg(feature = "gui")]
 mod results;

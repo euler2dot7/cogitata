@@ -29,13 +29,12 @@ use crate::look::{Margins, Spacing, Typeface};
 use crate::menu::{Menu, MenuHit, MenuItem};
 use crate::notes::{NoteBox, NotePage, NoteText};
 use crate::opener::Opener;
-use crate::progress::{Mark, ProgressLine};
 use crate::results::{Place, Results};
 use crate::sidebar::{self, Hit, Row, Sidebar, Tab};
 use crate::topbar::TopBar;
 use crate::topbar::{BarButton, BarState};
 use crate::turner::PageTurner;
-use cogitata_engine::{Ahead, Arrangement, PageView, Paged, Trimming, Zoom};
+use cogitata_engine::{Ahead, Arrangement, PageView, Paged, ProgressLine, Trimming, Zoom};
 
 pub const THEMES: [(&str, Theme); 3] =
     [("light", Theme::LIGHT), ("sepia", Theme::SEPIA), ("dark", Theme::DARK)];
@@ -348,7 +347,7 @@ impl Reader {
             paged.follow(&session);
             paged
         });
-        let progress = ProgressLine::new(chapter_marks(&session));
+        let progress = ProgressLine::new(cogitata_engine::progress_marks(&session));
         Self {
             outline: Outline::new(session.toc()),
             repaint: false,
@@ -3074,7 +3073,8 @@ impl Reader {
                     self.indicator.1 = None;
                 }
                 page_words = Some(pages.clone());
-                progress = (in_view.1 + 1) as f32 / view.page_count().max(1) as f32;
+                progress =
+                    cogitata_engine::progress_read(&self.session, Some((in_view.1, view.page_count())));
                 // Pointing at the progress line says what is there.
                 let pointing = pointed.map(|at| {
                     let page = ((at * view.page_count() as f32) as usize).min(view.page_count() - 1) + 1;
@@ -3125,9 +3125,8 @@ impl Reader {
             _ => {
                 self.session.paint(canvas);
                 let area = self.session.text_area();
-                let info = self.session.page_info();
                 let right = self.session.book_pages().to_string();
-                progress = info.progress;
+                progress = cogitata_engine::progress_read(&self.session, None);
                 let pointing = pointed.map(|at| {
                     let page = self.session.book_page_at(at) + 1;
                     say::title_and_page(pointed_title.as_deref().unwrap_or_default(), page)
@@ -3215,29 +3214,6 @@ impl Reader {
     fn section_title(&self) -> String {
         self.session.section_title().map_or_else(|| self.title(), str::to_owned)
     }
-}
-
-/// Where the book's chapters and parts begin, for the progress line:
-/// the first two levels of its table of contents.
-fn chapter_marks(session: &Session) -> Vec<Mark> {
-    let pages = session.book().pages();
-    let mut marks = Vec::new();
-    TocEntry::walk(session.toc(), &mut |depth, entry| {
-        let at = match pages {
-            // Fixed pages: the page the entry leads to ("page-12").
-            Some(source) => {
-                let named = entry.target.anchor.as_deref().and_then(|anchor| anchor.strip_prefix("page-"));
-                let page = named.and_then(|number| number.parse::<usize>().ok()).map_or_else(
-                    || source.page_at(&Locator::chapter_start(entry.target.chapter)),
-                    |n| n.saturating_sub(1),
-                );
-                page as f32 / source.page_count().max(1) as f32
-            }
-            None => session.chapter_fraction(entry.target.chapter),
-        };
-        marks.push(Mark { at, depth, title: entry.title.clone() });
-    });
-    marks
 }
 
 /// How large fixed pages are shown, in percent of their size on paper.
