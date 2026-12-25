@@ -257,8 +257,14 @@ notes for translators. To add a language, copy it, translate it and name it by i
   3 KB each, and only the one spoken is unpacked, once, in a fraction of a millisecond.
   A front end built alone has only its own texts.
 
-The help of the command line (`--help`) and its errors are in English, and so are the
-technical details of a damaged book.
+* **Formats say what a thing is, the engine what it is called.** A contents entry that a
+  format makes up (the pages of a PDF without bookmarks, notes without a heading) has no
+  title, and `BookSource::chapter_kind` says what it leads to; a book that cannot be read
+  is a `BookError`. `cogitata_engine` puts both into words, so no format knows a language.
+
+The help of the command line (`--help`) and what it says of a wrong option are in English,
+and so are the technical details of a damaged book. Why a book cannot be opened is said in
+the language spoken, on the command line as in the window.
 
 ### Design rules followed
 

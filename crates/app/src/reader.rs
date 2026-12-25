@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use cogitata_annotations::{place_of_export, AnnotationId, Exporter, HighlightColor};
 use cogitata_engine::{Activation, BookPages, Outline, PageMode, Session, Stretch, ViewSettings};
 use cogitata_fonts::FontBackend;
-use cogitata_locale::{keys, say, trouble};
+use cogitata_locale::{decimal, keys, say, trouble};
 use cogitata_model::{Chapter, LinkId, Locator, PageAim, Position, Target, TocEntry};
 use cogitata_render::{draw_text, Canvas, Color, Theme};
 
@@ -509,13 +509,20 @@ impl Reader {
         self.window
     }
 
-    /// What the book is called.
+    /// What the book is called: by itself, or else by its file. Empty
+    /// if by neither. This is what is kept; [`Reader::title`] is shown.
+    pub fn given_title(&self) -> &str {
+        match self.session.metadata().title.trim() {
+            "" => &self.fallback_title,
+            own => own,
+        }
+    }
+
+    /// What the book is called, in words where it has no name.
     pub fn title(&self) -> String {
-        let own = self.session.metadata().title.trim();
-        match (own.is_empty(), self.fallback_title.is_empty()) {
-            (false, _) => own.to_owned(),
-            (true, false) => self.fallback_title.clone(),
-            (true, true) => say::UNTITLED.into(),
+        match self.given_title() {
+            "" => say::UNTITLED.into(),
+            given => given.to_owned(),
         }
     }
 
@@ -735,7 +742,13 @@ impl Reader {
         let widths = [(say::WIDTH_NARROW, false), (say::WIDTH_FULL, true)];
         vec![
             theme,
-            Setting::stepped(say::LOOK_TEXT_SIZE, preferences.font_px.to_string(), less, usual, more),
+            Setting::stepped(
+                say::LOOK_TEXT_SIZE,
+                decimal(&preferences.font_px.to_string()),
+                less,
+                usual,
+                more,
+            ),
             Setting::one_of(
                 say::LOOK_FONT,
                 "",
@@ -4430,7 +4443,13 @@ mod tests {
         // A book of fixed pages: a page highlighted in its text, and one
         // bookmarked.
         let mut reader = reader_of(Box::new(Sheets::new(5)), Zoom::FitPage, PageMode::One, 320.0, false);
+        // A book without a name is shown with words for that, and kept without them.
+        assert_eq!((reader.title().as_str(), reader.given_title()), ("Untitled", ""));
         reader.set_fallback_title("Sheets of # paper".into());
+        assert_eq!(
+            (reader.title().as_str(), reader.given_title()),
+            ("Sheets of # paper", "Sheets of # paper")
+        );
         reader.execute(Command::Export);
         assert_eq!(reader.notice.as_deref(), Some("There is nowhere to export to"));
         reader.set_exporter(Box::new(Exports(Rc::clone(&kept))));

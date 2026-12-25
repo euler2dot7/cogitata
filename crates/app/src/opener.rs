@@ -78,8 +78,9 @@ impl Listing {
             aim: Aim::Folder(start),
         }];
         for recent in library.recent().into_iter().filter(|recent| Some(recent.path.as_path()) != reading) {
+            let named = |title: String| if title.is_empty() { say::UNTITLED.into() } else { title };
             let title = match recent.title.trim() {
-                "" => book::title_of(&recent.path),
+                "" => named(book::title_of(&recent.path)),
                 title => title.to_owned(),
             };
             let format = book::named_format(&recent.path).map_or("", book::Format::label);
@@ -478,10 +479,12 @@ pub mod tests {
                 read_before("/home/me/books/a.epub", "Meditations", 30, false),
                 read_before("/home/me/books/b.pdf", "", 3 * 86_400, false),
                 read_before("/mnt/usb/Gone_book.fb2", "", 400 * 86_400, true),
+                // No name of its own, and none to be made of its file's.
+                read_before("/home/me/books/___.pdf", "", 500 * 86_400, false),
             ],
         };
         let opener = Opener::new(&library, Some(Path::new("/home/me/books/a.epub")));
-        assert_eq!(titles(&opener), ["Browse folders", "b", "Gone book"]);
+        assert_eq!(titles(&opener), ["Browse folders", "b", "Gone book", "Untitled"]);
         assert_eq!(opener.selected(), 1, "the book read before this one");
         let rows = &opener.listing.rows;
         assert_eq!(rows[0].aim, Aim::Folder("/home/me/books".into()), "where the book being read is");

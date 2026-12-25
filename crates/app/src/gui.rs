@@ -157,8 +157,10 @@ impl Shell {
     /// The book was opened: it is the first of those read last.
     fn remember(&self, file: &Path, reader: &Reader) {
         let Some(store) = &self.store else { return };
-        let (path, title) = (full_path(file), reader.title());
-        if let Err(error) = store.update(|state| state.remember(&path, &title, store::now())) {
+        // A book without a name is kept without one: what to call it is
+        // said in the language spoken when the list is shown.
+        let (path, title) = (full_path(file), reader.given_title());
+        if let Err(error) = store.update(|state| state.remember(&path, title, store::now())) {
             eprintln!("cogitata: could not save the list of recent books: {error}");
         }
     }

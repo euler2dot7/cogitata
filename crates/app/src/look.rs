@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use cogitata_fonts::{Family, FontBackend, Recast};
-use cogitata_locale::say;
+use cogitata_locale::{decimal, say};
 
 /// The typeface of the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -76,7 +76,7 @@ impl Spacing {
 
     /// The same number, as it is written in the language spoken.
     pub fn label(self) -> String {
-        self.name().replace('.', say::DECIMAL_POINT.text())
+        decimal(self.name())
     }
 
     /// Line height as a multiple of the text size.

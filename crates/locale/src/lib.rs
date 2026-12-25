@@ -101,7 +101,7 @@ impl Language {
         let mut parts = locale.split(['_', '-', '.', '@']);
         let code = parts.next()?;
         // Chinese is written in two ways; this is the simplified one.
-        let traditional = code == "zh"
+        let traditional = code.eq_ignore_ascii_case("zh")
             && parts.any(|part| ["TW", "HK", "MO", "Hant"].iter().any(|p| part.eq_ignore_ascii_case(p)));
         LANGUAGES.iter().find(|language| language.code.eq_ignore_ascii_case(code) && !traditional)
     }
@@ -115,7 +115,12 @@ impl Language {
         // A list of languages in order of preference comes first, unless
         // the system is set to none at all.
         let list = if plain { None } else { set("LANGUAGE") }.unwrap_or_default();
-        let spoken = list.split(':').chain([locale.as_str()]).find_map(Self::named);
+        // "C" in the list asks for a program's own words, and ends it.
+        let named = |name: &str| match name {
+            "C" | "POSIX" => Some(&LANGUAGES[0]),
+            _ => Self::named(name),
+        };
+        let spoken = list.split(':').chain([locale.as_str()]).find_map(named);
         spoken.unwrap_or(&LANGUAGES[0])
     }
 
@@ -224,6 +229,11 @@ pub fn keys(written: &'static str) -> Cow<'static, str> {
     Cow::Owned(out)
 }
 
+/// A number with a fraction ("1.4"), as the language spoken writes it.
+pub fn decimal(number: &str) -> String {
+    number.replace('.', say::DECIMAL_POINT.text())
+}
+
 /// Where to end a line that is full, given the character that would begin
 /// the next: at its end, or, before a mark that closes something, as far
 /// back as the mark takes the character it follows down with it. Chinese is
@@ -320,6 +330,17 @@ mod tests {
         assert_eq!(of(&[("LANG", "pt_PT.UTF-8")]), "pt");
         assert_eq!((of(&[("LANG", "zh_CN.UTF-8")]), of(&[("LANG", "zh_TW.UTF-8")])), ("zh", "en"));
         assert_eq!(of(&[("LANG", "")]), "en");
+        // "C" in the list is the program's own words, whatever comes after.
+        assert_eq!(of(&[("LANG", "ru_RU.UTF-8"), ("LANGUAGE", "C")]), "en");
+        assert_eq!(of(&[("LANG", "ru_RU.UTF-8"), ("LANGUAGE", "nl:C:de")]), "en");
+        assert_eq!(of(&[("LANG", "ru_RU.UTF-8"), ("LANGUAGE", "nl:de:C")]), "de");
+        // Chinese as it is written in Taiwan is not spoken, in capitals or not.
+        let named = |locale| Language::named(locale).map(|language| language.code);
+        assert_eq!(
+            [named("ZH_cn"), named("zh_TW"), named("ZH_TW"), named("Zh-Hant")],
+            [Some("zh"), None, None, None]
+        );
+        assert_eq!(decimal("20.5"), "20.5", "in English");
     }
 
     #[test]
