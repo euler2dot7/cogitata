@@ -26,6 +26,15 @@ impl<'a> Canvas<'a> {
         self.height
     }
 
+    /// Some rows of the canvas - `height` of them from `top` on - as a
+    /// canvas of their own: what is painted there cannot leave them.
+    pub fn rows(&mut self, top: u32, height: u32) -> Canvas<'_> {
+        let top = top.min(self.height);
+        let height = height.min(self.height - top);
+        let (from, to) = (top as usize * self.width as usize, (top + height) as usize * self.width as usize);
+        Canvas { pixels: &mut self.pixels[from..to], width: self.width, height }
+    }
+
     pub fn clear(&mut self, color: Color) {
         self.pixels.fill(color.to_pixel());
     }
@@ -158,6 +167,22 @@ mod tests {
     use super::*;
 
     const RED: Color = Color(255, 0, 0);
+
+    #[test]
+    fn rows_are_a_canvas_that_keeps_what_is_painted_inside_them() {
+        let mut pixels = vec![0u32; 4 * 5];
+        let mut canvas = Canvas::new(&mut pixels, 4, 5).unwrap();
+        let mut band = canvas.rows(1, 2);
+        assert_eq!((band.width(), band.height()), (4, 2));
+        // Painted larger than the band: only the band takes it.
+        band.fill_rect(-3, -3, 20, 20, Color(0, 0, 1));
+        assert_eq!(pixels[..4], [0; 4]);
+        assert_eq!(pixels[4..12], [1; 8]);
+        assert_eq!(pixels[12..], [0; 8]);
+        // Rows asked for beyond the canvas are not there.
+        let mut canvas = Canvas::new(&mut pixels, 4, 5).unwrap();
+        assert_eq!((canvas.rows(4, 9).height(), canvas.rows(7, 2).height()), (1, 0));
+    }
 
     #[test]
     fn fill_rect_clips_to_the_canvas() {

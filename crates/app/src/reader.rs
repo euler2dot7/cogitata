@@ -1311,13 +1311,7 @@ impl Reader {
         let (Some(paged), Some(source)) = (&self.pages, self.session.book().pages()) else {
             return Vec::new();
         };
-        let (first, last) = paged.view.pages_in_view();
-        let on_page = |annotation: &cogitata_annotations::Annotation| {
-            let stretch = Stretch::of(annotation, source)?;
-            let color = theme.highlights[annotation.color.index()];
-            (first..=last).contains(&stretch.page).then_some((annotation.id, stretch, color))
-        };
-        self.session.annotations().iter().filter_map(on_page).collect()
+        paged.highlights(self.session.annotations(), source, theme)
     }
 
     /// Highlight what is selected on a fixed page. `None`: nothing is.

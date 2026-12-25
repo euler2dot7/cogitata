@@ -11,6 +11,7 @@
 use std::rc::Rc;
 
 use crate::{words_around, Session, Stretch};
+use cogitata_annotations::{AnnotationId, Annotations};
 use cogitata_locale::say;
 use cogitata_model::{Locator, PageAim, PageRun, PageSource};
 use cogitata_render::{Canvas, Color, Theme};
@@ -516,6 +517,23 @@ impl Paged {
         let spot = self.text(source, page).boxes(hit.0, hit.1).first().map_or(0.0, |rect| rect[1]);
         self.view.show_spot(page, spot);
         say::keys_found_on_page(query, current + 1, count, page + 1)
+    }
+
+    /// The highlights on the pages in view: which each is, the stretch
+    /// of a page's text it covers, and its colour in a theme.
+    pub fn highlights(
+        &self,
+        annotations: &Annotations,
+        source: &dyn PageSource,
+        theme: &Theme,
+    ) -> Vec<(AnnotationId, Stretch, Color)> {
+        let (first, last) = self.view.pages_in_view();
+        let on_page = |annotation: &cogitata_annotations::Annotation| {
+            let stretch = Stretch::of(annotation, source)?;
+            let color = theme.highlights[annotation.color.index()];
+            (first..=last).contains(&stretch.page).then_some((annotation.id, stretch, color))
+        };
+        annotations.iter().filter_map(on_page).collect()
     }
 
     // ----- Painting --------------------------------------------------------
