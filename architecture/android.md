@@ -233,9 +233,11 @@ On the emulators (Android 14, x86_64, on the build machine), 25 December 2026, a
 | N3 page | 50 ms | Text 3 ms (phone), 5–6 ms (tablet); PDF 24–27 ms and DjVu 22–23 ms (phone), 44–55 ms (tablet) |
 | N4 memory | 100 MB | 45 MB (phone), 55 MB (tablet) with an EPUB |
 
-Before R18–R25 a PDF page on the phone was measured at 20 ms. The drawing of a page did not
-change, and pages differ (19–40 ms in one run), so this is taken for the spread of the
-measurement; it was not looked into further. A PDF page on the tablet is at the assumed limit.
+Before R18–R25 a PDF page on the phone took 20 ms. It takes more now because the empty
+margins are cut unless the reader chooses "Whole" (R23): the page is drawn once small to find
+its margins, and then larger than the screen so that its print fills it. Measured on the same
+12 pages: 24–30 ms with the margins cut, 17–20 ms with the whole page. A PDF page on the
+tablet is at the assumed limit.
 The memory with a large FB2 (74 MB before) was not measured again.
 
 Built for size instead of speed (`opt-level = "s"`), the APK is 1.51 MB and a page takes about
