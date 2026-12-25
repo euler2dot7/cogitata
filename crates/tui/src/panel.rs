@@ -4,6 +4,8 @@
 //! show and says which was chosen; what the rows stand for (a chapter,
 //! a bookmark) is the business of whoever made them.
 
+use std::ops::Range;
+
 use cogitata_locale::{line_end, say};
 
 use crate::grid::{fitted, fitted_middle, Grid};
@@ -72,6 +74,18 @@ pub enum Hit {
 /// Rows of the panel above its list: the tabs and a rule.
 const HEADER_ROWS: usize = 2;
 
+/// The columns of the panel that the titles of its tabs take, each two
+/// cells from the one before: where they are drawn, and where a click
+/// is on them. Counted in cells, which is not letters in every language.
+fn tab_columns<const N: usize>(titles: [&str; N]) -> [Range<usize>; N] {
+    let mut left = 1;
+    titles.map(|title| {
+        let columns = left..left + text_width(title);
+        left = columns.end + 2;
+        columns
+    })
+}
+
 #[derive(Debug)]
 pub struct Panel {
     tab: Tab,
@@ -120,14 +134,9 @@ impl Panel {
     /// What is at a cell, counted from the panel's top-left corner.
     pub fn hit(&self, x: usize, y: usize) -> Hit {
         if y == 0 {
-            let mut left = 1;
-            for tab in Tab::ALL {
-                let right = left + tab.title().len();
-                if (left..right).contains(&x) {
-                    return Hit::Tab(tab);
-                }
-                left = right + 2;
-            }
+            let columns = tab_columns(Tab::ALL.map(Tab::title));
+            let tab = columns.iter().position(|columns| columns.contains(&x));
+            return tab.map_or(Hit::Nothing, |tab| Hit::Tab(Tab::ALL[tab]));
         }
         match y.checked_sub(HEADER_ROWS).map(|row| row + self.scroll) {
             Some(row) if row < self.rows.len() => Hit::Row(row),
@@ -158,15 +167,14 @@ impl Panel {
         grid.fill(x, 0, inner, height, ' ', palette.panel);
         grid.fill(x + inner as i32, 0, 1, height, '│', palette.muted.over(palette.panel));
 
-        let mut pen = x + 1;
-        for tab in Tab::ALL {
+        for (tab, columns) in Tab::ALL.into_iter().zip(tab_columns(Tab::ALL.map(Tab::title))) {
             let style = if tab == self.tab {
                 palette.accent.over(palette.panel).underline()
             } else {
                 palette.muted.over(palette.panel)
             };
-            let room = (x + inner as i32 - pen).max(0) as usize;
-            pen = grid.put_within(pen, 0, room, tab.title(), style) + 2;
+            let room = inner.saturating_sub(columns.start);
+            grid.put_within(x + columns.start as i32, 0, room, tab.title(), style);
         }
         grid.fill(x, 1, inner, 1, '─', palette.muted.over(palette.panel));
 
@@ -278,6 +286,20 @@ mod tests {
                 keep_end: true,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_tab_is_where_its_title_is_drawn_in_any_alphabet() {
+        // Cyrillic letters are two bytes and one cell each, Chinese ones
+        // three bytes and two cells.
+        assert_eq!(tab_columns(["Оглавление", "Закладки", "Цитаты"]), [1..11, 13..21, 23..29]);
+        assert_eq!(tab_columns(["目录", "书签", "高亮"]), [1..5, 7..11, 13..17]);
+        let panel = Panel::new(Tab::Contents, Vec::new(), 0);
+        assert_eq!((panel.hit(0, 0), panel.hit(9, 0)), (Hit::Nothing, Hit::Nothing), "between two titles");
+        assert_eq!(
+            (panel.hit(11, 0), panel.hit(22, 0)),
+            (Hit::Tab(Tab::Bookmarks), Hit::Tab(Tab::Highlights))
+        );
     }
 
     #[test]
