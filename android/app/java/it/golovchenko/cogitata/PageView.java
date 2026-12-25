@@ -11,6 +11,7 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.widget.OverScroller;
 
 /**
  * The page, and the hand on it.
@@ -20,9 +21,11 @@ import android.view.ViewConfiguration;
  * finger drawn along the edge. What is done about them is not decided
  * here ({@link Hand}).
  *
- * A fixed page (PDF, DjVu) can be made larger by two fingers or a double
- * tap, or shown as wide as the screen and moved up and down. It is shown
- * stretched at once, and painted anew, sharp, a moment later.
+ * Where fixed pages (PDF, DjVu) are and how large is known to the core
+ * alone. The hand only says what it did: moved them by so much, made
+ * them larger by so much around a point. While two fingers are on the
+ * page, the picture in hand is shown stretched; the core paints it anew,
+ * sharp, when they are lifted.
  */
 final class PageView extends View {
     /** What the reader's hand means. */
@@ -45,16 +48,21 @@ final class PageView extends View {
         /** Two fingers on a book of text: so much larger or smaller. */
         void pinched(float factor);
 
-        /** A fixed page is wanted at a larger size. */
-        void larger(int page, int width, int height);
+        /** Fixed pages were moved under the finger, by pixels. */
+        void moved(float dx, float dy);
+
+        /** Fixed pages are wanted larger (or smaller) by a factor, around a point. */
+        void larger(float factor, float x, float y);
+
+        /** Fixed pages are wanted as the reader has them fitted. */
+        void fit();
 
         /** A finger moved along the left edge: so much brighter (a share of the height; less than 0 is darker). */
         void brighter(float by);
     }
 
-    private static final float MOST_ZOOM = 6f;
-    /** The most points a page is painted with when it is made larger. */
-    private static final long MOST_POINTS = 12_000_000L;
+    /** A second tap on fixed pages makes them so much larger. */
+    private static final float DOUBLE_TAP = 2.2f;
     /** The share of the width, at the left, where a finger moved up or down changes the brightness. */
     private static final float EDGE = 0.13f;
 
@@ -65,6 +73,9 @@ final class PageView extends View {
     private final RectF where = new RectF();
     private final GestureDetector gestures;
     private final ScaleGestureDetector scales;
+    /** Carries pages on for a while after a finger has thrown them. */
+    private final OverScroller thrown;
+    private int thrownX, thrownY;
     private final float density;
     private final int slop;
 
@@ -76,15 +87,10 @@ final class PageView extends View {
     /** What stands beside the page number: the time, and how full the battery is. */
     private String clock = "";
 
-    // A fixed page made larger: how much, and where its corner is. `fit`
-    // is how large it is when the reader has not made it larger: 1, or
-    // more where a page is shown as wide as the screen.
-    private boolean wide;
-    private float fit = 1f, zoom = 1f, panX, panY;
-    private Bitmap sharp;
-    private int sharpPage = -1;
-    /** The page that comes next is shown from its foot: the reader came back to it. */
-    private boolean fromFoot;
+    // Two fingers on fixed pages: how much they stretched the picture in
+    // hand, and around which point. It is shown so until the core has
+    // painted the pages at that size.
+    private float stretch = 1f, stretchX, stretchY;
 
     // The touch going on.
     private float downX, downY, pinch = 1f;
@@ -96,6 +102,7 @@ final class PageView extends View {
         super(context);
         density = getResources().getDisplayMetrics().density;
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
+        thrown = new OverScroller(context);
         words.setTextSize(12f * density * getResources().getConfiguration().fontScale);
         gestures = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
             @Override
@@ -123,9 +130,12 @@ final class PageView extends View {
 
             @Override
             public boolean onDoubleTap(MotionEvent e) {
-                if (fixed()) {
-                    zoomTo(enlarged() ? fit : Math.max(2.5f, fit * 2f), e.getX(), e.getY());
-                    sharpen();
+                if (fixed() && hand != null) {
+                    if (state.enlarged) {
+                        hand.fit();
+                    } else {
+                        hand.larger(DOUBLE_TAP, e.getX(), e.getY());
+                    }
                 }
                 return true;
             }
@@ -147,11 +157,20 @@ final class PageView extends View {
                     if (hand != null) {
                         hand.brighter(dy / Math.max(1, getHeight()));
                     }
-                } else if (zoom > 1f) {
-                    panX -= dx;
-                    panY -= dy;
-                    keepInside();
-                    invalidate();
+                } else if (moves() && hand != null) {
+                    // Like paper under the hand: it goes where the finger goes.
+                    hand.moved(-dx, -dy);
+                }
+                return true;
+            }
+
+            @Override
+            public boolean onFling(MotionEvent first, MotionEvent last, float vx, float vy) {
+                if (moves() && !pinching && !holding && !dimming) {
+                    thrownX = thrownY = 0;
+                    thrown.fling(0, 0, Math.round(vx), Math.round(vy), Integer.MIN_VALUE, Integer.MAX_VALUE,
+                            Integer.MIN_VALUE, Integer.MAX_VALUE);
+                    postInvalidateOnAnimation();
                 }
                 return true;
             }
@@ -169,16 +188,23 @@ final class PageView extends View {
             public boolean onScale(ScaleGestureDetector detector) {
                 pinch *= detector.getScaleFactor();
                 if (fixed()) {
-                    zoomTo(zoom * detector.getScaleFactor(), detector.getFocusX(), detector.getFocusY());
+                    // The picture in hand, stretched: the pages follow the fingers at once.
+                    stretch = Math.max(0.3f, Math.min(8f, pinch));
+                    stretchX = detector.getFocusX();
+                    stretchY = detector.getFocusY();
+                    invalidate();
                 }
                 return true;
             }
 
             @Override
             public void onScaleEnd(ScaleGestureDetector detector) {
-                if (fixed()) {
-                    sharpen();
-                } else if (hand != null && Math.abs(pinch - 1f) > 0.05f) {
+                if (hand == null || Math.abs(pinch - 1f) <= 0.05f) {
+                    stretch = 1f;
+                    invalidate();
+                } else if (fixed()) {
+                    hand.larger(pinch, stretchX, stretchY);
+                } else {
                     hand.pinched(pinch);
                 }
             }
@@ -204,25 +230,15 @@ final class PageView extends View {
         }
     }
 
-    /** A fixed page alone in view is shown as wide as the screen. */
-    void setWide(boolean wide) {
-        if (wide != this.wide) {
-            this.wide = wide;
-            settle(false);
-        }
-    }
-
     /** Show a page; the one shown before comes back, to be painted on again. */
     Bitmap show(Bitmap next, State now) {
         Bitmap before = page;
-        boolean other = state == null || state.page != now.page || state.pageWidth != now.pageWidth
-                || state.pageLeft != now.pageLeft || next.getWidth() != getWidth();
         page = next;
         state = now;
         gestures.setIsLongpressEnabled(!now.fixedPages);
-        if (other) {
-            settle(fromFoot);
-            fromFoot = false;
+        if (!pinching) {
+            // What the fingers asked for is painted now: no more stretching.
+            stretch = 1f;
         }
         invalidate();
         return before == next ? null : before;
@@ -232,107 +248,28 @@ final class PageView extends View {
         return state;
     }
 
-    /** Whether the reader has made the page larger than it is shown by itself. */
-    boolean enlarged() {
-        return zoom > fit * 1.02f;
-    }
-
-    /** Back to the size the page has by itself. */
-    void unzoom() {
-        settle(false);
-    }
-
-    /**
-     * Move a page that is taller than the screen by nearly a screen.
-     * `false` if it is at its end that way: the page is to be turned.
-     */
-    boolean step(boolean forward) {
-        if (zoom <= 1f || state == null || state.page < 0) {
-            return false;
-        }
-        float top = -state.pageTop * zoom, foot = getHeight() - below - (state.pageTop + state.pageHeight) * zoom;
-        float least = Math.min(top, foot), most = top;
-        float next = panY + (forward ? -1f : 1f) * (getHeight() - below) * 0.85f;
-        if (forward ? panY <= least + 1f : panY >= most - 1f) {
-            fromFoot = !forward;
-            return false;
-        }
-        panY = Math.max(least, Math.min(most, next));
-        invalidate();
-        return true;
-    }
-
-    /** The larger picture that was asked for has come. */
-    void sharp(Bitmap picture, int number) {
-        if (state == null || number != state.page || zoom <= 1f) {
-            picture.recycle();
-            return;
-        }
-        if (sharp != null) {
-            sharp.recycle();
-        }
-        sharp = picture;
-        sharpPage = number;
-        invalidate();
-    }
-
     private boolean fixed() {
         return state != null && state.fixedPages;
     }
 
-    /** Put the page as it is shown by itself: whole, or as wide as the screen, from its top or its foot. */
-    private void settle(boolean atFoot) {
-        if (sharp != null) {
-            sharp.recycle();
-            sharp = null;
-        }
-        sharpPage = -1;
-        fit = zoom = 1f;
-        panX = panY = 0f;
-        boolean alone = state != null && state.page >= 0 && state.pageWidth > 0 && getWidth() > 0;
-        float room = getWidth() - atLeft - atRight;
-        if (wide && alone && room > state.pageWidth * 1.03f) {
-            fit = zoom = room / state.pageWidth;
-            panX = atLeft - state.pageLeft * zoom;
-            float top = -state.pageTop * zoom;
-            float foot = getHeight() - below - (state.pageTop + state.pageHeight) * zoom;
-            panY = atFoot ? Math.min(top, foot) : top;
-            sharpen();
-        }
-        invalidate();
+    /** Whether the pages lie on a strip that moves under the finger. */
+    private boolean moves() {
+        return fixed() && state.moves;
     }
 
-    /** Make the page so large, keeping the point under the fingers where it is. */
-    private void zoomTo(float wanted, float x, float y) {
-        float next = Math.max(fit, Math.min(MOST_ZOOM * fit, wanted));
-        panX = x - (x - panX) * next / zoom;
-        panY = y - (y - panY) * next / zoom;
-        zoom = next;
-        if (zoom <= fit) {
-            settle(false);
+    /** Pages that were thrown go on, slower and slower, a frame at a time. */
+    @Override
+    public void computeScroll() {
+        if (thrown.isFinished() || !thrown.computeScrollOffset()) {
             return;
         }
-        keepInside();
-        invalidate();
-    }
-
-    /** The page never leaves an edge of the view bare. */
-    private void keepInside() {
-        panX = Math.max(getWidth() * (1f - zoom), Math.min(0f, panX));
-        panY = Math.max(getHeight() * (1f - zoom), Math.min(0f, panY));
-    }
-
-    /** Ask for the page alone in view at the size it is shown at now. */
-    private void sharpen() {
-        if (hand == null || state == null || state.page < 0 || zoom <= 1f) {
-            return;
+        int x = thrown.getCurrX(), y = thrown.getCurrY();
+        if (hand != null && moves() && (x != thrownX || y != thrownY)) {
+            hand.moved(x - thrownX, y - thrownY);
         }
-        float scale = zoom;
-        long points = (long) (state.pageWidth * scale) * (long) (state.pageHeight * scale);
-        if (points > MOST_POINTS) {
-            scale *= (float) Math.sqrt((double) MOST_POINTS / points);
-        }
-        hand.larger(state.page, Math.round(state.pageWidth * scale), Math.round(state.pageHeight * scale));
+        thrownX = x;
+        thrownY = y;
+        postInvalidateOnAnimation();
     }
 
     /** Which handle of the selection a point is on: 1 its start, 2 its end, 0 neither. */
@@ -354,7 +291,10 @@ final class PageView extends View {
             downX = event.getX();
             downY = event.getY();
             holding = pinching = false;
-            dimming = !enlarged() && downX < getWidth() * EDGE && handleAt(downX, downY) == 0;
+            // A finger on pages that were thrown stops them.
+            thrown.forceFinished(true);
+            boolean large = fixed() && state.enlarged;
+            dimming = !large && downX < getWidth() * EDGE && handleAt(downX, downY) == 0;
             // A handle of the selection taken hold of: the selection is
             // drawn out anew from its other end.
             int handle = handleAt(downX, downY);
@@ -408,16 +348,11 @@ final class PageView extends View {
             // A stroke to the side turns the page, as paper is turned.
             float dx = event.getX() - downX, dy = event.getY() - downY;
             boolean across = Math.abs(dx) > 40f * density && Math.abs(dx) > 1.5f * Math.abs(dy);
-            if (across && !enlarged()) {
+            if (across && !moves()) {
                 hand.turn(dx < 0);
             }
         }
         return true;
-    }
-
-    @Override
-    protected void onSizeChanged(int w, int h, int oldW, int oldH) {
-        settle(false);
     }
 
     @Override
@@ -427,18 +362,11 @@ final class PageView extends View {
         }
         canvas.drawColor(state.paper);
         boolean whole = page.getWidth() == getWidth() && page.getHeight() == getHeight();
-        if (zoom > 1f && whole) {
+        if (stretch != 1f && whole) {
             canvas.save();
-            canvas.translate(panX, panY);
-            canvas.scale(zoom, zoom);
+            canvas.scale(stretch, stretch, stretchX, stretchY);
             canvas.drawBitmap(page, 0f, 0f, smooth);
             canvas.restore();
-            if (sharp != null && sharpPage == state.page) {
-                where.set(panX + state.pageLeft * zoom, panY + state.pageTop * zoom,
-                        panX + (state.pageLeft + state.pageWidth) * zoom,
-                        panY + (state.pageTop + state.pageHeight) * zoom);
-                canvas.drawBitmap(sharp, null, where, smooth);
-            }
             // The line of the page number stays where it is, on paper of its own.
             fill.setColor(state.paper);
             canvas.drawRect(0f, getHeight() - below - 34f * density, getWidth(), getHeight(), fill);

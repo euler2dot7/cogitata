@@ -13,6 +13,7 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import java.io.File;
 import java.util.Locale;
 
 /**
@@ -47,18 +48,23 @@ final class LookSheet extends ScrollView {
     private final Ui.Palette p;
     private final Shelf.Look look;
     private final Shelf.Book book;
+    private final File fonts;
     private final boolean fixed;
     private final Chosen chosen;
     private final LinearLayout rows;
     private final int most;
 
-    /** `fixed`: the book is shown as fixed pages. `most`: the sheet is never higher than this. */
-    LookSheet(Context context, Ui.Palette palette, Shelf.Look look, Shelf.Book book, boolean fixed, int below,
-            int most, Chosen chosen) {
+    /**
+     * `fonts`: the folder of the reader's own font files. `fixed`: the book is shown as fixed pages.
+     * `most`: the sheet is never higher than this.
+     */
+    LookSheet(Context context, Ui.Palette palette, Shelf.Look look, Shelf.Book book, File fonts, boolean fixed,
+            int below, int most, Chosen chosen) {
         super(context);
         this.p = palette;
         this.look = look;
         this.book = book;
+        this.fonts = fonts;
         this.fixed = fixed;
         this.chosen = chosen;
         this.most = most;
@@ -81,7 +87,7 @@ final class LookSheet extends ScrollView {
         rows.removeAllViews();
         themes();
         brightness();
-        boolean pdf = book.format().equals("PDF");
+        boolean pdf = book.canBeText();
         if (fixed) {
             row(T.FIT, choices(names(T.FIT_PAGE, T.FIT_WIDTH), look.fitWidth ? 1 : 0, Chosen.FIT,
                     choice -> look.fitWidth = choice == 1));
@@ -91,8 +97,7 @@ final class LookSheet extends ScrollView {
             row(T.TEXT_SIZE, steps());
             row(T.FONT, choices(names(T.SERIF, T.SANS, T.FONT_OWN), look.typeface, Chosen.PAGE, choice -> {
                 // The reader's own font is chosen each time it is tapped anew.
-                boolean again = choice == 2 && (look.typeface == 2 || !Shelf.fonts(getContext()).exists()
-                        || Shelf.fonts(getContext()).list().length == 0);
+                boolean again = choice == 2 && (look.typeface == 2 || !fonts.exists() || fonts.list().length == 0);
                 look.typeface = choice;
                 if (choice == 2 && again) {
                     post(() -> chosen.look(Chosen.OWN_FONT));

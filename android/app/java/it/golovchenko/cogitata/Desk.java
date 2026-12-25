@@ -72,7 +72,10 @@ final class Desk {
     private ParcelFileDescriptor file;
     private String path = "", name = "";
     private int width, height;
-    private boolean counting;
+    private boolean working;
+    /** How far the finger has moved fixed pages since they were last moved; and whether that is on its way. */
+    private final float[] moved = new float[2];
+    private boolean moving;
 
     Desk(Context context) {
         this.context = context.getApplicationContext();
@@ -100,7 +103,7 @@ final class Desk {
                         Core.bytes(view), Core.bytes(entry.place), Core.bytes(password), entry.asText);
                 if (book == 0) {
                     String error = Core.text(Core.error());
-                    kind = error.isEmpty() ? 0 : error.charAt(0) - '0';
+                    kind = error.isEmpty() ? Core.REFUSED_UNREADABLE : error.charAt(0) - '0';
                     refused = error.isEmpty() ? "" : error.substring(1);
                 }
             } catch (Exception e) {
@@ -264,17 +267,36 @@ final class Desk {
         });
     }
 
-    /** One fixed page, larger than the view shows it. */
-    void picture(int page, int w, int h, Picture then) {
-        work.post(() -> {
-            if (book == 0 || w <= 0 || h <= 0) {
+    /**
+     * Move fixed pages under the finger. A finger moves more often than a
+     * page is painted: what it moved by in the meantime is added up, and
+     * the pages are moved by all of it at once.
+     */
+    void move(float dx, float dy) {
+        synchronized (moved) {
+            moved[0] += dx;
+            moved[1] += dy;
+            if (moving) {
                 return;
             }
-            Bitmap picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            if (Core.paintPage(book, page, picture) == 1) {
-                screen.post(() -> then.is(picture, page));
-            } else {
-                picture.recycle();
+            moving = true;
+        }
+        work.post(() -> {
+            float x, y;
+            synchronized (moved) {
+                x = moved[0];
+                y = moved[1];
+                moved[0] = moved[1] = 0f;
+                moving = false;
+            }
+            if (book == 0) {
+                return;
+            }
+            long came = Core.act(book, Core.MOVE, x, y, 0);
+            if (came < 0) {
+                broke();
+            } else if ((came & 0xFF) == Core.CHANGED) {
+                paint();
             }
         });
     }
@@ -406,30 +428,35 @@ final class Desk {
                 give(page);
             }
         });
-        if (state.counting && !counting) {
-            counting = true;
-            work.postDelayed(this::count, 60);
+        if (state.work && !working) {
+            working = true;
+            work.postDelayed(this::quiet, 60);
         }
     }
 
     /**
-     * Count the pages of the book a chapter at a time, between what the
-     * reader asks for: what is asked waits for one chapter at most.
+     * Let the core use a quiet moment, a piece of work at a time between
+     * what the reader asks for: it counts the pages of a book of text, a
+     * chapter at a time, or draws the fixed page that will be wanted
+     * next. What is asked waits for one such piece at most.
      */
-    private void count() {
+    private void quiet() {
         if (book == 0) {
-            counting = false;
+            working = false;
             return;
         }
-        long came = Core.act(book, Core.COUNT, 0, 0, 0);
-        if ((came & 0xFF) == Core.MORE) {
-            work.postDelayed(this::count, 4);
-            return;
-        }
-        counting = false;
-        if (came >= 0) {
-            // The page numbers are exact now: show them.
-            paint();
+        long came = Core.act(book, Core.QUIET, 0, 0, 0);
+        if (came < 0) {
+            working = false;
+            broke();
+        } else if ((came & 0xFF) == Core.MORE) {
+            work.postDelayed(this::quiet, 4);
+        } else {
+            working = false;
+            if ((came & 0xFF) == Core.CHANGED) {
+                // The page numbers are exact now, or the margins are cut otherwise: show it.
+                paint();
+            }
         }
     }
 
@@ -447,7 +474,7 @@ final class Desk {
             Core.close(book);
             book = 0;
         }
-        counting = false;
+        working = false;
         if (file != null) {
             try {
                 file.close();

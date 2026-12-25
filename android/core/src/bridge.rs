@@ -21,8 +21,10 @@ use std::sync::Mutex;
 use cogitata_locale::Language;
 use cogitata_model::{Locator, Position};
 
-use crate::reading::{self, Reading};
+use crate::reading::{Reading, Refusal};
 use crate::view::View;
+use crate::wire::refused;
+use crate::{fonts, wire, words};
 
 /// `JNIEnv*`: a pointer to a pointer to Java's table of functions.
 type Env = *mut *const *const c_void;
@@ -201,11 +203,11 @@ pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_init(
     locale: Object,
     fonts: Object,
 ) -> Object {
-    let (locale, fonts) = (text(env, locale), text(env, fonts));
+    let (locale, own) = (text(env, locale), text(env, fonts));
     let texts = catch_unwind(|| {
         cogitata_locale::speak(Language::named(&locale).unwrap_or(&Language::all()[0]));
-        reading::keep_fonts_in(Path::new(&fonts));
-        reading::texts()
+        fonts::keep_fonts_in(Path::new(&own));
+        wire::texts()
     });
     array(env, texts.unwrap_or_default().as_bytes())
 }
@@ -216,7 +218,7 @@ pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_ago(
     _class: Object,
     seconds: i64,
 ) -> Object {
-    let words = catch_unwind(|| reading::ago(seconds.max(0) as u64)).unwrap_or_default();
+    let words = catch_unwind(|| words::ago(seconds.max(0) as u64)).unwrap_or_default();
     array(env, words.as_bytes())
 }
 
@@ -236,7 +238,8 @@ pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_open(
     let (path, name, notes) = (text(env, path), text(env, name), text(env, notes));
     let (view, at, password) = (text(env, view), text(env, at), text(env, password));
     let opened = catch_unwind(|| {
-        let view = View::parse(&view).ok_or_else(|| reading::Refusal { kind: 0, words: String::new() })?;
+        let unreadable = || Refusal { kind: refused::UNREADABLE as u8, words: String::new() };
+        let view = View::parse(&view).ok_or_else(unreadable)?;
         let notes = (!notes.is_empty()).then(|| Path::new(&notes));
         Reading::open(Path::new(&path), &name, notes, view, place(&at), &password, as_text != 0)
     });
@@ -305,20 +308,19 @@ pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_paint(
     })
 }
 
-/// Paint one fixed page as large as the bitmap.
+/// How a page is named among all the pages of a book ("12 / 340"): for
+/// a page the reader is not on yet, as a slider passes it.
 #[no_mangle]
-pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_paintPage(
+pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_label(
     env: Env,
     _class: Object,
-    number: i64,
     page: i32,
-    bitmap: Object,
-) -> i32 {
-    with_book(number, -1, |reading| {
-        let page = page.max(0) as usize;
-        // SAFETY: Java gave `env` and `bitmap` to this call.
-        i32::from(unsafe { with_pixels(env, bitmap, |pixels, w, h| reading.paint_page(page, pixels, w, h)) })
-    })
+    pages: i32,
+    exact: u8,
+) -> Object {
+    let (page, pages) = (page.max(0) as usize, pages.max(0) as usize);
+    let label = catch_unwind(|| words::label(page, pages, exact != 0)).unwrap_or_default();
+    array(env, label.as_bytes())
 }
 
 #[no_mangle]
@@ -331,7 +333,7 @@ pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_state(
     array(env, state.as_bytes())
 }
 
-/// Do something ([`reading::ask`]). What came of it ([`reading::Outcome`]);
+/// Do something (`wire::ask`). What came of it ([`crate::reading::Outcome`]);
 /// -1 if the book cannot be used any more.
 #[no_mangle]
 pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_act(
@@ -424,7 +426,7 @@ pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_cover(
         // SAFETY: Java gave `env` and `bitmap` to this call.
         unsafe {
             with_pixels(env, bitmap, |pixels, w, h| {
-                told = reading::cover(Path::new(&path), &name, pixels, w, h);
+                told = crate::cover::cover(Path::new(&path), &name, pixels, w, h);
                 told.is_some()
             })
         }

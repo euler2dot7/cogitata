@@ -9,6 +9,12 @@ final class State {
     /** The part of the book the page is in. */
     final String section;
     final boolean canGoBack, bookmarked, fixedPages, counting, selecting, twoPages, hasContents;
+    /** Fixed pages are larger than the reader has them fitted. */
+    final boolean enlarged;
+    /** Fixed pages lie on a strip that moves under the finger; else a page is turned. */
+    final boolean moves;
+    /** The core has something to do in a quiet moment. */
+    final boolean work;
     /** The place in the text, to come back to. */
     final String place;
     /** Something to tell the reader once; empty if nothing. */
@@ -17,52 +23,48 @@ final class State {
     final int paper, ink, muted, link, selection;
     final String title, author;
     final int pages, firstPage;
-    /** A fixed page alone in view: its number, and where it is painted. */
-    final int page, pageLeft, pageTop, pageWidth, pageHeight;
     /** Pages of the part of the book still to read, this one counted; 0 where that is not known. */
     final int left;
     /** Where the selection begins and ends on the screen; -1 for an end that is not in view. */
     final int fromX, fromY, toX, toY;
 
+    /** From the record the core gives: its fields stand where {@link Wire.Field} says. */
     State(String record) {
-        String[] f = record.split(Core.FIELD, -1);
-        label = at(f, 0);
-        share = number(at(f, 1), 0f);
-        section = at(f, 2);
-        int flags = (int) number(at(f, 3), 0f);
-        canGoBack = (flags & 1) != 0;
-        bookmarked = (flags & 2) != 0;
-        fixedPages = (flags & 4) != 0;
-        counting = (flags & 8) != 0;
-        selecting = (flags & 16) != 0;
-        twoPages = (flags & 32) != 0;
-        hasContents = (flags & 64) != 0;
-        place = at(f, 4);
-        notice = at(f, 5);
-        long[] colours = numbers(at(f, 6), 5);
+        String[] f = record.split(Wire.FIELD, -1);
+        label = at(f, Wire.Field.LABEL);
+        share = number(at(f, Wire.Field.SHARE), 0f);
+        section = at(f, Wire.Field.SECTION);
+        int flags = (int) number(at(f, Wire.Field.FLAGS), 0f);
+        canGoBack = (flags & Wire.Flag.CAN_GO_BACK) != 0;
+        bookmarked = (flags & Wire.Flag.BOOKMARKED) != 0;
+        fixedPages = (flags & Wire.Flag.FIXED) != 0;
+        counting = (flags & Wire.Flag.COUNTING) != 0;
+        selecting = (flags & Wire.Flag.SELECTING) != 0;
+        twoPages = (flags & Wire.Flag.TWO_PAGES) != 0;
+        hasContents = (flags & Wire.Flag.HAS_CONTENTS) != 0;
+        enlarged = (flags & Wire.Flag.ENLARGED) != 0;
+        moves = (flags & Wire.Flag.MOVES) != 0;
+        work = (flags & Wire.Flag.WORK) != 0;
+        place = at(f, Wire.Field.PLACE);
+        notice = at(f, Wire.Field.NOTICE);
+        long[] colours = numbers(at(f, Wire.Field.COLOURS), 5);
         paper = colours[0] == 0 ? 0xFFFBFAF7 : (int) colours[0];
         ink = colours[1] == 0 ? 0xFF1E1E1E : (int) colours[1];
         muted = colours[2] == 0 ? 0xFF888888 : (int) colours[2];
         link = colours[3] == 0 ? 0xFF1A5FB4 : (int) colours[3];
         selection = colours[4] == 0 ? 0xFFB0C8E8 : (int) colours[4];
-        title = at(f, 7);
-        author = at(f, 8);
-        pages = (int) number(at(f, 9), 0f);
-        firstPage = (int) number(at(f, 10), 0f);
-        long[] shape = numbers(at(f, 11), 5);
-        boolean alone = !at(f, 11).isEmpty();
-        page = alone ? (int) shape[0] : -1;
-        pageLeft = (int) shape[1];
-        pageTop = (int) shape[2];
-        pageWidth = (int) shape[3];
-        pageHeight = (int) shape[4];
-        left = (int) number(at(f, 12), 0f);
-        long[] ends = numbers(at(f, 13), 4);
-        boolean chosen = !at(f, 13).isEmpty();
-        fromX = chosen ? (int) ends[0] : -1;
-        fromY = chosen ? (int) ends[1] : -1;
-        toX = chosen ? (int) ends[2] : -1;
-        toY = chosen ? (int) ends[3] : -1;
+        title = at(f, Wire.Field.TITLE);
+        author = at(f, Wire.Field.AUTHOR);
+        pages = (int) number(at(f, Wire.Field.PAGES), 0f);
+        firstPage = (int) number(at(f, Wire.Field.FIRST_PAGE), 0f);
+        left = (int) number(at(f, Wire.Field.LEFT), 0f);
+        String ends = at(f, Wire.Field.SELECTION);
+        long[] end = numbers(ends, 4);
+        boolean chosen = !ends.isEmpty();
+        fromX = chosen ? (int) end[0] : -1;
+        fromY = chosen ? (int) end[1] : -1;
+        toX = chosen ? (int) end[2] : -1;
+        toY = chosen ? (int) end[3] : -1;
     }
 
     private static String at(String[] fields, int index) {

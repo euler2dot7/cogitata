@@ -9,14 +9,23 @@
 //! device and where notes are kept. Below it everything is the desktop's
 //! core, unchanged.
 
-mod book;
+pub mod book;
 #[cfg(target_os = "android")]
 mod bridge;
+mod cover;
 mod fonts;
+mod pages;
 mod reading;
+mod telling;
+#[cfg(test)]
+mod tests;
 mod view;
-mod wire;
+pub mod wire;
+mod words;
 
-pub use fonts::DeviceFonts;
-pub use reading::{ago, cover, keep_fonts_in, texts, Outcome, Reading, Refusal};
+pub use cover::cover;
+pub use fonts::{keep_fonts_in, DeviceFonts};
+pub use reading::{Outcome, Reading, Refusal};
 pub use view::View;
+pub use wire::texts;
+pub use words::{ago, label};

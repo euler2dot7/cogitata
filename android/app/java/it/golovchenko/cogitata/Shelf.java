@@ -1,15 +1,9 @@
 package it.golovchenko.cogitata;
 
-import android.content.Context;
-import android.content.SharedPreferences;
-import android.content.res.Configuration;
-import android.database.Cursor;
-import android.net.Uri;
-import android.provider.DocumentsContract;
-
 import java.io.File;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -19,8 +13,11 @@ import java.util.Set;
  *
  * The list of books changes seldom and the places in them often, so
  * they are kept apart: turning pages rewrites only a few short lines.
+ *
+ * It knows nothing of Android, so that its rules can be tested without
+ * a device: it keeps through {@link Store} and looks through {@link Folders}.
  */
-final class Shelf {
+final class Shelf implements Library {
     /** A book that is known: read before, or found in a folder. */
     static final class Book {
         /** What its marks and its picture are kept under. */
@@ -40,12 +37,19 @@ final class Shelf {
         /** When it was opened last, in milliseconds; 0 if never. */
         long opened;
 
+        /** What its format is called. Which it is, the core's table says by the ending of the name. */
         String format() {
-            String lower = name.toLowerCase();
-            if (lower.endsWith(".pdf")) return "PDF";
-            if (lower.endsWith(".djvu") || lower.endsWith(".djv")) return "DjVu";
-            if (lower.endsWith(".fb2") || lower.endsWith(".fb2.zip") || lower.endsWith(".fbz")) return "FB2";
-            return "EPUB";
+            return Wire.Format.NAMES[kind(name)];
+        }
+
+        /** Its pages are pictures, shown as printed (a PDF, a scan). */
+        boolean fixed() {
+            return Wire.Format.FIXED[kind(name)];
+        }
+
+        /** It can be read as text laid out anew, instead of as its pages. */
+        boolean canBeText() {
+            return Wire.Format.AS_TEXT[kind(name)];
         }
 
         /** What it is called in a list: its title, or the name of its file. */
@@ -78,47 +82,73 @@ final class Shelf {
         /** How bright the screen is, 0.01 to 1; less than 0: as the system has it. */
         float brightness = -1f;
 
-        /** The theme in force: the one chosen, or the system's day or night. */
-        int theme(Context context) {
+        /** The theme in force: the one chosen, or the system's day or `night`. */
+        int theme(boolean night) {
             if (theme >= 0) {
                 return theme;
             }
-            boolean night = (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                    == Configuration.UI_MODE_NIGHT_YES;
             return night ? 2 : 0;
         }
 
-        /** The line the core takes: the size of the view, the look, what the screen keeps. */
-        String line(Context context, int width, int height, int[] insets) {
-            float density = context.getResources().getDisplayMetrics().density;
-            float scale = context.getResources().getConfiguration().fontScale;
-            return width + " " + height + " " + density + " " + theme(context) + " " + size * scale + " " + spacing
-                    + " " + margins + " " + typeface + " " + insets[0] + " " + insets[1] + " " + insets[2] + " "
-                    + insets[3] + " " + (ragged ? 1 : 0) + " " + (hyphens ? 1 : 0) + " " + (trim ? 1 : 0);
+        /**
+         * The line the core takes: the size of the view, the look, what the screen keeps.
+         * `density`, `scale` and `night` are the system's: pixels to a point, how much larger
+         * the reader wants all text, and whether it is dark now.
+         */
+        String line(int width, int height, float density, float scale, boolean night, int[] insets) {
+            // Each number where the core looks for it.
+            float[] n = new float[Wire.Line.COUNT];
+            n[Wire.Line.WIDTH] = width;
+            n[Wire.Line.HEIGHT] = height;
+            n[Wire.Line.DENSITY] = density;
+            n[Wire.Line.THEME] = theme(night);
+            n[Wire.Line.SIZE] = size * scale;
+            n[Wire.Line.SPACING] = spacing;
+            n[Wire.Line.MARGINS] = margins;
+            n[Wire.Line.TYPEFACE] = typeface;
+            n[Wire.Line.LEFT] = insets[0];
+            n[Wire.Line.TOP] = insets[1];
+            n[Wire.Line.RIGHT] = insets[2];
+            n[Wire.Line.BOTTOM] = insets[3];
+            n[Wire.Line.RAGGED] = ragged ? 1 : 0;
+            n[Wire.Line.HYPHENS] = hyphens ? 1 : 0;
+            n[Wire.Line.TRIM] = trim ? 1 : 0;
+            n[Wire.Line.FIT_WIDTH] = fitWidth ? 1 : 0;
+            StringBuilder line = new StringBuilder();
+            for (float number : n) {
+                // Whole numbers without a point: they are sizes and choices.
+                boolean whole = number == Math.rint(number) && Math.abs(number) < 1e9f;
+                line.append(line.length() > 0 ? " " : "").append(whole ? Long.toString((long) number) : Float.toString(number));
+            }
+            return line.toString();
         }
     }
 
     /** No more books than this are listed: a folder of a whole disk is not a library. */
     private static final int MOST_BOOKS = 3000;
     private static final int DEEPEST_FOLDER = 6;
-    private final SharedPreferences kept, places;
-    private final Context context;
+    private final Store kept, places;
+    private final Folders folders;
+    /** The folder of the app's own files. */
+    private final File home;
 
-    Shelf(Context context) {
-        this.context = context.getApplicationContext();
-        kept = this.context.getSharedPreferences("shelf", Context.MODE_PRIVATE);
-        places = this.context.getSharedPreferences("places", Context.MODE_PRIVATE);
+    /** `kept`: the list of books and the look. `places`: the place in each book, by its id. */
+    Shelf(Store kept, Store places, Folders folders, File home) {
+        this.kept = kept;
+        this.places = places;
+        this.folders = folders;
+        this.home = home;
     }
 
-    /** The books, in no order. */
-    List<Book> books() {
+    @Override
+    public List<Book> books() {
         List<Book> books = new ArrayList<>();
-        String all = kept.getString("books", "");
+        String all = kept.get("books", "");
         if (all.isEmpty()) {
             return books;
         }
-        for (String record : all.split(Core.RECORD, -1)) {
-            String[] f = record.split(Core.FIELD, -1);
+        for (String record : all.split(Wire.RECORD, -1)) {
+            String[] f = record.split(Wire.FIELD, -1);
             if (f.length < 5) {
                 continue;
             }
@@ -129,7 +159,7 @@ final class Shelf {
             book.title = f[3];
             book.author = f[4];
             book.asText = f.length > 5 && f[5].equals("1");
-            String[] place = places.getString(book.id, "").split(Core.FIELD, -1);
+            String[] place = places.get(book.id, "").split(Wire.FIELD, -1);
             if (place.length == 3) {
                 book.place = place[0];
                 try {
@@ -144,7 +174,8 @@ final class Shelf {
         return books;
     }
 
-    Book byUri(String uri) {
+    @Override
+    public Book byUri(String uri) {
         for (Book book : books()) {
             if (book.uri.equals(uri)) {
                 return book;
@@ -153,7 +184,8 @@ final class Shelf {
         return null;
     }
 
-    Book byId(String id) {
+    @Override
+    public Book byId(String id) {
         for (Book book : books()) {
             if (book.id.equals(id)) {
                 return book;
@@ -162,9 +194,9 @@ final class Shelf {
         return null;
     }
 
-    /** Keep a book as it is now: where the reader is in it, and what is known of it. */
-    void keep(Book book) {
-        places.edit().putString(book.id, book.place + Core.FIELD + book.share + Core.FIELD + book.opened).apply();
+    @Override
+    public void keep(Book book) {
+        places.put(book.id, book.place + Wire.FIELD + book.share + Wire.FIELD + book.opened);
         List<Book> books = books();
         for (Book other : books) {
             if (other.id.equals(book.id)) {
@@ -180,31 +212,31 @@ final class Shelf {
         write(books);
     }
 
-    /** Take a book out of the list. It is not taken in again from its folder. */
-    void remove(Book book) {
+    @Override
+    public void remove(Book book) {
         List<Book> books = books();
         books.removeIf(other -> other.id.equals(book.id));
         write(books);
-        places.edit().remove(book.id).apply();
-        Set<String> removed = new HashSet<>(kept.getStringSet("removed", new HashSet<>()));
+        places.remove(book.id);
+        Set<String> removed = links("removed");
         removed.add(book.uri);
-        kept.edit().putStringSet("removed", removed).apply();
+        links("removed", removed);
         cover(book).delete();
-        new File(new File(context.getFilesDir(), "books"), book.id).delete();
+        new File(new File(home, "books"), book.id).delete();
     }
 
     private void write(List<Book> books) {
         StringBuilder all = new StringBuilder();
         for (Book book : books) {
             if (all.length() > 0) {
-                all.append(Core.RECORD);
+                all.append(Wire.RECORD);
             }
             String[] fields = {book.id, book.uri, book.name, book.title, book.author, book.asText ? "1" : "0"};
             for (int i = 0; i < fields.length; i++) {
-                all.append(i > 0 ? Core.FIELD : "").append(fields[i].replaceAll("[\\u0000-\\u001f]", " "));
+                all.append(i > 0 ? Wire.FIELD : "").append(fields[i].replaceAll("[\\u0000-\\u001f]", " "));
             }
         }
-        kept.edit().putString("books", all.toString()).apply();
+        kept.put("books", all.toString());
     }
 
     /** A new entry for a file not known before. */
@@ -218,37 +250,39 @@ final class Shelf {
 
     // ----- Folders of books -------------------------------------------------
 
-    /** Take in a folder the reader chose: its books are listed from now on. */
-    void addFolder(Uri tree) {
-        Set<String> folders = new HashSet<>(kept.getStringSet("folders", new HashSet<>()));
-        folders.add(tree.toString());
+    @Override
+    public void addFolder(String tree) {
+        Set<String> trees = links("folders");
+        trees.add(tree);
+        links("folders", trees);
         // What was taken out of the list by hand may come back when its folder is added again.
-        kept.edit().putStringSet("folders", folders).remove("removed").apply();
+        kept.remove("removed");
     }
 
-    /**
-     * Look through the folders for books that are not listed yet, and list
-     * them. This reads the storage: not for the screen's own thread.
-     * Returns whether any were found.
-     */
-    boolean scan() {
-        Set<String> folders = kept.getStringSet("folders", new HashSet<>());
-        if (folders.isEmpty()) {
+    /** A set of links, kept as records. */
+    private Set<String> links(String name) {
+        String all = kept.get(name, "");
+        return all.isEmpty() ? new LinkedHashSet<>() : new LinkedHashSet<>(Arrays.asList(all.split(Wire.RECORD, -1)));
+    }
+
+    private void links(String name, Set<String> links) {
+        kept.put(name, String.join(Wire.RECORD, links));
+    }
+
+    @Override
+    public boolean scan() {
+        Set<String> trees = links("folders");
+        if (trees.isEmpty()) {
             return false;
         }
         List<Book> books = books();
-        Set<String> known = new HashSet<>(kept.getStringSet("removed", new HashSet<>()));
+        Set<String> known = links("removed");
         for (Book book : books) {
             known.add(book.uri);
         }
         int before = books.size();
-        for (String folder : folders) {
-            try {
-                Uri tree = Uri.parse(folder);
-                look(tree, DocumentsContract.getTreeDocumentId(tree), 0, known, books);
-            } catch (Exception e) {
-                // A folder that is gone, or may not be read any more, has no books to give.
-            }
+        for (String tree : trees) {
+            look(tree, null, 0, known, books);
         }
         if (books.size() == before) {
             return false;
@@ -257,26 +291,26 @@ final class Shelf {
         return true;
     }
 
-    private void look(Uri tree, String folder, int depth, Set<String> known, List<Book> books) {
-        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder);
-        String[] wanted = {DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE};
+    private void look(String tree, String folder, int depth, Set<String> known, List<Book> books) {
         List<String> inside = new ArrayList<>();
-        try (Cursor cursor = context.getContentResolver().query(children, wanted, null, null, null)) {
-            while (cursor != null && cursor.moveToNext() && books.size() < MOST_BOOKS) {
-                String id = cursor.getString(0), name = cursor.getString(1), kind = cursor.getString(2);
+        try {
+            folders.list(tree, folder, (id, name, isFolder, link) -> {
+                if (books.size() >= MOST_BOOKS) {
+                    return false;
+                }
                 if (name == null || name.startsWith(".")) {
-                    continue;
+                    return true;
                 }
-                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(kind)) {
+                if (isFolder) {
                     inside.add(id);
-                } else if (isBook(name)) {
-                    String uri = DocumentsContract.buildDocumentUriUsingTree(tree, id).toString();
-                    if (known.add(uri)) {
-                        books.add(fresh(uri, name));
-                    }
+                } else if (isBook(name) && known.add(link)) {
+                    books.add(fresh(link, name));
                 }
-            }
+                return true;
+            });
+        } catch (Exception e) {
+            // A folder that is gone, or may not be read any more, has no more to give. What it
+            // gave before that is kept, and the folders beside it are looked through all the same.
         }
         if (depth < DEEPEST_FOLDER) {
             for (String id : inside) {
@@ -285,80 +319,127 @@ final class Shelf {
         }
     }
 
+    /** Whether the name of a file ends as a book's does: the endings are the core's. */
     static boolean isBook(String name) {
+        return ending(name) >= 0;
+    }
+
+    /** Which of the core's endings a name has; -1 if none. */
+    private static int ending(String name) {
         String lower = name.toLowerCase();
-        for (String ending : new String[] {".epub", ".fb2", ".fb2.zip", ".fbz", ".pdf", ".djvu", ".djv"}) {
-            if (lower.endsWith(ending)) {
-                return true;
+        for (int i = 0; i < Wire.Format.ENDINGS.length; i++) {
+            if (lower.endsWith(Wire.Format.ENDINGS[i])) {
+                return i;
             }
         }
-        return false;
+        return -1;
+    }
+
+    /** The format the name of a file says. What says nothing is taken for an EPUB, as the core takes it. */
+    static int kind(String name) {
+        int ending = ending(name);
+        return ending < 0 ? Wire.Format.EPUB : Wire.Format.OF_ENDING[ending];
     }
 
     // ----- Files of the app's own -------------------------------------------
 
-    /** Where a book's bookmarks, highlights and notes are kept. */
-    File notes(Book book) {
-        File folder = new File(context.getFilesDir(), "notes");
+    @Override
+    public File notes(Book book) {
+        File folder = new File(home, "notes");
         folder.mkdirs();
         return new File(folder, book.id + ".tsv");
     }
 
-    /** The small picture of a book. */
-    File cover(Book book) {
-        File folder = new File(context.getFilesDir(), "covers");
+    @Override
+    public File cover(Book book) {
+        File folder = new File(home, "covers");
         folder.mkdirs();
         return new File(folder, book.id + ".webp");
     }
 
-    /** Where the reader's own font files are kept: "Regular", "Bold", "Italic", "BoldItalic". */
-    static File fonts(Context context) {
-        File folder = new File(context.getFilesDir(), "fonts");
+    @Override
+    public File fonts() {
+        File folder = new File(home, "fonts");
         folder.mkdirs();
         return folder;
     }
 
     // ----- Small things remembered ------------------------------------------
 
-    /** The book that was being read when the app was left; empty if the reader had put it away. */
-    String reading() {
-        return kept.getString("reading", "");
+    @Override
+    public String reading() {
+        return kept.get("reading", "");
     }
 
-    void reading(String id) {
-        kept.edit().putString("reading", id).apply();
+    @Override
+    public void reading(String id) {
+        kept.put("reading", id);
     }
 
-    boolean byName() {
-        return kept.getBoolean("byName", false);
+    @Override
+    public boolean byName() {
+        return is("byName", false);
     }
 
-    void byName(boolean sorted) {
-        kept.edit().putBoolean("byName", sorted).apply();
+    @Override
+    public void byName(boolean sorted) {
+        kept.put("byName", String.valueOf(sorted));
     }
 
-    Look look() {
+    @Override
+    public Look look() {
         Look look = new Look();
-        look.theme = kept.getInt("theme", -1);
-        look.size = kept.getFloat("size", 18f);
-        look.spacing = kept.getInt("spacing", 1);
-        look.margins = kept.getInt("margins", 1);
-        look.typeface = kept.getInt("typeface", 0);
-        look.ragged = kept.getBoolean("ragged", false);
-        look.hyphens = kept.getBoolean("hyphens", true);
-        look.trim = kept.getBoolean("trim", true);
-        look.fitWidth = kept.getBoolean("fitWidth", false);
-        look.taps = kept.getInt("taps", 0);
-        look.locked = kept.getBoolean("locked", false);
-        look.brightness = kept.getFloat("brightness", -1f);
+        look.theme = whole("theme", look.theme);
+        look.size = number("size", look.size);
+        look.spacing = whole("spacing", look.spacing);
+        look.margins = whole("margins", look.margins);
+        look.typeface = whole("typeface", look.typeface);
+        look.ragged = is("ragged", look.ragged);
+        look.hyphens = is("hyphens", look.hyphens);
+        look.trim = is("trim", look.trim);
+        look.fitWidth = is("fitWidth", look.fitWidth);
+        look.taps = whole("taps", look.taps);
+        look.locked = is("locked", look.locked);
+        look.brightness = number("brightness", look.brightness);
         return look;
     }
 
-    void keep(Look look) {
-        kept.edit().putInt("theme", look.theme).putFloat("size", look.size).putInt("spacing", look.spacing)
-                .putInt("margins", look.margins).putInt("typeface", look.typeface)
-                .putBoolean("ragged", look.ragged).putBoolean("hyphens", look.hyphens)
-                .putBoolean("trim", look.trim).putBoolean("fitWidth", look.fitWidth).putInt("taps", look.taps)
-                .putBoolean("locked", look.locked).putFloat("brightness", look.brightness).apply();
+    @Override
+    public void keep(Look look) {
+        kept.put("theme", String.valueOf(look.theme));
+        kept.put("size", String.valueOf(look.size));
+        kept.put("spacing", String.valueOf(look.spacing));
+        kept.put("margins", String.valueOf(look.margins));
+        kept.put("typeface", String.valueOf(look.typeface));
+        kept.put("ragged", String.valueOf(look.ragged));
+        kept.put("hyphens", String.valueOf(look.hyphens));
+        kept.put("trim", String.valueOf(look.trim));
+        kept.put("fitWidth", String.valueOf(look.fitWidth));
+        kept.put("taps", String.valueOf(look.taps));
+        kept.put("locked", String.valueOf(look.locked));
+        kept.put("brightness", String.valueOf(look.brightness));
+    }
+
+    // A value that cannot be read is as one never kept: the look is then as at first.
+
+    private int whole(String name, int fallback) {
+        try {
+            return Integer.parseInt(kept.get(name, ""));
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private float number(String name, float fallback) {
+        try {
+            return Float.parseFloat(kept.get(name, ""));
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private boolean is(String name, boolean fallback) {
+        String said = kept.get(name, "");
+        return said.equals("true") || !said.equals("false") && fallback;
     }
 }

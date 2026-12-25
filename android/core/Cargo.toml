@@ -27,7 +27,7 @@ cogitata-render = { path = "../../crates/render", features = ["images"] }
 cogitata-annotations = { path = "../../crates/annotations" }
 cogitata-hyphen = { path = "../../crates/hyphen" }
 cogitata-locale = { path = "../../crates/locale", features = ["window"] }
-cogitata-engine = { path = "../../crates/engine", features = ["images"] }
+cogitata-engine = { path = "../../crates/engine", features = ["images", "fixed-pages"] }
 ab_glyph = "0.2"
 
 [profile.release]

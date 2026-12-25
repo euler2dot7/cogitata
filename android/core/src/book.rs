@@ -24,19 +24,32 @@ pub enum Format {
     Djvu,
 }
 
+/// The formats: what each is called, whether its pages are pictures
+/// (shown as printed), and whether it can be read as text laid out anew
+/// instead. The app has this table from here (`wire.rs`).
+pub const FORMATS: [(Format, &str, bool, bool); 4] = [
+    (Format::Epub, "EPUB", false, false),
+    (Format::Fb2, "FB2", false, false),
+    (Format::Pdf, "PDF", true, true),
+    (Format::Djvu, "DjVu", true, false),
+];
+
+/// The endings of a file's name that say it is a book, and of which
+/// format. The app lists the files of a folder by this table.
+pub const ENDINGS: [(&str, Format); 7] = [
+    (".fb2", Format::Fb2),
+    (".fb2.zip", Format::Fb2),
+    (".fbz", Format::Fb2),
+    (".djvu", Format::Djvu),
+    (".djv", Format::Djvu),
+    (".pdf", Format::Pdf),
+    (".epub", Format::Epub),
+];
+
 /// The format a file's name says it has. Android hands a book over as a
 /// descriptor without a name, so the name comes beside it. What says
 /// nothing is taken for an EPUB, and opening it says if it is not.
 pub fn format_of(name: &str) -> Format {
-    const ENDINGS: [(&str, Format); 7] = [
-        (".fb2", Format::Fb2),
-        (".fb2.zip", Format::Fb2),
-        (".fbz", Format::Fb2),
-        (".djvu", Format::Djvu),
-        (".djv", Format::Djvu),
-        (".pdf", Format::Pdf),
-        (".epub", Format::Epub),
-    ];
     let name = name.to_lowercase();
     ENDINGS.iter().find(|(ending, _)| name.ends_with(ending)).map_or(Format::Epub, |&(_, format)| format)
 }

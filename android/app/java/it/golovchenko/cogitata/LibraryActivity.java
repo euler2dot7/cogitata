@@ -27,7 +27,6 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -43,7 +42,7 @@ public final class LibraryActivity extends Activity {
     /** A line to look for books by is offered from this many books on. */
     private static final int MANY = 8;
 
-    private Shelf shelf;
+    private Library shelf;
     private Desk desk;
     private Ui.Palette p;
     /** All the books, and those of them that are listed now. */
@@ -61,8 +60,8 @@ public final class LibraryActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         T.load(this);
-        shelf = new Shelf(this);
-        desk = new Desk(this);
+        shelf = Parts.library(this);
+        desk = Parts.desk(this);
         p = Ui.Palette.of(this);
 
         FrameLayout root = new FrameLayout(this);
@@ -196,13 +195,7 @@ public final class LibraryActivity extends Activity {
     private void fill() {
         all = shelf.books();
         boolean byName = shelf.byName();
-        all.sort((a, b) -> {
-            // The last read first; among those never opened, and when asked, by what they are called.
-            if (!byName && a.opened != b.opened) {
-                return Long.compare(b.opened, a.opened);
-            }
-            return a.shown().compareToIgnoreCase(b.shown());
-        });
+        Catalogue.order(all, byName);
         sort.setColorFilter(byName ? p.link : p.ink);
         wanted.setVisibility(all.size() >= MANY ? View.VISIBLE : View.GONE);
         show();
@@ -210,15 +203,8 @@ public final class LibraryActivity extends Activity {
 
     /** List the books that have the words the reader typed in what they are called. */
     private void show() {
-        String words = wanted.getVisibility() == View.VISIBLE
-                ? wanted.getText().toString().trim().toLowerCase(Locale.ROOT) : "";
-        books = new ArrayList<>();
-        for (Shelf.Book book : all) {
-            String called = (book.title + " " + book.author + " " + book.name).toLowerCase(Locale.ROOT);
-            if (words.isEmpty() || called.contains(words)) {
-                books.add(book);
-            }
-        }
+        String words = wanted.getVisibility() == View.VISIBLE ? wanted.getText().toString() : "";
+        books = Catalogue.having(words, all);
         adapter.notifyDataSetChanged();
         empty.setVisibility(all.isEmpty() ? View.VISIBLE : View.GONE);
     }
@@ -264,7 +250,7 @@ public final class LibraryActivity extends Activity {
             } catch (Exception e) {
                 // Without it the folder is ours until the app ends: its books are listed all the same.
             }
-            shelf.addFolder(data.getData());
+            shelf.addFolder(data.getData().toString());
             look();
         }
     }
@@ -351,7 +337,7 @@ public final class LibraryActivity extends Activity {
                 cover.setImageBitmap(picture);
             } else {
                 cover.setScaleType(ImageView.ScaleType.CENTER);
-                boolean pages = book.format().equals("PDF") || book.format().equals("DjVu");
+                boolean pages = book.fixed();
                 cover.setImageResource(pages ? R.drawable.ic_page : R.drawable.ic_book);
                 cover.setColorFilter(p.muted);
             }

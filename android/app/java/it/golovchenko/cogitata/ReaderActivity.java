@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ResolveInfo;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.PorterDuff;
@@ -59,7 +60,7 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
     /** The screen stays lit this long after the reader last touched it: longer than a page takes. */
     private static final long AWAKE = 10 * 60 * 1000;
 
-    private Shelf shelf;
+    private Library shelf;
     private Desk desk;
     private Shelf.Book book;
     private Shelf.Look look;
@@ -89,14 +90,14 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
         super.onCreate(saved);
         started = SystemClock.uptimeMillis();
         T.load(this);
-        shelf = new Shelf(this);
+        shelf = Parts.library(this);
         look = shelf.look();
         palette = Ui.Palette.of(this);
         if (!find(getIntent())) {
             finish();
             return;
         }
-        desk = new Desk(this);
+        desk = Parts.desk(this);
         desk.watch(this);
 
         if (Build.VERSION.SDK_INT >= 28) {
@@ -106,7 +107,6 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
         root = new FrameLayout(this);
         page = new PageView(this);
         page.setHand(this);
-        page.setWide(look.fitWidth);
         brightness();
         rotation();
         root.addView(page, match());
@@ -195,7 +195,10 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
     }
 
     private String line() {
-        return look.line(this, page.getWidth(), page.getHeight(), cut);
+        Configuration system = getResources().getConfiguration();
+        boolean night = (system.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        return look.line(page.getWidth(), page.getHeight(), getResources().getDisplayMetrics().density,
+                system.fontScale, night, cut);
     }
 
     /** The screen is as bright as the reader chose for reading, or as the system has it. */
@@ -291,8 +294,9 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
                     @Override
                     public void refused(int kind, String words) {
                         opening = false;
-                        if (kind == 1 || kind == 2) {
-                            password(kind == 2 ? T.capital(T.WRONG_PASSWORD) : capital(words));
+                        if (kind == Core.REFUSED_WANTS_PASSWORD || kind == Core.REFUSED_WRONG_PASSWORD) {
+                            password(kind == Core.REFUSED_WRONG_PASSWORD ? T.capital(T.WRONG_PASSWORD)
+                                    : capital(words));
                         } else {
                             new AlertDialog.Builder(ReaderActivity.this).setTitle(book.name)
                                     .setMessage(capital(words))
@@ -451,7 +455,8 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
                 // While the slider moves, the page it would lead to is named.
                 if (byHand && state != null && state.pages > 0) {
                     int at = Math.round(progress / (float) bar.getMax() * (state.pages - 1)) + 1;
-                    label.setText((state.counting ? "~" : "") + at + " / " + state.pages);
+                    // In the core's words, as every page is named.
+                    label.setText(Core.text(Core.label(at, state.pages, !state.counting)));
                 }
             }
 
@@ -660,7 +665,7 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
         bars(false);
         boolean fixed = state != null && state.fixedPages;
         int most = Math.round(root.getHeight() * 0.6f);
-        LookSheet sheet = new LookSheet(this, palette, look, book, fixed, barBottom, most, what -> {
+        LookSheet sheet = new LookSheet(this, palette, look, book, shelf.fonts(), fixed, barBottom, most, what -> {
             shelf.keep(look);
             switch (what) {
                 case LookSheet.Chosen.PAGE:
@@ -673,7 +678,8 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
                     rotation();
                     break;
                 case LookSheet.Chosen.FIT:
-                    page.setWide(look.fitWidth);
+                    // How pages are fitted is the core's to know: it is told with the rest of the look.
+                    desk.view(line(), page.getWidth(), page.getHeight());
                     break;
                 case LookSheet.Chosen.OWN_FONT:
                     font();
@@ -722,17 +728,15 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
         } else if (chosen.getData() != null) {
             files.add(chosen.getData());
         }
-        File folder = Shelf.fonts(this);
+        File folder = shelf.fonts();
         File[] old = folder.listFiles();
         for (File file : old == null ? new File[0] : old) {
             file.delete();
         }
+        int number = 0;
         for (Uri file : files) {
-            String name = nameOf(file).toLowerCase();
-            boolean bold = name.contains("bold"), slanted = name.contains("italic") || name.contains("oblique");
-            String face = bold && slanted ? "BoldItalic" : bold ? "Bold" : slanted ? "Italic" : "Regular";
-            // A single file is the regular face, whatever it is called.
-            File to = new File(folder, files.size() == 1 ? "Regular" : face);
+            // Under its own name: by that the core knows which face it is, and whether it is a font at all.
+            File to = new File(folder, number++ + "-" + nameOf(file).replace('/', '_'));
             try (InputStream in = getContentResolver().openInputStream(file);
                     OutputStream out = new FileOutputStream(to)) {
                 byte[] buffer = new byte[1 << 16];
@@ -974,6 +978,8 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(searchWords.getWindowToken(), 0);
         search.setVisibility(View.GONE);
         desk.act(Core.DESELECT, 0, 0, 0, null);
+        // What was found on fixed pages is no longer marked.
+        desk.act(Core.END_SEARCH, 0, 0, 0, null);
         bars(false);
     }
 
@@ -1051,15 +1057,13 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
     private void zone(float x) {
         float third = page.getWidth() * 0.3f;
         boolean left = x < third, right = x > page.getWidth() - third;
-        if (page.enlarged() || !(left || right)) {
+        if ((state != null && state.enlarged) || !(left || right)) {
             bars(true);
             return;
         }
         boolean forward = look.taps == 1 || (look.taps == 0 ? right : left);
-        // A page taller than the screen is moved first, and turned at its end.
-        if (!page.step(forward)) {
-            desk.act(forward ? Core.NEXT : Core.PREVIOUS, 0, 0, 0, null);
-        }
+        // (Where a page is taller than the screen, the core moves down it before it turns it.)
+        desk.act(forward ? Core.NEXT : Core.PREVIOUS, 0, 0, 0, null);
     }
 
     private void outside(String address) {
@@ -1127,8 +1131,18 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
     }
 
     @Override
-    public void larger(int number, int width, int height) {
-        desk.picture(number, width, height, page::sharp);
+    public void moved(float dx, float dy) {
+        desk.move(dx, dy);
+    }
+
+    @Override
+    public void larger(float factor, float x, float y) {
+        desk.act(Core.LARGER, x, y, Math.round(factor * 1000f), null);
+    }
+
+    @Override
+    public void fit() {
+        desk.act(Core.FIT, 0, 0, 0, null);
     }
 
     // ----- Keys, and leaving ------------------------------------------------
@@ -1172,8 +1186,8 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
             searched();
         } else if (barsShown()) {
             bars(false);
-        } else if (page.enlarged()) {
-            page.unzoom();
+        } else if (state != null && state.enlarged) {
+            fit();
         } else if (state != null && state.canGoBack) {
             // Back from a link that was followed, as in a browser.
             desk.act(Core.BACK, 0, 0, 0, null);

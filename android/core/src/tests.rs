@@ -1,0 +1,548 @@
+//! Tests of one open book, as the app uses it: by numbers and records.
+
+use std::path::PathBuf;
+
+use cogitata_model::{
+    BookError, BookSource, Chapter, Locator, Metadata, PageRun, PageSource, Position, Target, TocEntry,
+};
+use cogitata_render::Theme;
+
+use crate::cover::cover;
+use crate::reading::{Outcome, Reading};
+use crate::view::View;
+use crate::wire::{ask, field, flag, list, text, FIELD, RECORD};
+
+/// A small book in a file: two parts with a link between them, and
+/// notes without a heading.
+fn book(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("cogitata-android-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut text = String::from(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><FictionBook xmlns:l=\"http://www.w3.org/1999/xlink\">\
+         <description><title-info><book-title>A Small Book</book-title>\
+         <author><first-name>Ann</first-name><last-name>Author</last-name></author><lang>en</lang>\
+         </title-info></description><body>",
+    );
+    for part in ["One", "Two"] {
+        text.push_str(&format!("<section><title><p>Part {part}</p></title>"));
+        if part == "One" {
+            text.push_str("<p>It opens with a note<a l:href=\"#n1\" type=\"note\">1</a> to read.</p>");
+        }
+        for paragraph in 0..60 {
+            text.push_str(&format!(
+                "<p>Paragraph {paragraph} of part {part} has a remarkable word in it, and goes on for \
+                 long enough to fill a line or two of a narrow page.</p>"
+            ));
+        }
+        text.push_str("</section>");
+    }
+    text.push_str(
+        "</body><body name=\"notes\"><section id=\"n1\"><p>A note.</p></section></body></FictionBook>",
+    );
+    std::fs::write(folder.join("book.fb2"), text).unwrap();
+    folder
+}
+
+fn view() -> View {
+    View::parse("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0").unwrap()
+}
+
+fn fields(record: &str) -> Vec<String> {
+    record.split(FIELD).map(str::to_owned).collect()
+}
+
+/// A field of the record that says where the reader is.
+fn told(reading: &mut Reading, which: i32) -> String {
+    fields(&reading.state())[which as usize].clone()
+}
+
+fn flags(reading: &mut Reading) -> i32 {
+    told(reading, field::FLAGS).parse().unwrap()
+}
+
+#[test]
+fn a_book_is_opened_read_and_marked() {
+    let folder = book("read");
+    let notes = folder.join("marks.tsv");
+    let mut reading =
+        Reading::open(&folder.join("book.fb2"), "book.fb2", Some(&notes), view(), None, "", false).unwrap();
+    assert!(reading.is_usable());
+    // What the app shows around the page.
+    let state = fields(&reading.state());
+    assert_eq!(state.len(), field::ALL.len(), "{state:?}");
+    assert!(state[0].ends_with("1 / ") || state[0].contains("1 / "), "{:?}", state[0]);
+    assert_eq!(
+        (state[2].as_str(), state[7].as_str(), state[8].as_str()),
+        ("Part One", "A Small Book", "Ann Author")
+    );
+    assert_eq!(state[4], "0 0 0 0", "at the start");
+    let now: i32 = state[3].parse().unwrap();
+    assert_eq!(
+        now & (flag::HAS_CONTENTS | flag::CAN_GO_BACK | flag::BOOKMARKED | flag::FIXED | flag::MOVES),
+        flag::HAS_CONTENTS,
+        "has contents; no way back, no bookmark, not fixed pages"
+    );
+    assert_eq!(now & (flag::WORK | flag::COUNTING), flag::WORK | flag::COUNTING, "pages to count");
+    let colours: Vec<u32> = state[6].split(' ').map(|c| c.parse().unwrap()).collect();
+    assert_eq!(colours[0], 0xFFFB_FAF7, "the paper of the light theme, opaque");
+
+    // It is painted in the theme's colours, and pages turn.
+    let mut pixels = vec![0u32; 360 * 640];
+    assert!(reading.paint(&mut pixels, 360, 640));
+    assert_eq!(pixels[0], Theme::LIGHT.background.to_pixel());
+    assert!(!reading.paint(&mut pixels, 100, 100), "not the size of the view");
+    assert_eq!(reading.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Changed);
+    assert_ne!(fields(&reading.state())[4], "0 0 0 0");
+    assert_eq!(reading.act(ask::PREVIOUS, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(reading.act(ask::PREVIOUS, 0.0, 0.0, 0), Outcome::Nothing, "the first page");
+
+    // The pages are counted piece by piece; then the numbers are exact.
+    let mut turns = 0;
+    while reading.act(ask::QUIET, 0.0, 0.0, 0) == Outcome::More {
+        turns += 1;
+        assert!(turns < 10_000, "the counting does not end");
+    }
+    // That they are all counted is worth showing once, and then there is nothing more to do.
+    assert_eq!(reading.act(ask::QUIET, 0.0, 0.0, 0), Outcome::Nothing);
+    assert_eq!(flags(&mut reading) & (flag::WORK | flag::COUNTING), 0);
+    let state = fields(&reading.state());
+    let count: usize = state[9].parse().unwrap();
+    assert!(count > 4 && state[0] == format!("1 / {count}"), "{state:?}");
+
+    // The contents: notes without a heading get a name here.
+    let contents: Vec<Vec<String>> = reading.list(list::CONTENTS).split(RECORD).map(fields).collect();
+    let titles: Vec<&str> = contents.iter().map(|row| row[3].as_str()).collect();
+    assert_eq!(titles, ["Part One", "Part Two", "Notes"]);
+    assert_eq!((contents[0][2].as_str(), contents[1][2].as_str()), ("1", "0"), "where the reader is");
+    assert_eq!(reading.act(ask::CONTENTS, 0.0, 0.0, 1), Outcome::Changed);
+    assert_eq!(fields(&reading.state())[2], "Part Two");
+    assert_eq!(reading.act(ask::BACK, 0.0, 0.0, 0), Outcome::Changed);
+
+    // The slider, a page by its number, and searching.
+    assert_eq!(reading.act(ask::SLIDE, 1.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(fields(&reading.state())[0], format!("{count} / {count}"));
+    assert_eq!(reading.act(ask::PAGE, 0.0, 0.0, 2), Outcome::Changed);
+    assert_eq!(fields(&reading.state())[0], format!("2 / {count}"));
+    assert!(reading.find("remarkable", true));
+    assert_eq!(reading.text(text::SELECTED, 0), "remarkable");
+    assert!(!reading.find("zebra", true));
+    assert_eq!(fields(&reading.state())[5], "\u{201c}zebra\u{201d} not found");
+    assert_eq!(fields(&reading.state())[5], "", "told once");
+
+    // What was found is selected: it becomes a highlight with a note.
+    assert!(reading.find("remarkable", true));
+    assert!(matches!(reading.act(ask::HIGHLIGHT, 0.0, 0.0, 2), Outcome::Mark(_)));
+    let marks: Vec<Vec<String>> = reading.list(list::HIGHLIGHTS).split(RECORD).map(fields).collect();
+    assert_eq!((marks.len(), marks[0][2].as_str(), marks[0][3].as_str()), (1, "2", "remarkable"));
+    let id: u64 = marks[0][0].parse().unwrap();
+    assert!(reading.set_note(id, "Why remarkable?"));
+    assert_eq!(reading.text(text::NOTE, id), "Why remarkable?");
+    // A bookmark on the page, and both written out.
+    assert_eq!(reading.act(ask::BOOKMARK, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(flags(&mut reading) & flag::BOOKMARKED, flag::BOOKMARKED);
+    assert_eq!(reading.list(list::BOOKMARKS).split(RECORD).count(), 1);
+    let file = reading.text(text::NOTES_FILE, 0);
+    assert!(
+        file.starts_with("# A Small Book")
+            && file.contains("Why remarkable?")
+            && file.contains("## Bookmarks")
+    );
+
+    // They are kept: the book opened again has them, at the place given.
+    let place = Locator { chapter: 1, position: Position::default() };
+    let mut again =
+        Reading::open(&folder.join("book.fb2"), "book.fb2", Some(&notes), view(), Some(place), "", false)
+            .unwrap();
+    assert_eq!(fields(&again.state())[2], "Part Two");
+    assert_eq!(again.list(list::HIGHLIGHTS).split(RECORD).count(), 1);
+    assert_eq!(again.act(ask::REMOVE_MARK, 0.0, 0.0, id as i64), Outcome::Changed);
+    assert_eq!(again.list(list::HIGHLIGHTS), "");
+
+    // Another look: the same place, another theme and size.
+    again.set_view(View::parse("720 400 2 2 22 2 2 1 0 0 0 0 1 0 0 0").unwrap());
+    let state = fields(&again.state());
+    assert_eq!(state[2], "Part Two");
+    assert_eq!(
+        state[6].split(' ').next(),
+        Some((0xFF00_0000u32 | Theme::DARK.background.to_pixel()).to_string().as_str())
+    );
+    let mut wide = vec![0u32; 720 * 400];
+    assert!(again.paint(&mut wide, 720, 400));
+
+    // The first page, small, for the list of books.
+    let mut small = vec![0u32; 120 * 180];
+    let told = cover(&folder.join("book.fb2"), "book.fb2", &mut small, 120, 180);
+    assert_eq!(told.as_deref(), Some("A Small Book\u{1f}Ann Author"));
+    assert_eq!(small[0], Theme::LIGHT.background.to_pixel());
+}
+
+#[test]
+fn a_note_is_read_where_its_number_stands() {
+    let folder = book("note");
+    let mut reading =
+        Reading::open(&folder.join("book.fb2"), "book.fb2", None, view(), None, "", false).unwrap();
+    // Somewhere on the first page is the number of the note.
+    let points = (60..200).step_by(4).flat_map(|y| (0..360).step_by(3).map(move |x| (x as f32, y as f32)));
+    let mut points = points.skip_while(|&(x, y)| reading.act(ask::TAP, x, y, 0) != Outcome::Note);
+    assert!(points.next().is_some(), "no note was found by tapping");
+    let size: Vec<u32> = reading.text(text::NOTE_SIZE, 0).split(' ').map(|n| n.parse().unwrap()).collect();
+    assert!(size[0] <= 360 - 44 && size[1] > 10, "{size:?}");
+    let mut paper = vec![0u32; (size[0] * size[1]) as usize];
+    assert!(reading.paint_note(&mut paper, size[0], size[1]));
+    assert_eq!(paper[0], Theme::LIGHT.background.to_pixel());
+    assert_eq!(fields(&reading.state())[2], "Part One", "the reader has not left the page");
+    // From the note, on to its place in the book; and back.
+    assert_eq!(reading.act(ask::TO_NOTE, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(fields(&reading.state())[2], "Notes");
+    assert_eq!(reading.text(text::NOTE_SIZE, 0), "", "the note is put away");
+    assert_eq!(reading.act(ask::BACK, 0.0, 0.0, 0), Outcome::Changed);
+}
+
+#[test]
+fn the_text_is_set_as_the_reader_wants_at_the_same_place() {
+    let folder = book("set");
+    let place = Locator { chapter: 1, position: Position { block: 20, ..Position::default() } };
+    let mut reading =
+        Reading::open(&folder.join("book.fb2"), "book.fb2", None, view(), Some(place), "", false).unwrap();
+    let before = fields(&reading.state());
+    assert!(
+        before[field::LEFT as usize].parse::<usize>().unwrap() >= 1,
+        "pages of the part still to read: {:?}",
+        before[field::LEFT as usize]
+    );
+    // Ragged, unhyphenated, in the reader's own font (there is none: the device's stands in).
+    reading.set_view(View::parse("360 640 1 3 18 0 1 2 0 0 0 0 1 0 0 0").unwrap());
+    let after = fields(&reading.state());
+    assert_eq!((after[2].as_str(), after[4].as_str()), ("Part Two", before[4].as_str()));
+    assert_eq!(reading.act(ask::NEW_FONT, 0.0, 0.0, 0), Outcome::Changed);
+    let mut pixels = vec![0u32; 360 * 640];
+    assert!(reading.paint(&mut pixels, 360, 640));
+    assert_eq!(pixels[0], 0, "the black theme");
+    // A selection says where it begins and ends on the screen, for its handles.
+    assert_eq!(after[field::SELECTION as usize], "");
+    assert!(reading.find("remarkable", true));
+    let ends: Vec<f32> =
+        told(&mut reading, field::SELECTION).split(' ').map(|n| n.parse().unwrap()).collect();
+    assert!(ends.len() == 4 && ends[0] >= 0.0 && ends[2] > ends[0] && ends[3] >= ends[1], "{ends:?}");
+    // It can be drawn out again from its other end.
+    assert_eq!(reading.act(ask::SELECT_FROM, ends[2] - 1.0, ends[3] - 2.0, 0), Outcome::Nothing);
+    assert_eq!(reading.act(ask::SELECT_TO, 2.0, ends[3] - 2.0, 0), Outcome::Changed);
+    assert!(reading.text(text::SELECTED, 0).ends_with("remarkable"));
+}
+
+#[test]
+fn what_is_no_book_is_refused_in_words() {
+    let folder = book("refused");
+    std::fs::write(folder.join("empty.epub"), b"not a book").unwrap();
+    let refused =
+        Reading::open(&folder.join("empty.epub"), "empty.epub", None, view(), None, "", false).unwrap_err();
+    assert_eq!(refused.kind, 0);
+    assert!(refused.words.contains("damaged"), "{}", refused.words);
+    let missing =
+        Reading::open(&folder.join("none.pdf"), "none.pdf", None, view(), None, "", false).unwrap_err();
+    assert!(missing.words.contains("no such file"), "{}", missing.words);
+    let mut pixels = vec![0u32; 4];
+    assert_eq!(cover(&folder.join("empty.epub"), "empty.epub", &mut pixels, 2, 2), None);
+    assert_eq!(cover(&folder.join("book.fb2"), "book.fb2", &mut [], 0, 0), None, "no picture of no size");
+    assert_eq!(Outcome::Mark(7).code(), 4 | (7 << 8));
+}
+
+// ----- Pages that are pictures ---------------------------------------------
+
+/// A book of fixed pages, 600 by 800 points: white paper with a dark
+/// block from a fifth to four fifths of it each way, and twenty lines
+/// of text.
+#[derive(Debug)]
+struct Sheets {
+    metadata: Metadata,
+    toc: Vec<TocEntry>,
+    pages: usize,
+}
+
+impl Sheets {
+    fn new(pages: usize) -> Self {
+        let entry = |page| TocEntry {
+            title: format!("Section {}", page + 1),
+            target: Target { chapter: page, anchor: None },
+            children: Vec::new(),
+        };
+        Self { metadata: Metadata::default(), toc: (0..pages).map(entry).collect(), pages }
+    }
+}
+
+impl BookSource for Sheets {
+    fn metadata(&self) -> &Metadata {
+        &self.metadata
+    }
+    fn toc(&self) -> &[TocEntry] {
+        &self.toc
+    }
+    fn chapter_count(&self) -> usize {
+        self.pages
+    }
+    fn chapter(&self, _: usize) -> cogitata_model::Result<Chapter> {
+        Ok(Chapter::default())
+    }
+    fn chapter_weight(&self, _: usize) -> u64 {
+        1
+    }
+    fn resource(&self, path: &str) -> cogitata_model::Result<Vec<u8>> {
+        Err(BookError::NotFound(path.to_owned()))
+    }
+    fn pages(&self) -> Option<&dyn PageSource> {
+        Some(self)
+    }
+}
+
+impl PageSource for Sheets {
+    fn page_count(&self) -> usize {
+        self.pages
+    }
+    fn page_size(&self, _: usize) -> Option<(f32, f32)> {
+        Some((600.0, 800.0))
+    }
+    fn draw_page(&self, _: usize, width: u32, height: u32) -> Option<Vec<u8>> {
+        let (width, height) = (width as usize, height as usize);
+        let mut rgb = vec![255u8; width * height * 3];
+        for row in height / 5..height * 4 / 5 {
+            let line = &mut rgb[row * width * 3..(row + 1) * width * 3];
+            line[width / 5 * 3..width * 4 / 5 * 3].fill(0);
+        }
+        Some(rgb)
+    }
+    fn page_text(&self, page: usize) -> Vec<PageRun> {
+        let line = |line: usize| {
+            let text = format!("page {} line {line}", page + 1);
+            PageRun {
+                x: 150.0,
+                y: 200.0 + 20.0 * line as f32,
+                width: 8.0 * text.len() as f32,
+                height: 14.0,
+                text,
+                offsets: Vec::new(),
+            }
+        };
+        (0..20).map(line).collect()
+    }
+    fn locator(&self, page: usize) -> Locator {
+        Locator::chapter_start(page)
+    }
+    fn page_at(&self, locator: &Locator) -> usize {
+        locator.chapter
+    }
+}
+
+/// A book of twelve such pages in a view (a line of `wire::line`).
+fn sheets(view: &str) -> Reading {
+    Reading::of(Box::new(Sheets::new(12)), "sheets.pdf", "sheets", None, View::parse(view).unwrap(), None)
+}
+
+/// Paint the view, and say whether a point of it is dark.
+fn dark(reading: &mut Reading, (width, height): (u32, u32), x: u32, y: u32) -> bool {
+    let mut pixels = vec![0x00FF_00FFu32; (width * height) as usize];
+    assert!(reading.paint(&mut pixels, width, height));
+    assert!(!pixels.contains(&0x00FF_00FF), "every point of the view is painted");
+    let pixel = pixels[(y * width + x) as usize];
+    (pixel >> 16 & 0xFF) + (pixel >> 8 & 0xFF) + (pixel & 0xFF) < 3 * 100
+}
+
+/// R2, R6, R9, R10: pages that are pictures are turned, gone to and
+/// marked by the engine's page view (D20), one whole page at a time.
+#[test]
+fn fixed_pages_are_turned_and_gone_to() {
+    let mut reading = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0");
+    assert_eq!(told(&mut reading, field::LABEL), "1 / 12");
+    let now = flags(&mut reading);
+    assert_eq!(
+        now & (flag::FIXED | flag::MOVES | flag::ENLARGED | flag::COUNTING | flag::WORK),
+        flag::FIXED | flag::WORK,
+        "pictures of pages, whole in the view, with a page to draw ahead"
+    );
+    assert_eq!(told(&mut reading, field::LEFT), "", "no pages of a part to count");
+    // The page lies whole in the view, between what the screen keeps: its middle is print.
+    assert!(dark(&mut reading, (360, 640), 180, 300));
+    assert!(!dark(&mut reading, (360, 640), 4, 300), "its margin is paper");
+
+    assert_eq!(reading.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::LABEL), "2 / 12");
+    assert_eq!(told(&mut reading, field::PLACE), "1 0 0 0", "the session has followed");
+    assert_eq!(reading.act(ask::PREVIOUS, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(reading.act(ask::PREVIOUS, 0.0, 0.0, 0), Outcome::Nothing, "the first page");
+    // A page whole in the view is turned, not moved under the finger.
+    assert_eq!(reading.act(ask::MOVE, 0.0, -200.0, 0), Outcome::Nothing);
+
+    // The slider, a page by its number, the contents and "back".
+    assert_eq!(reading.act(ask::SLIDE, 1.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::LABEL), "12 / 12");
+    assert_eq!(told(&mut reading, field::SHARE), "1");
+    assert_eq!(reading.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Nothing, "the last page");
+    assert_eq!(reading.act(ask::PAGE, 0.0, 0.0, 5), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::LABEL), "5 / 12");
+    assert_eq!(reading.act(ask::PAGE, 0.0, 0.0, 99), Outcome::Nothing, "no such page");
+    assert_eq!(reading.act(ask::CONTENTS, 0.0, 0.0, 8), Outcome::Changed);
+    assert_eq!(
+        (told(&mut reading, field::LABEL), told(&mut reading, field::SECTION)),
+        ("9 / 12".into(), "Section 9".into())
+    );
+    let contents: Vec<Vec<String>> = reading.list(list::CONTENTS).split(RECORD).map(fields).collect();
+    assert_eq!((contents.len(), contents[8][1].as_str(), contents[8][2].as_str()), (12, "9", "1"));
+    assert_eq!(reading.act(ask::BACK, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::LABEL), "5 / 12");
+
+    // A bookmark is on the page in view.
+    assert_eq!(reading.act(ask::BOOKMARK, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(flags(&mut reading) & flag::BOOKMARKED, flag::BOOKMARKED);
+    let marks: Vec<Vec<String>> = reading.list(list::BOOKMARKS).split(RECORD).map(fields).collect();
+    assert_eq!((marks.len(), marks[0][1].as_str()), (1, "5"));
+    assert_eq!(reading.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(flags(&mut reading) & flag::BOOKMARKED, 0);
+
+    // A tap meets nothing on a picture of a page, and is no fault.
+    assert_eq!(reading.act(ask::TAP, 180.0, 300.0, 0), Outcome::Nothing);
+}
+
+/// R10, R23, D21: the hand makes the pages larger and moves them; the
+/// core alone knows where they are.
+#[test]
+fn fixed_pages_are_made_larger_moved_and_fitted_again() {
+    let mut reading = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0");
+    assert_eq!(reading.act(ask::PAGE, 0.0, 0.0, 3), Outcome::Changed);
+    // Twice as large, around a point: the page moves under the finger from then on.
+    assert_eq!(reading.act(ask::LARGER, 180.0, 300.0, 2000), Outcome::Changed);
+    assert_eq!(flags(&mut reading) & (flag::ENLARGED | flag::MOVES), flag::ENLARGED | flag::MOVES);
+    assert_eq!(told(&mut reading, field::LABEL), "3 / 12", "the page that was under the finger");
+    assert!(dark(&mut reading, (360, 640), 180, 300), "what was under the finger is there still");
+    assert_eq!(reading.act(ask::MOVE, 0.0, -150.0, 0), Outcome::Changed);
+    assert_eq!(reading.act(ask::MOVE, 1.0e9, 0.0, 0), Outcome::Changed, "to the edge, and no further");
+    assert_eq!(reading.act(ask::MOVE, 1.0e9, 0.0, 0), Outcome::Nothing);
+    // As the reader has them fitted again; that is once.
+    assert_eq!(reading.act(ask::FIT, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(flags(&mut reading) & (flag::ENLARGED | flag::MOVES), 0);
+    assert_eq!(reading.act(ask::FIT, 0.0, 0.0, 0), Outcome::Nothing);
+    // Never smaller than fitted, and nothing is done with what is no number.
+    assert_eq!(reading.act(ask::LARGER, 180.0, 300.0, 500), Outcome::Nothing);
+    assert_eq!(reading.act(ask::LARGER, 180.0, 300.0, 0), Outcome::Nothing);
+    assert_eq!(reading.act(ask::LARGER, f32::NAN, 300.0, 2000), Outcome::Nothing);
+    assert_eq!(reading.act(ask::MOVE, f32::NAN, f32::INFINITY, 0), Outcome::Nothing);
+    assert_eq!(flags(&mut reading) & flag::ENLARGED, 0);
+    // Larger than anything can be drawn is as large as the engine lets a page be.
+    assert_eq!(reading.act(ask::LARGER, 180.0, 300.0, i64::MAX), Outcome::Changed);
+    assert!(dark(&mut reading, (360, 640), 180, 300));
+    assert_eq!(reading.act(ask::FIT, 0.0, 0.0, 0), Outcome::Changed);
+
+    // A book of text has no such pages: the same is asked of it, and nothing comes of it.
+    let folder = book("larger");
+    let mut text =
+        Reading::open(&folder.join("book.fb2"), "book.fb2", None, view(), None, "", false).unwrap();
+    for what in [ask::MOVE, ask::LARGER, ask::FIT, ask::END_SEARCH] {
+        assert_eq!(text.act(what, 10.0, 10.0, 2000), Outcome::Nothing);
+    }
+}
+
+/// R23: a page as wide as the view, with its empty margins cut; a tap
+/// moves down it before it turns it.
+#[test]
+fn fixed_pages_fill_the_width_and_lose_their_margins() {
+    // On its side, a phone: the page is far taller than the view.
+    let mut reading = sheets("640 360 1 0 18 0 1 0 0 0 0 0 0 1 0 1");
+    assert_eq!(flags(&mut reading) & (flag::MOVES | flag::ENLARGED), flag::MOVES);
+    assert_eq!(reading.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::LABEL), "1 / 12", "further down the same page");
+    let mut steps = 1;
+    while told(&mut reading, field::FIRST_PAGE) == "0" {
+        assert_eq!(reading.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Changed);
+        steps += 1;
+        assert!(steps < 20, "the page does not end");
+    }
+    assert!(steps >= 3, "a page of several screens: {steps} steps");
+    assert_eq!(told(&mut reading, field::LABEL), "2 / 12");
+    // Moved under the finger: down the page, and back up.
+    assert_eq!(reading.act(ask::MOVE, 0.0, 120.0, 0), Outcome::Changed);
+
+    // Whole, the page has its margins; trimmed, its print reaches the sides of the view.
+    let mut whole = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0");
+    assert!(!dark(&mut whole, (360, 640), 30, 300));
+    whole.set_view(View::parse("360 640 1 0 18 0 1 0 0 0 0 0 0 1 1 0").unwrap());
+    assert!(dark(&mut whole, (360, 640), 30, 300), "the margins are cut");
+    assert_eq!(told(&mut whole, field::LABEL), "1 / 12");
+    whole.set_view(View::parse("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0").unwrap());
+    assert!(!dark(&mut whole, (360, 640), 30, 300), "and there again");
+
+    // Trimmed from the start, at a place: the same page, cut.
+    let place = Locator { chapter: 6, position: Position::default() };
+    let view = View::parse("360 640 1 2 18 0 1 0 0 0 0 0 0 1 1 0").unwrap();
+    let mut trimmed = Reading::of(Box::new(Sheets::new(12)), "sheets.pdf", "sheets", None, view, Some(place));
+    assert_eq!(told(&mut trimmed, field::LABEL), "7 / 12");
+    // In the dark theme light and dark change places: the print is light.
+    assert!(!dark(&mut trimmed, (360, 640), 180, 300));
+}
+
+/// R12, N3: two pages on a wide screen; what the screen keeps at a side;
+/// and the quiet moments, which end.
+#[test]
+fn fixed_pages_lie_in_pairs_and_are_drawn_ahead() {
+    let mut reading = sheets("1280 800 1 0 18 0 1 0 0 0 0 0 0 1 0 0");
+    assert_eq!(reading.act(ask::PAGE, 0.0, 0.0, 5), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::LABEL), "5\u{2013}6 / 12");
+    assert_eq!(flags(&mut reading) & flag::TWO_PAGES, flag::TWO_PAGES);
+    assert_eq!(reading.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::LABEL), "7\u{2013}8 / 12");
+    // A phone on its side shows one, however wide it is.
+    let mut phone = sheets("800 360 1 0 18 0 1 0 0 0 0 0 0 1 0 0");
+    assert_eq!(told(&mut phone, field::LABEL), "1 / 12");
+
+    // The page that will be wanted next is drawn in a quiet moment, and then there is nothing to do.
+    let mut reading = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 1 0");
+    assert!(dark(&mut reading, (360, 640), 180, 300));
+    let mut turns = 0;
+    loop {
+        match reading.act(ask::QUIET, 0.0, 0.0, 0) {
+            Outcome::Nothing => break,
+            Outcome::More => {}
+            // The margins were settled otherwise: the page is painted anew.
+            Outcome::Changed => assert!(dark(&mut reading, (360, 640), 180, 300)),
+            other => panic!("{other:?}"),
+        }
+        turns += 1;
+        assert!(turns < 100, "the quiet work does not end");
+    }
+    assert!(turns >= 1, "a page was drawn ahead");
+    assert_eq!(reading.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Changed);
+    assert!(dark(&mut reading, (360, 640), 180, 300));
+
+    // What the screen keeps at its left and right (a camera, a phone on its side) stays paper.
+    let mut kept = sheets("360 640 1 0 18 0 1 0 40 30 20 10 0 1 1 0");
+    assert!(dark(&mut kept, (360, 640), 190, 300));
+    assert!(!dark(&mut kept, (360, 640), 20, 300), "left of the pages");
+    assert!(!dark(&mut kept, (360, 640), 350, 300), "right of them");
+    assert!(!dark(&mut kept, (360, 640), 190, 10), "above them");
+    assert!(!dark(&mut kept, (360, 640), 190, 630), "where the number of the page stands");
+}
+
+/// R11: words are looked for on the pages themselves.
+#[test]
+fn words_are_found_on_fixed_pages() {
+    let mut reading = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0");
+    assert!(reading.find("page 4 line 7", true));
+    assert_eq!(told(&mut reading, field::LABEL), "4 / 12");
+    assert_eq!(told(&mut reading, field::NOTICE), "", "nothing to tell when it is found");
+    // The same words again: the next place, on the next page that has them.
+    assert!(reading.find("line 7", true));
+    assert_eq!(told(&mut reading, field::LABEL), "4 / 12");
+    assert!(reading.find("line 7", true));
+    assert_eq!(told(&mut reading, field::LABEL), "5 / 12");
+    assert!(reading.find("line 7", false));
+    assert_eq!(told(&mut reading, field::LABEL), "4 / 12");
+    // What is found is marked on the page until the search is over.
+    assert!(dark(&mut reading, (360, 640), 180, 300));
+    assert_eq!(reading.act(ask::END_SEARCH, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(reading.act(ask::END_SEARCH, 0.0, 0.0, 0), Outcome::Nothing);
+    // Words that are nowhere: said once, and the reader stays.
+    assert!(!reading.find("zebra", true));
+    assert_eq!(told(&mut reading, field::NOTICE), "\u{201c}zebra\u{201d} not found");
+    assert_eq!(told(&mut reading, field::NOTICE), "");
+    assert_eq!(told(&mut reading, field::LABEL), "4 / 12");
+    assert!(!reading.find("  ", true), "nothing to look for");
+    assert_eq!(told(&mut reading, field::NOTICE), "");
+}

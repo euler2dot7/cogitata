@@ -1,0 +1,268 @@
+// Written by the core (android/core/src/wire.rs). Do not change it here: change wire.rs, then
+//   cd android/core && COGITATA_WRITE_WIRE=1 cargo test wire
+package it.golovchenko.cogitata;
+
+/** What the app and its core share: the numbers they call things by. */
+final class Wire {
+    private Wire() {}
+
+    /** Between the fields of a record, and between records. */
+    static final String FIELD = "\u001f";
+    static final String RECORD = "\u001e";
+
+    /** What is asked of a book and what comes of it. `Core` has these as its own. */
+    static class Numbers {
+        Numbers() {}
+
+        // What the app can ask of a book, by the number it sends.
+        /** On by a page, or by what the screen shows of a strip of pages. */
+        static final int NEXT = 1;
+        static final int PREVIOUS = 2;
+        static final int TAP = 3;
+        /** Back from where a link led. */
+        static final int BACK = 4;
+        /** To a share of the book: `x` is 0 to 1. */
+        static final int SLIDE = 5;
+        /** To an entry of the contents: `id` is its number, depth first. */
+        static final int CONTENTS = 6;
+        static final int BOOKMARK = 7;
+        /** To a bookmark or a highlight. */
+        static final int TO_MARK = 8;
+        static final int REMOVE_MARK = 9;
+        /** Use a quiet moment: count the pages of one more chapter, or draw the fixed page that will be wanted next. */
+        static final int QUIET = 10;
+        /** To a page by its number, from 1: `id`. */
+        static final int PAGE = 11;
+        static final int SELECT_WORD = 12;
+        static final int SELECT_TO = 13;
+        static final int DESELECT = 14;
+        /** Highlight the selection: `id` is the colour, 0 to 3. */
+        static final int HIGHLIGHT = 15;
+        /** Another colour for a highlight: `x` is the colour. */
+        static final int RECOLOUR = 16;
+        /** To the place in the book of the note that is shown. */
+        static final int TO_NOTE = 17;
+        /** The reader's own font files have changed. */
+        static final int NEW_FONT = 18;
+        /** Start a selection at a point: it is drawn out from there. */
+        static final int SELECT_FROM = 19;
+        /** Move fixed pages under the finger, by `x` and `y` pixels. */
+        static final int MOVE = 20;
+        /** Fixed pages larger (or smaller) by the factor `id` in thousandths, around the point `x`, `y`. */
+        static final int LARGER = 21;
+        /** Fixed pages as the reader has them fitted, after they were made larger. */
+        static final int FIT = 22;
+        /** The search is over: what it found is no longer marked. */
+        static final int END_SEARCH = 23;
+
+        // What came of it: the lowest byte of the answer.
+        /** Nothing to show for it. */
+        static final int NOTHING = 0;
+        /** The page looks different: paint it. */
+        static final int CHANGED = 1;
+        /** A link leads out of the book: the address can be asked for. */
+        static final int OUTSIDE = 2;
+        /** There is more to do in a quiet moment: ask again. */
+        static final int MORE = 3;
+        /** A highlight is at the point: its number is above the lowest byte. */
+        static final int MARK = 4;
+        /** A note of the book is ready to be shown where the reader is. */
+        static final int NOTE = 5;
+
+        // Which list is asked for.
+        static final int LIST_CONTENTS = 0;
+        static final int LIST_BOOKMARKS = 1;
+        static final int LIST_HIGHLIGHTS = 2;
+
+        // Which text is asked for.
+        static final int TEXT_SELECTED = 0;
+        /** Where the link tapped last leads, outside the book. */
+        static final int TEXT_ADDRESS = 1;
+        /** The highlights, notes and bookmarks as a document. */
+        static final int TEXT_NOTES_FILE = 2;
+        /** The note written on a highlight. */
+        static final int TEXT_NOTE = 3;
+        /** The width and height of the note that is shown, in pixels. */
+        static final int TEXT_NOTE_SIZE = 4;
+
+        // Why a book was not opened: the digit before the words.
+        static final int REFUSED_UNREADABLE = 0;
+        static final int REFUSED_WANTS_PASSWORD = 1;
+        static final int REFUSED_WRONG_PASSWORD = 2;
+    }
+
+    /** The texts of the interface, by number. `T` has these as its own. */
+    static class Texts {
+        Texts() {}
+
+        static final int OPEN_A_BOOK = 0;
+        static final int RECENTLY_READ = 1;
+        static final int NO_RECENT_BOOKS = 2;
+        static final int CONTENTS = 3;
+        static final int BOOKMARKS = 4;
+        static final int HIGHLIGHTS = 5;
+        static final int NO_CONTENTS = 6;
+        static final int NO_BOOKMARKS = 7;
+        static final int NO_HIGHLIGHTS = 8;
+        static final int SEARCH = 9;
+        static final int APPEARANCE = 10;
+        static final int THEME = 11;
+        static final int LIGHT = 12;
+        static final int SEPIA = 13;
+        static final int DARK = 14;
+        static final int TEXT_SIZE = 15;
+        static final int FONT = 16;
+        static final int SERIF = 17;
+        static final int SANS = 18;
+        static final int LINE_SPACING = 19;
+        static final int MARGINS = 20;
+        static final int NARROW = 21;
+        static final int MEDIUM = 22;
+        static final int WIDE = 23;
+        static final int BACK = 24;
+        static final int GO_TO_PAGE = 25;
+        static final int BOOKMARK_THIS_PAGE = 26;
+        static final int REMOVE_BOOKMARK = 27;
+        static final int COPY = 28;
+        static final int HIGHLIGHT = 29;
+        static final int WRITE_NOTE = 30;
+        static final int EDIT_NOTE = 31;
+        static final int REMOVE_HIGHLIGHT = 32;
+        static final int SEARCH_FOR_THIS = 33;
+        static final int EXPORT_NOTES = 34;
+        static final int NOTHING_TO_EXPORT = 35;
+        static final int WRONG_PASSWORD = 36;
+        static final int MISSING = 37;
+        static final int REMOVE_FROM_LIST = 38;
+        static final int BLACK = 39;
+        static final int AUTO = 40;
+        static final int FONT_OWN = 41;
+        static final int ALIGNMENT = 42;
+        static final int JUSTIFIED = 43;
+        static final int LEFT = 44;
+        static final int HYPHENATION = 45;
+        static final int ON = 46;
+        static final int OFF = 47;
+        static final int TAPS = 48;
+        static final int ROTATION = 49;
+        static final int LOCKED = 50;
+        static final int FIT = 51;
+        static final int FIT_PAGE = 52;
+        static final int FIT_WIDTH = 53;
+        static final int WHOLE = 54;
+        static final int TRIMMED = 55;
+        static final int SHOW_AS = 56;
+        static final int PAGES = 57;
+        static final int TEXT = 58;
+        static final int ADD_A_FOLDER = 59;
+        static final int SORT_BY_NAME = 60;
+        static final int SHARE = 61;
+        static final int BRIGHTNESS = 62;
+        static final int OTHER_APPS = 63;
+        static final int BOOKS = 64;
+        static final int COUNT = 65;
+    }
+
+    static final class Field {
+        private Field() {}
+
+        // The fields of the record that says where the reader is, in order.
+        /** The pages in view and how many there are: "12 / 340". */
+        static final int LABEL = 0;
+        /** How far into the book that is, 0 to 1. */
+        static final int SHARE = 1;
+        /** The part of the book the page is in. */
+        static final int SECTION = 2;
+        /** Yes and no, a bit each. */
+        static final int FLAGS = 3;
+        /** The place in the text, to come back to: four numbers. */
+        static final int PLACE = 4;
+        /** Something to tell the reader once. */
+        static final int NOTICE = 5;
+        /** The theme's paper, ink, muted, link and selection colours. */
+        static final int COLOURS = 6;
+        static final int TITLE = 7;
+        static final int AUTHOR = 8;
+        /** Pages in the book. */
+        static final int PAGES = 9;
+        /** The first page in view, from 0. */
+        static final int FIRST_PAGE = 10;
+        /** Pages of the part still to read, this one counted; empty where that is not known. */
+        static final int LEFT = 11;
+        /** Where the selection begins and ends on the screen: "x y x y", -1 for an end that is not in view; empty without a selection. */
+        static final int SELECTION = 12;
+        static final int COUNT = 13;
+    }
+
+    static final class Flag {
+        private Flag() {}
+
+        // The bits of the flags.
+        static final int CAN_GO_BACK = 1;
+        static final int BOOKMARKED = 2;
+        /** The pages are pictures (a PDF, a scan), not text laid out. */
+        static final int FIXED = 4;
+        /** The pages of the book are still being counted. */
+        static final int COUNTING = 8;
+        static final int SELECTING = 16;
+        static final int TWO_PAGES = 32;
+        static final int HAS_CONTENTS = 64;
+        /** Fixed pages are larger than the reader has them fitted. */
+        static final int ENLARGED = 128;
+        /** Fixed pages lie on a strip that moves under the finger. */
+        static final int MOVES = 256;
+        /** There is something to do in a quiet moment. */
+        static final int WORK = 512;
+    }
+
+    static final class Line {
+        private Line() {}
+
+        // The numbers of the line that says how large the view is and how the reader wants the page, in order.
+        /** In pixels. */
+        static final int WIDTH = 0;
+        static final int HEIGHT = 1;
+        /** Pixels to a density-independent pixel. */
+        static final int DENSITY = 2;
+        /** 0 light, 1 sepia, 2 dark, 3 black. */
+        static final int THEME = 3;
+        /** Text size in density-independent pixels. */
+        static final int SIZE = 4;
+        static final int SPACING = 5;
+        static final int MARGINS = 6;
+        /** 0 with serifs, 1 without, 2 the reader's own font files. */
+        static final int TYPEFACE = 7;
+        /** What the screen keeps for itself at each side, in pixels. */
+        static final int LEFT = 8;
+        static final int TOP = 9;
+        static final int RIGHT = 10;
+        static final int BOTTOM = 11;
+        /** 1: the right edge of the text is left uneven. */
+        static final int RAGGED = 12;
+        /** 1: words are broken at the ends of lines. */
+        static final int HYPHENS = 13;
+        /** 1: fixed pages are shown without their empty margins. */
+        static final int TRIM = 14;
+        /** 1: a fixed page is as wide as the view, not whole in it. */
+        static final int FIT_WIDTH = 15;
+        static final int COUNT = 16;
+    }
+
+    /** The formats of books: what each is called, and which endings of a file's name say it. */
+    static final class Format {
+        private Format() {}
+
+        static final int EPUB = 0;
+        static final int FB2 = 1;
+        static final int PDF = 2;
+        static final int DJVU = 3;
+        static final String[] NAMES = {"EPUB", "FB2", "PDF", "DjVu"};
+        /** Its pages are pictures, shown as printed. */
+        static final boolean[] FIXED = {false, false, true, true};
+        /** It can be read as text laid out anew instead. */
+        static final boolean[] AS_TEXT = {false, false, true, false};
+        /** The endings of files that are books, and the format each says. */
+        static final String[] ENDINGS = {".fb2", ".fb2.zip", ".fbz", ".djvu", ".djv", ".pdf", ".epub"};
+        static final int[] OF_ENDING = {1, 1, 1, 3, 3, 2, 0};
+    }
+}

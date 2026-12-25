@@ -1,0 +1,213 @@
+//! The fixed pages of a book (a PDF, a scan) in the view.
+//!
+//! How such pages are arranged, fitted and trimmed, which drawn pages are
+//! kept, and how the session follows them is the engine's (`PageView`,
+//! `Paged`): the same as in the window. Here is only what a phone adds -
+//! the part of the screen the pages have, and what a hand does to them.
+
+use cogitata_engine::{Ahead, PageView, Paged, Session, Zoom};
+use cogitata_model::PageSource;
+use cogitata_render::{Canvas, Theme};
+
+use crate::view::View;
+
+#[derive(Debug)]
+pub struct Pages {
+    paged: Paged,
+    /// The part of the view the pages have: left, top, width, height.
+    area: (u32, u32, u32, u32),
+    density: f32,
+    /// How the reader has the pages fitted: what they return to after
+    /// they were made larger.
+    fit: Zoom,
+}
+
+impl Pages {
+    /// The pages of the session's book, at the place the session is at;
+    /// `None` for a book of text.
+    pub fn of(session: &Session, view: &View) -> Option<Self> {
+        let source = session.book().pages()?;
+        let area = view.page_area();
+        // First the place, then the margins: they are measured on the
+        // page in view.
+        let whole = cogitata_engine::Arrangement { trim: false, ..view.arrangement() };
+        let mut pages = PageView::new(source, whole, (area.2, area.3), view.density);
+        pages.go_to_page(source.page_at(&session.locator()));
+        if view.trim {
+            let _ = pages.set_trim(true, source);
+        }
+        let mut paged = Paged::new(pages);
+        paged.follow(session);
+        Some(Self { paged, area, density: view.density, fit: view.fit() })
+    }
+
+    /// The view has another size, or the reader chose another look.
+    pub fn set_view(&mut self, session: &Session, view: &View) {
+        let Some(source) = session.book().pages() else { return };
+        let area = view.page_area();
+        let pages = &mut self.paged.view;
+        if (area.2, area.3) != (self.area.2, self.area.3) {
+            pages.resize(area.2, area.3);
+        }
+        self.area = area;
+        if view.density != self.density {
+            self.density = view.density;
+            pages.set_scale(view.density);
+        }
+        let wanted = view.arrangement();
+        if wanted.mode != pages.arrangement().mode {
+            pages.set_mode(wanted.mode);
+        }
+        if view.fit() != self.fit {
+            self.fit = view.fit();
+            pages.set_zoom(self.fit);
+        }
+        if wanted.trim != pages.arrangement().trim {
+            let _ = pages.set_trim(wanted.trim, source);
+        }
+    }
+
+    /// Paint the pages into their part of the view, with what marks
+    /// their text; the rest of the view is the theme's paper.
+    pub fn paint(&mut self, canvas: &mut Canvas<'_>, session: &Session, theme: &Theme) {
+        let Some(source) = session.book().pages() else { return };
+        let (left, top, width, height) = self.area;
+        let marks = self.paged.highlights(session.annotations(), source, theme);
+        let marks: Vec<_> = marks.into_iter().map(|(_, stretch, colour)| (stretch, colour)).collect();
+        if left == 0 && width == canvas.width() {
+            // The usual case: the pages have whole rows of the view, and
+            // are painted straight into them.
+            let (across, down) = (canvas.width(), canvas.height());
+            canvas.fill_rect(0, 0, across, top, theme.background);
+            let below = top + height;
+            canvas.fill_rect(0, below as i32, across, down.saturating_sub(below), theme.background);
+            let mut rows = canvas.rows(top, height);
+            self.paged.view.paint(&mut rows, source, theme);
+            self.paged.paint_marks(&mut rows, source, theme, &marks);
+        } else {
+            // The screen keeps something at a side (a camera, on a phone
+            // on its side): painted apart, and put in its place.
+            canvas.clear(theme.background);
+            let mut part = vec![0u32; width as usize * height as usize];
+            if let Some(mut inner) = Canvas::new(&mut part, width, height) {
+                self.paged.view.paint(&mut inner, source, theme);
+                self.paged.paint_marks(&mut inner, source, theme, &marks);
+            }
+            canvas.blit(&part, width, left as i32, top as i32);
+        }
+    }
+
+    /// The pages go to where the session has gone.
+    pub fn follow(&mut self, session: &Session) {
+        self.paged.follow(session);
+    }
+
+    /// On by what the view shows - a page, or most of a screen of a
+    /// strip of pages - or back. `false` at an end of the book.
+    pub fn step(&mut self, session: &mut Session, forward: bool) -> bool {
+        let moved = self.paged.view.step(forward, true);
+        self.paged.lead(session);
+        moved
+    }
+
+    /// Move the pages with the finger, by pixels. Pages shown one whole
+    /// page at a time do not move up and down: they are turned.
+    pub fn move_by(&mut self, session: &mut Session, x: f32, y: f32) -> bool {
+        if !(x.is_finite() && y.is_finite()) {
+            return false;
+        }
+        let moved = self.paged.view.scroll_by(-x, -y);
+        self.paged.lead(session);
+        moved
+    }
+
+    /// Make the pages larger or smaller by a factor, around a point of
+    /// the view, which stays under the finger. They are never smaller
+    /// than the reader has them fitted.
+    pub fn larger(&mut self, session: &mut Session, factor: f32, x: f32, y: f32) -> bool {
+        if !(factor.is_finite() && factor > 0.0 && x.is_finite() && y.is_finite()) {
+            return false;
+        }
+        let (x, y) = (x - self.area.0 as f32, y - self.area.1 as f32);
+        let pages = &mut self.paged.view;
+        let before = (pages.arrangement().zoom, pages.zoom_factor());
+        let held = pages.frame_at(x, y).map(|frame| (frame.page, frame.to_page(x, y)));
+        pages.set_zoom(self.fit);
+        let least = pages.zoom_factor();
+        let wanted = before.1 * factor;
+        if wanted > least * 1.02 {
+            pages.zoom_by(wanted / least);
+        }
+        // The point of the page that was under the finger is put there again.
+        let frame =
+            held.and_then(|(page, at)| Some((pages.visible().into_iter().find(|f| f.page == page)?, at)));
+        if let Some((frame, (across, down))) = frame {
+            let now = (frame.origin.0 + across * frame.scale, frame.origin.1 + down * frame.scale);
+            pages.scroll_by(now.0 - x, now.1 - y);
+        }
+        let changed = (pages.arrangement().zoom, pages.zoom_factor()) != before;
+        self.paged.lead(session);
+        changed
+    }
+
+    /// The pages as the reader has them fitted, after they were made
+    /// larger. `false` if they were so already.
+    pub fn fit(&mut self, session: &mut Session) -> bool {
+        if self.paged.view.arrangement().zoom == self.fit {
+            return false;
+        }
+        self.paged.view.set_zoom(self.fit);
+        self.paged.lead(session);
+        true
+    }
+
+    /// Whether the pages are larger than the reader has them fitted.
+    pub fn enlarged(&self) -> bool {
+        self.paged.view.arrangement().zoom != self.fit
+    }
+
+    /// Whether the pages lie on a strip that moves under the finger. One
+    /// whole page at a time does not: it is turned.
+    pub fn moves(&self) -> bool {
+        self.paged.view.arrangement().zoom != Zoom::FitPage
+    }
+
+    /// The first and the last page with any part in view, from 0.
+    pub fn in_view(&self) -> (usize, usize) {
+        self.paged.view.pages_in_view()
+    }
+
+    pub fn count(&self) -> usize {
+        self.paged.view.page_count()
+    }
+
+    /// Look for words on the pages, on from where the reader is or back:
+    /// the same words again go to the next place they stand. What to tell
+    /// the reader if they are nowhere; `None` if they were found.
+    pub fn find(&mut self, session: &mut Session, words: &str, forward: bool) -> Option<String> {
+        let said = {
+            let source = session.book().pages()?;
+            if self.paged.query() == Some(words.trim()) {
+                self.paged.search_next(source, forward)
+            } else {
+                self.paged.search(source, words)
+            }
+        };
+        let found = self.paged.current_hit().is_some();
+        self.paged.lead(session);
+        (!found).then_some(said)
+    }
+
+    /// The search is over. `true` if something was marked for it.
+    pub fn end_search(&mut self) -> bool {
+        let searching = self.paged.searching();
+        self.paged.end_search();
+        searching
+    }
+
+    /// Use a quiet moment: settle how the pages are trimmed, or draw the
+    /// page that will be wanted next.
+    pub fn work_ahead(&mut self, source: &dyn PageSource, theme: &Theme) -> Ahead {
+        self.paged.work_ahead(source, theme)
+    }
+}

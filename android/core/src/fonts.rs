@@ -7,9 +7,17 @@
 
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::OnceLock;
 
 use ab_glyph::Font;
-use cogitata_fonts::{FontFile, FontLocator, FontQuery, FontSource};
+use cogitata_fonts::{
+    Family, FontBackend, FontFile, FontLocator, FontNames, FontQuery, FontSet, FontSource, Recast,
+};
+
+/// A font file of the reader's own is not read if it is larger than
+/// this: no typeface for reading is.
+const OWN_FONT_MOST: u64 = 64 << 20;
 
 /// Font files larger than this are not read just to see whether they
 /// have a character: they are those of Chinese, Japanese and Korean, and
@@ -29,6 +37,80 @@ const MONO: [&str; 2] = ["DroidSansMono", "CutiveMono"];
 
 /// The family name that the reader's own font files answer to.
 pub const OWN_FAMILY: &str = "own";
+
+/// A font file of the reader's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OwnFace {
+    bold: bool,
+    italic: bool,
+    file: PathBuf,
+}
+
+/// The weight and the slant that a font file's name says it has: "bold"
+/// in it, and "italic" or "oblique". Everything else is the regular face.
+pub fn face_of(name: &str) -> (bool, bool) {
+    let name = name.to_lowercase();
+    (name.contains("bold"), name.contains("italic") || name.contains("oblique"))
+}
+
+/// The files of a folder that are fonts, in the order of their names,
+/// each as the face its name says. A file that is no font is left out:
+/// text set in it would be no text at all. A single font is the regular
+/// face whatever it is called.
+fn own_faces(folder: &Path) -> Vec<OwnFace> {
+    let listed = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut files: Vec<PathBuf> = listed.map(|entry| entry.path()).filter(|file| is_font(file)).collect();
+    files.sort();
+    let mut faces: Vec<OwnFace> = files
+        .into_iter()
+        .map(|file| {
+            let name = file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            let (bold, italic) = face_of(&name);
+            OwnFace { bold, italic, file }
+        })
+        .collect();
+    if let [only] = &mut faces[..] {
+        (only.bold, only.italic) = (false, false);
+    }
+    faces
+}
+
+/// Whether a file can be read as a font with outlines to draw.
+fn is_font(file: &Path) -> bool {
+    let small = std::fs::metadata(file).is_ok_and(|about| about.is_file() && about.len() <= OWN_FONT_MOST);
+    small
+        && std::fs::read(file)
+            .ok()
+            .and_then(|data| ab_glyph::FontVec::try_from_vec(data).ok())
+            .is_some_and(|font| font.units_per_em().is_some_and(|units| units > 0.0))
+}
+
+/// Where the reader's own font files are kept, once the app has said.
+static OWN_FONTS: OnceLock<PathBuf> = OnceLock::new();
+
+/// Say where the reader's own font files are kept.
+pub fn keep_fonts_in(folder: &Path) {
+    let _ = OWN_FONTS.set(folder.to_owned());
+}
+
+/// The fonts as a typeface has them (0 with serifs, 1 without, 2 the
+/// reader's own): the device's serif, its sans serif in the serif's
+/// place, or the reader's own files there (made when first asked for;
+/// the device's stand in for what they lack).
+pub fn dress(
+    fonts: &Rc<dyn FontBackend>,
+    own: &mut Option<Rc<dyn FontBackend>>,
+    typeface: usize,
+) -> Rc<dyn FontBackend> {
+    match (typeface, OWN_FONTS.get()) {
+        (0, _) | (2, None) => Rc::clone(fonts),
+        (2, Some(folder)) => Rc::clone(own.get_or_insert_with(|| {
+            let names = FontNames { serif: OWN_FAMILY.into(), ..FontNames::default() };
+            Rc::new(FontSet::new(DeviceFonts::system().with_own(folder), names))
+        })),
+        _ => Rc::new(Recast::new(Rc::clone(fonts), Family::Serif, Family::Sans)),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -53,9 +135,9 @@ struct Fallback {
 pub struct DeviceFonts {
     folder: PathBuf,
     list: PathBuf,
-    /// A folder with font files of the reader's own: "Regular", "Bold",
-    /// "Italic", "BoldItalic", as many of them as there are.
-    own: Option<PathBuf>,
+    /// The font files of the reader's own: those that are fonts, each
+    /// with the face its name says it is.
+    own: Vec<OwnFace>,
     /// Read from the list when a character is first missing.
     fallbacks: OnceCell<Vec<Fallback>>,
 }
@@ -67,27 +149,25 @@ impl DeviceFonts {
     }
 
     pub fn in_folder(folder: impl Into<PathBuf>, list: impl Into<PathBuf>) -> Self {
-        Self { folder: folder.into(), list: list.into(), own: None, fallbacks: OnceCell::new() }
+        Self { folder: folder.into(), list: list.into(), own: Vec::new(), fallbacks: OnceCell::new() }
     }
 
-    /// With the reader's own font files, which answer to the family
-    /// [`OWN_FAMILY`].
-    pub fn with_own(mut self, folder: impl Into<PathBuf>) -> Self {
-        self.own = Some(folder.into());
+    /// With the reader's own font files - whatever is in `folder` and is
+    /// a font - which answer to the family [`OWN_FAMILY`].
+    pub fn with_own(mut self, folder: impl AsRef<Path>) -> Self {
+        self.own = own_faces(folder.as_ref());
         self
     }
 
     /// The reader's own font in a weight and a slant; its regular face
-    /// where it has no such one.
+    /// where it has no such one, and any face where it has no regular.
     fn own(&self, bold: bool, italic: bool) -> Option<PathBuf> {
-        let folder = self.own.as_ref()?;
-        let wanted = match (bold, italic) {
-            (false, false) => "Regular",
-            (true, false) => "Bold",
-            (false, true) => "Italic",
-            (true, true) => "BoldItalic",
-        };
-        [wanted, "Regular"].iter().map(|face| folder.join(face)).find(|file| file.is_file())
+        let face =
+            |bold: bool, italic: bool| self.own.iter().find(|own| (own.bold, own.italic) == (bold, italic));
+        face(bold, italic)
+            .or_else(|| face(false, false))
+            .or_else(|| self.own.first())
+            .map(|own| own.file.clone())
     }
 
     fn has(&self, file: &str) -> bool {
@@ -309,13 +389,7 @@ mod tests {
             "no such face: the regular"
         );
         assert_eq!(file_of(&fonts, "serif", false, false), "Roboto-Regular.ttf", "no serif at all: the sans");
-        // The reader's own files come first for their family, a face that
-        // is missing is the regular one, and without any it is the serif.
-        let own = folder("own", &["Regular", "Italic"]);
-        let fonts = DeviceFonts::in_folder(&new, new.join("fonts.xml")).with_own(&own);
-        assert_eq!(file_of(&fonts, OWN_FAMILY, false, true), "Italic");
-        assert_eq!(file_of(&fonts, OWN_FAMILY, true, false), "Regular");
-        assert_eq!(file_of(&fonts, "serif", false, false), "NotoSerif-Regular.ttf");
+        // Without files of the reader's own, their family is the serif.
         let none = DeviceFonts::in_folder(&new, new.join("fonts.xml")).with_own(new.join("no-such-folder"));
         assert_eq!(file_of(&none, OWN_FAMILY, true, false), "NotoSerif-Bold.ttf");
         // No fonts: nothing, and no fault.
@@ -324,6 +398,52 @@ mod tests {
             file_of(&DeviceFonts::in_folder(&none, none.join("fonts.xml")), "serif", false, false),
             ""
         );
+    }
+
+    /// R25: the reader's own font files, and what is done with a file that is none.
+    #[test]
+    fn the_readers_own_files_are_faces_by_their_names_if_they_are_fonts() {
+        assert_eq!(face_of("Literata-Regular.ttf"), (false, false));
+        assert_eq!(face_of("LITERATA-BOLD.TTF"), (true, false));
+        assert_eq!(face_of("Literata Italic.otf"), (false, true));
+        assert_eq!(face_of("Mono-ExtendedBoldOblique.ttf"), (true, true));
+        assert_eq!(face_of(""), (false, false));
+
+        // Real fonts, from the desktop's own typeface.
+        let real = |face: &str| {
+            let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/bundled-fonts/fonts");
+            std::fs::read(fonts.join(format!("NotoSerif-{face}.ttf"))).unwrap()
+        };
+        let device = folder("own-device", &["NotoSerif-Regular.ttf", "NotoSerif-Bold.ttf"]);
+        let with = |own: &Path| DeviceFonts::in_folder(&device, device.join("fonts.xml")).with_own(own);
+
+        // A family of files: each is the face its name says, and a face that is missing is the regular.
+        let own = folder("own-family", &[]);
+        std::fs::write(own.join("Mine-Regular.ttf"), real("Regular")).unwrap();
+        std::fs::write(own.join("Mine-Italic.ttf"), real("Italic")).unwrap();
+        let fonts = with(&own);
+        assert_eq!(file_of(&fonts, OWN_FAMILY, false, true), "Mine-Italic.ttf");
+        assert_eq!(file_of(&fonts, OWN_FAMILY, true, false), "Mine-Regular.ttf");
+        assert_eq!(
+            file_of(&fonts, "serif", false, false),
+            "NotoSerif-Regular.ttf",
+            "other families are the device's"
+        );
+
+        // One file is the regular face, whatever it is called.
+        let one = folder("own-one", &[]);
+        std::fs::write(one.join("Fancy-BoldItalic.ttf"), real("BoldItalic")).unwrap();
+        assert_eq!(file_of(&with(&one), OWN_FAMILY, false, false), "Fancy-BoldItalic.ttf");
+
+        // A file that is no font is not used: the text would be gone. The device's serif stands in.
+        let junk = folder("own-junk", &["Notes.ttf"]);
+        assert_eq!(file_of(&with(&junk), OWN_FAMILY, false, false), "NotoSerif-Regular.ttf");
+        std::fs::write(junk.join("Empty.ttf"), b"").unwrap();
+        std::fs::create_dir(junk.join("Folder.ttf")).unwrap();
+        assert_eq!(file_of(&with(&junk), OWN_FAMILY, true, false), "NotoSerif-Bold.ttf");
+        // Beside a font, it is passed over.
+        std::fs::write(junk.join("Zed-Bold.ttf"), real("Bold")).unwrap();
+        assert_eq!(file_of(&with(&junk), OWN_FAMILY, false, false), "Zed-Bold.ttf");
     }
 
     #[test]
