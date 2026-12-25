@@ -55,11 +55,29 @@ const FOR_A_BOOK: [&str; 12] =
     ["open", "close", "view", "paint", "state", "act", "list", "note", "find", "paintNote", "error", "cover"];
 /// Classes that show and take touch, and what each may not name: they
 /// are told what to show, and say what the hand did.
-const VIEWS: [(&str, &[&str]); 4] = [
-    ("PageView", &["Desk", "Core", "Library", "Shelf", "Parts"]),
-    ("Ui", &["Desk", "Core", "Library", "Shelf", "Parts", "State"]),
-    ("LookSheet", &["Desk", "Core", "Parts"]),
-    ("Lists", &["Shelf", "Library", "Parts"]),
+const VIEWS: [(&str, &[&str]); 16] = [
+    ("PageView", &["Desk", "OpenBook", "Core", "Library", "Shelf", "Parts", "Stage"]),
+    ("Ui", &["Desk", "OpenBook", "Core", "Library", "Shelf", "Parts", "State", "Stage"]),
+    ("LookSheet", &["Desk", "OpenBook", "Core", "Parts", "Stage"]),
+    ("Lists", &["Desk", "Shelf", "Library", "Parts", "Stage"]),
+    // They ask one thing and say what was typed: they know no book and no screen.
+    (
+        "Dialogs",
+        &["Desk", "OpenBook", "Core", "Library", "Shelf", "Parts", "State", "Stage", "ReaderActivity"],
+    ),
+    // The parts of the reading screen (D23) reach it, and the open book, through `Stage` alone.
+    ("Bars", &["Desk", "Library", "Shelf", "Parts", "ReaderActivity"]),
+    ("SearchBar", &["Desk", "Library", "Shelf", "Parts", "ReaderActivity"]),
+    ("Tools", &["Desk", "Library", "Shelf", "Parts", "ReaderActivity"]),
+    ("NoteSheet", &["Desk", "Library", "Shelf", "Parts", "ReaderActivity"]),
+    ("Sheets", &["Desk", "Library", "Shelf", "Parts", "ReaderActivity"]),
+    ("Notice", &["Desk", "OpenBook", "Core", "Library", "Shelf", "Parts", "ReaderActivity"]),
+    ("Ambient", &["Desk", "OpenBook", "Core", "Library", "Shelf", "Parts", "ReaderActivity"]),
+    ("OwnFonts", &["Desk", "Library", "Shelf", "Parts", "ReaderActivity"]),
+    ("NotesFile", &["Desk", "Library", "Shelf", "Parts", "ReaderActivity"]),
+    // The screens are handed the open book as what it is for (D22), never as the desk it lies on.
+    ("ReaderActivity", &["Desk"]),
+    ("LibraryActivity", &["Desk", "OpenBook"]),
 ];
 
 fn core() -> PathBuf {

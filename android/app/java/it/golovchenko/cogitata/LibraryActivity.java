@@ -43,7 +43,7 @@ public final class LibraryActivity extends Activity {
     private static final int MANY = 8;
 
     private Library shelf;
-    private Desk desk;
+    private Portraits portraits;
     private Ui.Palette p;
     /** All the books, and those of them that are listed now. */
     private List<Shelf.Book> all = new ArrayList<>();
@@ -61,7 +61,7 @@ public final class LibraryActivity extends Activity {
         super.onCreate(saved);
         T.load(this);
         shelf = Parts.library(this);
-        desk = Parts.desk(this);
+        portraits = Parts.portraits(this);
         p = Ui.Palette.of(this);
 
         FrameLayout root = new FrameLayout(this);
@@ -179,7 +179,7 @@ public final class LibraryActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        desk.quit();
+        portraits.quit();
     }
 
     /** Look through the reader's folders for books not listed yet, away from the screen's thread. */
@@ -272,7 +272,7 @@ public final class LibraryActivity extends Activity {
         }
         if (asked.add(book.id)) {
             int width = Ui.dp(this, 96);
-            desk.portrait(book, file, width, width * 3 / 2, told -> {
+            portraits.portrait(book, file, width, width * 3 / 2, told -> {
                 String[] names = told.split(Core.FIELD, -1);
                 if (names.length == 2 && book.title.isEmpty()) {
                     book.title = names[0];

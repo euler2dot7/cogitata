@@ -90,6 +90,21 @@ final class Shelf implements Library {
             return night ? 2 : 0;
         }
 
+        /** Make the screen so much brighter (less than 0 is darker), never quite dark. */
+        void brighter(float by) {
+            // From what the system has it at, the first time: about the middle.
+            float now = brightness < 0 ? 0.5f : brightness;
+            brightness = Math.max(0.01f, Math.min(1f, now + by));
+        }
+
+        /** Make the text larger or smaller by a factor, in whole points. Returns whether it is another size now. */
+        boolean pinched(float factor) {
+            float now = Math.max(10f, Math.min(40f, Math.round(size * factor)));
+            boolean other = now != size;
+            size = now;
+            return other;
+        }
+
         /**
          * The line the core takes: the size of the view, the look, what the screen keeps.
          * `density`, `scale` and `night` are the system's: pixels to a point, how much larger

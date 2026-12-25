@@ -67,6 +67,11 @@ final class State {
         toY = chosen ? (int) end[3] : -1;
     }
 
+    /** The page that is so much of the way (0 to 1) through the book, counted from 1. */
+    int pageAt(float share) {
+        return Math.round(share * (pages - 1)) + 1;
+    }
+
     private static String at(String[] fields, int index) {
         return index < fields.length ? fields[index] : "";
     }

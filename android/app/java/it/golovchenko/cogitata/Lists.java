@@ -30,7 +30,7 @@ final class Lists extends LinearLayout {
     private static final int[] EMPTY = {T.NO_CONTENTS, T.NO_BOOKMARKS, T.NO_HIGHLIGHTS};
 
     private final Ui.Palette p;
-    private final Desk desk;
+    private final OpenBook desk;
     private final Chosen chosen;
     private final LinearLayout tabs;
     private final ListView list;
@@ -39,7 +39,7 @@ final class Lists extends LinearLayout {
     private int tab;
     private String[][] rows = new String[0][];
 
-    Lists(Context context, Ui.Palette palette, Desk desk, int tab, int above, int below, Chosen chosen) {
+    Lists(Context context, Ui.Palette palette, OpenBook desk, int tab, int above, int below, Chosen chosen) {
         super(context);
         this.p = palette;
         this.desk = desk;

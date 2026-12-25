@@ -33,7 +33,10 @@ final class T extends Wire.Texts {
 
     /** A text with a capital letter first: some are written to follow others. */
     static String capital(int text) {
-        String words = of(text);
+        return capital(of(text));
+    }
+
+    static String capital(String words) {
         return words.isEmpty() ? words : words.substring(0, 1).toUpperCase() + words.substring(1);
     }
 }

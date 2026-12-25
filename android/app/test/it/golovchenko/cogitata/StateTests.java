@@ -8,7 +8,7 @@ final class StateTests {
     private StateTests() {}
 
     /** A record with each field where the core puts it. */
-    private static String record(String label, int flags, String selection) {
+    static String record(String label, int flags, String selection) {
         String[] f = new String[Wire.Field.COUNT];
         java.util.Arrays.fill(f, "");
         f[Wire.Field.LABEL] = label;

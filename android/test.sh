@@ -49,6 +49,8 @@ open() {
     sleep "${2:-2}"
 }
 log() { adb logcat -d -s cogitata; }
+pixel() { adb exec-out screencap -p >"$shots/$device-pixel.png"; magick "$shots/$device-pixel.png" -format "%[hex:p{$1,$2}]" info:; }
+top() { adb shell dumpsys activity activities | grep -m1 topResumedActivity | grep -o "$app/[.A-Za-z]*" || true; }
 alive() { ! adb logcat -d | grep -q 'FATAL EXCEPTION' && adb shell pidof $app >/dev/null; }
 label() { screen | grep -o 'content-desc="Go to page"[^>]*' | head -1 >/dev/null; screen | grep -o 'text="[~0-9][^"]* / [0-9]*"' | head -1 | cut -d'"' -f2; }
 
@@ -140,8 +142,6 @@ sleep 1.2
 check "T10 the library speaks Russian" on_screen 'Открыть книгу'
 adb shell cmd locale set-app-locales $app --locales en-US
 
-pixel() { adb exec-out screencap -p >"$shots/$device-pixel.png"; magick "$shots/$device-pixel.png" -format "%[hex:p{$1,$2}]" info:; }
-top() { adb shell dumpsys activity activities | grep -m1 topResumedActivity | grep -o "$app/[.A-Za-z]*"; }
 sheet() { centre; tap 'content-desc="Appearance"' 1; }
 
 echo "== T14: a note is read over the page"
@@ -197,8 +197,34 @@ check "T18 the black theme is black (the page's edge is #$paper)" test "${paper:
 adb exec-out screencap -p >"$shots/$device-black-ragged.png"
 check "T18 the app is alive" alive
 
-echo "== T19: a PDF on a small screen"
+echo "== T8, T21: a PDF page made larger, and words looked for on it"
 pdf=$(adb shell ls $files | grep -m1 -i '\.pdf$' | tr -d '\r')
+open "$pdf" 2.5
+# Two taps in the middle make the pages larger; "back" then fits them again and stays in the book.
+printf 'type= user\ncount= 10\nspeed= 1.0\nstart data >>\nTap(%s,%s)\nUserWait(60)\nTap(%s,%s)\nUserWait(900)\n' \
+    $((width / 2)) $((height / 2)) $((width / 2)) $((height / 2)) >"$shots/taps.txt"
+command adb -s "$serial" push "$shots/taps.txt" /sdcard/taps.txt >/dev/null
+adb shell monkey -f /sdcard/taps.txt 1 >/dev/null 2>&1
+adb exec-out screencap -p >"$shots/$device-pdf-larger.png"
+adb shell input swipe $((width / 2)) $((height * 2 / 3)) $((width / 3)) $((height / 3)) 300
+sleep 1
+adb shell input keyevent BACK
+sleep 1
+check "T8 two taps make a PDF page larger: \"back\" fits it again and the book stays open ($(top))" test "$(top)" = "$app/.ReaderActivity"
+check "T8 the app is alive after the page was moved under the finger" alive
+centre
+tap 'content-desc="Search"' 1
+adb shell input text "zzqx"
+adb shell input keyevent ENTER
+sleep 1.5
+check "T21 words that are nowhere on the pages: the reader is told" on_screen 'not found'
+adb shell input keyevent BACK
+sleep 0.8
+adb shell input keyevent BACK
+sleep 0.8
+check "T21 the app is alive" alive
+
+echo "== T19: a PDF on a small screen"
 open "$pdf" 2.5
 for _ in 1 2 3; do next; sleep 0.5; done
 centre
@@ -226,6 +252,11 @@ adb shell pm clear com.google.android.documentsui >/dev/null
 adb shell am force-stop $app
 adb shell am start -W -n $app/.LibraryActivity >/dev/null
 sleep 1.5
+tap 'content-desc="Add a folder"' 2
+# The reader thinks better of it: the chooser is left, and nothing has changed.
+adb shell input keyevent BACK
+sleep 1.2
+check "T20 the chooser of a folder left without choosing: the library is as it was ($(top))" test "$(top)" = "$app/.LibraryActivity"
 tap 'content-desc="Add a folder"' 2
 tap 'text="Documents"' 1.5 || true
 tap 'text="CogitataBooks"' 1.5 || true

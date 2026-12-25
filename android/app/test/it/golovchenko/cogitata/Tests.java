@@ -22,6 +22,7 @@ public final class Tests {
         FolderTests.all();
         LookTests.all();
         StateTests.all();
+        TouchTests.all();
         System.out.println("== " + passed + " passed, " + failed + " failed");
         if (failed > 0) {
             System.exit(1);

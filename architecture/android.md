@@ -95,6 +95,33 @@ page before; a tap in the middle shows the bars (the title at the top; the slide
 search, bookmark and look at the bottom); a tap on a link goes where it leads, and "back"
 returns; a tap on the number of a note shows the note over the foot of the page.
 
+**UC5, main scenario.** 1. The reader opens a PDF or DjVu. 2. The app shows its pages as
+printed, a whole page in view, without its empty margins. 3. The reader spreads two fingers, or
+taps twice. 4. The pages are larger, and lie on a strip that moves under the finger and goes on
+when thrown. 5. "Back", or two taps, shows a whole page again. *Alternatives:* the reader
+chooses "Width": a page fills the width, and a tap moves down it before it turns it; "Whole":
+the margins are shown; "Text" (a PDF): the book is laid out as text.
+
+**What can go wrong, and what the app does.** Each has a test, or is marked as not tested.
+
+| Use case | When | The app | Test |
+|---|---|---|---|
+| UC1 | The file is not a book | Says why, in the reader's language; the library stays | `test.sh` T2; core tests |
+| UC1 | The reader leaves the chooser of a folder without choosing | Nothing changes | `test.sh` T20 |
+| UC1 | A folder is gone, or may not be read any more | Lists what it can; the folders beside it are read; books listed before stay | `FolderTests` |
+| UC1 | A folder holds very many files, or folders very deep | Stops at 3000 books and at 6 folders deep | `FolderTests` |
+| UC1 | A book the reader took out of the list is still in its folder | It is not listed again | `FolderTests` |
+| UC1 | What was kept by an older version of the app | It is read as it is | `LookTests`, `ShelfTests` |
+| UC2 | A tap forward on the last page, or back on the first | Nothing happens | core tests |
+| UC3 | Words that are nowhere in the book | Says so once; the reader stays where they are | core tests; `test.sh` T21 |
+| UC3 | A page number beyond the last | Nothing happens | core tests |
+| UC4 | A file chosen as the reader's font is not a font | It is passed over; the device's serif stands in | `fonts.rs` test |
+| UC4 | The reader leaves the chooser of fonts without choosing | The font stays | not tested |
+| UC5 | Pages wanted smaller than fitted, or larger than can be drawn | They stay fitted; they are as large as the engine draws a page | core tests |
+| UC5 | A PDF without text is read as text | A notice says its pages are scanned pictures | not tested on Android (the desktop's rule) |
+| UC6 | No other app takes words (no dictionary is installed) | The button for other apps is not shown | not tested |
+| any | The core meets a fault while a book is used | The book is closed, the reader is told, the app lives | not tested |
+
 ## 2. Logical architecture
 
 ```mermaid
@@ -147,12 +174,12 @@ These are done first.
 | D5 | One worker thread does all calls into the core | The session is not made for threads; the screen never waits (N3) | Calls on the screen's thread: the app would freeze on a large chapter |
 | D6 | Text is set in the fonts of the device (`/system/fonts`), found by `android/core` | 0.7 MB less than carrying a typeface (N1) | The bundled Noto Serif of the desktop |
 | D7 | The interface texts come from the core's `locale` crate | Ten checked languages without a second set of texts (R13, N1) | Android string resources: every text translated twice |
-| D8 | A PDF or DjVu page is shown fitted to the screen by the session; enlarged, it is drawn again at the larger size and moved by the shell | Uses the session as it is; touch belongs to the shell (R10) | Moving the desktop's page view into the engine first: a larger change, planned separately |
+| D8 | *Replaced by D21.* A PDF or DjVu page is shown fitted to the screen by the session; enlarged, it is drawn again at the larger size and moved by the shell | Uses the session as it is; touch belongs to the shell (R10) | Moving the desktop's page view into the engine first: a larger change, planned separately |
 | D9 | `android/core` is a workspace of its own, outside the main one, and may use `unsafe` in the bridge only | JNI cannot be written without it; the main workspace keeps `unsafe_code = "forbid"` | A member of the main workspace |
 | D10 | A book is read through the descriptor Android gives; where that cannot be opened again, the file is copied to the app's cache | No copy of a large book in the usual case (N4) | Always copying |
 
 | D11 | The books of a folder are found through Android's document tree, with the reader's grant for that folder only | No permission to read all files is asked (privacy, N5) | The "all files" permission: more than is needed, and refused by app stores |
-| D12 | To fill the width, the core draws the page as wide as the screen and taller than it; the shell moves it, and a tap moves down the page before it turns it | The page is sharp; touch stays in the shell (R23, D8) | Enlarging the fitted picture: not sharp |
+| D12 | *Replaced by D21.* To fill the width, the core draws the page as wide as the screen and taller than it; the shell moves it, and a tap moves down the page before it turns it | The page is sharp; touch stays in the shell (R23, D8) | Enlarging the fitted picture: not sharp |
 | D13 | The empty margins of a page are measured from a small drawing of it, by `render::empty_margins`, which the desktop uses too | One rule for both front ends | A second measuring in Java |
 | D14 | Ragged text is a decorator of the book (`book::Set`), chosen in the composition root | Layout and formats stay as they are, and a place means the same either way | A setting in the layout crate for one front end |
 | D15 | Words are looked up and translated by the apps the reader has: Android's "process text" and "share" | No dictionary in the APK (N1), no network (N5) | A dictionary of our own |
@@ -165,6 +192,62 @@ These are done first.
 | D22 | The screens reach the open book and the books through interfaces (`OpenBook`, `Library`); the shelf keeps its records through `Store` and finds files through `Folders`. What decides without Android's classes (the order of the books, what a tap means, the records) is in classes that are tested on the build machine, by plain Java | The rules of the shell can be tested without an emulator | A test library that plays Android on the build machine: a dependency, for classes that are mostly layout |
 | D23 | The reading screen is divided by task: the bars, the tools for marked words, the note of the book, the reader's own fonts, the clock and the light. Each part reaches the screen through `Stage`, not through the activity | One class had every task (1214 lines) | Leaving it whole |
 | D24 | A test of the core (`core/tests/layers.rs`) reads the sources of both languages and fails when a layer reaches where it may not: only `book.rs` names a format, only `bridge.rs` is `unsafe`, only `Desk` calls the core for a book, a class marked as free of Android imports none of it | The main workspace's guard does not see this folder | Rules kept by review alone |
+| D25 | On Android the page view keeps the pages in view and those drawn ahead, not the one behind, and draws no page with more than 12 million pixels (`engine::Limits`) | A phone has less memory than a desk (N4). The window keeps its own limits | The window's limits: one drawn page more is kept, 11 MB on the phone |
+
+The parts, and what each may reach (`core/tests/layers.rs` keeps it so):
+
+```mermaid
+flowchart TB
+    subgraph shell["Shell: Java, android/app"]
+        direction TB
+        screens["Screens<br/>LibraryActivity, ReaderActivity and its parts"]
+        views["Views<br/>PageView, Lists, LookSheet"]
+        rules["Rules without Android<br/>Catalogue, Zones, State, Shelf"]
+        ports["Interfaces<br/>OpenBook, Portraits, Library, Store, Folders"]
+        adapters["Adapters<br/>Desk, PrefStore, TreeFolders"]
+        parts["Parts<br/>makes the concrete parts"]
+    end
+    subgraph core["Core: Rust, android/core"]
+        direction TB
+        bridge["bridge.rs<br/>the door to Java, the only unsafe"]
+        reading["reading.rs, telling.rs, pages.rs<br/>one open book"]
+        wire["wire.rs<br/>the shared numbers"]
+        book["book.rs<br/>chooses formats and fonts"]
+    end
+    subgraph shared["Shared with the desktop: crates/"]
+        direction LR
+        engine["engine<br/>Session, PageView, Paged"]
+        formats["epub, fb2, pdf, djvu"]
+    end
+    screens --> views
+    screens --> rules
+    screens --> ports
+    adapters -.->|implement| ports
+    parts -.->|makes| adapters
+    adapters -->|Desk alone| bridge
+    bridge --> reading
+    reading --> wire
+    reading --> book
+    reading --> engine
+    book -.->|makes| formats
+    wire -.->|"Wire.java is written from it"| rules
+    classDef pres fill:#e2e2e2,stroke:#555,color:#111
+    classDef ctrl fill:#fff3a8,stroke:#8a7a00,color:#111
+    classDef dom fill:#cfe8fa,stroke:#2b6a99,color:#111
+    classDef iface fill:#b9efb4,stroke:#2d7a27,color:#111
+    classDef plat fill:#fbdcb8,stroke:#a3631a,color:#111
+    classDef root fill:#f9cbd3,stroke:#a33b50,color:#111
+    classDef band fill:#fafafa,stroke:#888,color:#111
+    class screens,views pres
+    class rules,reading,engine ctrl
+    class ports,wire iface
+    class adapters,bridge,formats plat
+    class parts,book root
+    class shell,core,shared band
+```
+
+Grey shows and takes touch; yellow decides; green is an interface or a contract; orange reaches
+the platform or a format; pink puts the parts together. A full arrow means "uses".
 
 Layout of the folder:
 
@@ -174,6 +257,8 @@ Layout of the folder:
 | `android/app/java/` | The shell, in Java (`it.golovchenko.cogitata`) |
 | `android/app/res/` | Icons and the few values Android wants as resources |
 | `android/build.sh` | Builds the library and the APK |
+| `android/app/test/`, `android/test-java.sh` | Tests of the shell's rules that need no device, in plain Java |
+| `android/core/tests/layers.rs` | The guard of the layers of both languages |
 | `android/emulator.sh`, `android/test.sh` | The phone and tablet emulators, and the tests on them |
 | `android/build/` | Everything made or downloaded; not in git |
 
@@ -188,7 +273,7 @@ Layout of the folder:
 | T5 | UC3, R5, R6 | Open the contents and tap an entry; move the slider | The page of that entry; the place of the slider |
 | T6 | UC4, R7 | Change theme, size, typeface, spacing, margins | The page is drawn anew in that look, and stays so after a restart |
 | T7 | UC3, R9 | Bookmark a page; open the list; tap it | The mark is shown; the list leads back to the page |
-| T8 | UC5, R10 | Enlarge a PDF page | The page is larger and sharp |
+| T8 | UC5, R10 | Tap a PDF page twice; move it; press "back" | The page is larger and sharp, and moves under the finger; "back" fits it again |
 | T9 | R12 | T1 and T3 on the tablet, upright and on its side | Two pages side by side on the wide screen |
 | T10 | R13 | Set the device to Russian | The interface is in Russian |
 | T11 | N1, N4 | Build; read | APK size and memory are measured |
@@ -201,51 +286,64 @@ Layout of the folder:
 | T18 | UC4, R25 | Choose the black theme, ragged text, no hyphenation, a font file | The page is black; the text is set anew each time |
 | T19 | UC5, R23 | Open a PDF; choose "Width", "Trimmed", "Text" | The page fills the width; the PDF is read as text, with another count of pages |
 | T20 | UC1, R22 | Add a folder with a book in a folder inside it; open that book; start the app again; leave the book; start again | The book is listed; the app starts with it; then with the library |
+| T21 | UC3, R11 | Look for words on the pages of a PDF: some that are there, some that are nowhere | They are marked where they stand; the reader is told that the others are not found |
+| T22 | D18 | Change a number in `core/wire.rs`, or `Wire.java` by hand | A test of the core fails until `Wire.java` is written anew from it |
+| T23 | D19, D22 | Run `android/test-java.sh` | The rules of the shell hold, without a device |
+| T24 | D24 | Let a module or a class reach where it may not | `core/tests/layers.rs` fails and names it |
+| T25 | UC5, R10, R23, D20, D21 | In the core, with a book of sheets: turn pages, go to one, make them larger around a point, move them, fit them again, cut their margins, look for words, use quiet moments | The page and the place are right after each; nothing is done with what is no number; the quiet work ends |
 
 ## 5. Where each requirement is, and how it was tested
 
-`core` is `android/core/src`; `shell` is `android/app/java/it/golovchenko/cogitata`.
+`core` is `android/core/src`; `shell` is `android/app/java/it/golovchenko/cogitata`; `engine` is
+`crates/engine/src`. The tests: "core tests" are `cargo test` in `android/core`; "Java tests" are
+`android/test-java.sh` (the class in `android/app/test` is named); `test.sh` runs on the emulators.
 
 | Requirement | Code | Test |
 |---|---|---|
-| R1, R16, N6 | `core/book.rs`, `core/reading.rs` (`Reading::open`, `Refusal`), `shell/Desk.java` (`find`) | `reading.rs` tests; `test.sh` T1, T2; by hand: T13, the system's file chooser |
-| R2, R8, N3 | `core/reading.rs` (`act`, `tap`), `shell/PageView.java` | `reading.rs` tests; `test.sh` T3 |
-| R3, R4, R17 | `shell/Shelf.java`, `shell/LibraryActivity.java`, `core/reading.rs` (`cover`), `BookSource::cover` | `reading.rs`, `epub` and `fb2` tests; `test.sh` T4; by hand: the pictures |
-| R18 | `core/reading.rs` (`tap`, `paint_note`), `shell/ReaderActivity.java` (`note`) | `reading.rs` tests; `test.sh` T14 |
-| R19, R20 | `core/reading.rs` (`state`), `shell/PageView.java` (`setClock`, `brighter`), `shell/ReaderActivity.java` (`clock`, `awake`, `brightness`, `rotation`) | `test.sh` T16; by hand: the line under the page, the rotation |
-| R21 | `core/reading.rs` (`SELECT_FROM`), `shell/PageView.java` (`handleAt`), `shell/ReaderActivity.java` (`tools`) | `test.sh` T15; by hand: the handles, the other apps |
-| R22 | `shell/Shelf.java` (`addFolder`, `scan`, `reading`), `shell/LibraryActivity.java` | `test.sh` T20; by hand: the order, the word |
-| R23 | `core/reading.rs` (`empty`, `cut`, `printed`), `core/book.rs` (`open`), `render::empty_margins`, `shell/PageView.java` (`setWide`, `step`) | `render` tests; `test.sh` T19; by hand: the phone on its side |
-| R24 | `shell/ReaderActivity.java` (`build`, `zone`) | `test.sh` T17 |
-| R25 | `core/view.rs`, `core/fonts.rs` (`with_own`), `core/book.rs` (`Set`), `shell/LookSheet.java` | `view.rs`, `fonts.rs`, `reading.rs` tests; `test.sh` T18; by hand: a font file |
-| R5, R6, R9, R11 | `core/reading.rs` (`list`, `slide`, `find`), `shell/Lists.java` | `reading.rs` tests; `test.sh` T5–T7; by hand: search |
-| R7 | `core/view.rs`, `shell/LookSheet.java` | `view.rs` tests; by hand: T6 |
-| R10 | `core/reading.rs` (`fitted`, `paint_page`), `shell/PageView.java` | by hand: T8 |
-| R12 | `core/view.rs` (`pages`) | `view.rs` tests; `test.sh` on the tablet; by hand: T9 |
-| R13 | `core/reading.rs` (`texts`), `shell/T.java` | `reading.rs` tests; `test.sh` T10 |
-| R14, R15 | `core/reading.rs` (`act`, `notes_file`), `shell/ReaderActivity.java` (`tools`, `note`, `export`) | `reading.rs` tests; by hand: T12 |
-| N5 | no dependency but the SDK's own classes; `android/build.sh` | the list of files in the APK |
+| R1, R16, N6 | `core/book.rs` (`open`, `ENDINGS`), `core/reading.rs` (`Reading::open`, `Refusal`), `shell/Desk.java` (`find`), `shell/Dialogs.java` (`password`, `refused`) | core tests; Java `StateTests` (endings); `test.sh` T1, T2; by hand: T13, the system's file chooser |
+| R2, R8, N3 | `core/reading.rs` (`act`, `tap`), `shell/PageView.java`, `shell/Zones.java` | core tests; Java `TouchTests`; `test.sh` T3 |
+| R3, R4, R17 | `shell/Shelf.java`, `shell/Catalogue.java`, `shell/LibraryActivity.java`, `core/cover.rs`, `BookSource::cover` | core, `epub` and `fb2` tests; Java `ShelfTests`, `CatalogueTests`; `test.sh` T4; by hand: the pictures |
+| R5, R6, R9, R11 | `core/reading.rs` (`slide`, `go_to_entry`, `bookmark`, `find`), `core/telling.rs` (`state`, `list`), `core/words.rs` (`label`), `core/pages.rs` (`find`), `shell/Lists.java`, `shell/Bars.java`, `shell/SearchBar.java` | core tests; Java `StateTests`, `TouchTests`; `test.sh` T5–T7, T21 |
+| R7, R25 | `core/view.rs`, `core/fonts.rs` (`with_own`, `face_of`, `dress`), `core/book.rs` (`Set`), `shell/LookSheet.java`, `shell/Sheets.java`, `shell/OwnFonts.java`, `shell/Shelf.java` (`Look`) | core tests; Java `LookTests`; `test.sh` T18; by hand: T6, a font file |
+| R10, R23 | `engine/pageview.rs`, `engine/paged.rs`, `core/pages.rs` (`step`, `move_by`, `larger`, `fit`), `core/book.rs` (`open`), `shell/PageView.java` (`moved`, `larger`, `fit` of its `Hand`), `shell/Desk.java` (`move`, `quiet`) | engine tests; core tests (T25); Java `StateTests`; `test.sh` T8, T19; by hand: the phone on its side. Not tested on a device: two fingers spread |
+| R12 | `core/view.rs` (`pages`, `arrangement`) | core tests; `test.sh` on the tablet; by hand: T9 |
+| R13 | `core/wire.rs` (`TEXTS`, `texts`), `shell/T.java`, `shell/Wire.java` | core tests; `test.sh` T10 |
+| R14, R15 | `core/reading.rs` (`act`), `core/telling.rs` (`notes_file`), `shell/Tools.java`, `shell/Dialogs.java` (`note`), `shell/NotesFile.java` | core tests; by hand: T12 |
+| R18 | `core/reading.rs` (`tap`, `paint_note`), `shell/NoteSheet.java` | core tests; `test.sh` T14 |
+| R19, R20 | `core/telling.rs` (`state`), `shell/PageView.java` (`setClock`), `shell/StatusLine.java`, `shell/Ambient.java` (`clock`, `awake`, `brighter`, `rotation`) | Java `TouchTests`; `test.sh` T16; by hand: the line under the page, the rotation |
+| R21 | `core/reading.rs` (`ask::SELECT_FROM`), `core/telling.rs` (`selection_ends`), `shell/PageView.java` (`handleAt`), `shell/Tools.java`, `shell/ToolsPlace.java` | core tests; Java `TouchTests`, `StateTests`; `test.sh` T15; by hand: the other apps. Not tested on a device: drawing a handle |
+| R22 | `shell/Shelf.java` (`addFolder`, `scan`, `reading`), `shell/Folders.java`, `shell/TreeFolders.java`, `shell/Catalogue.java`, `shell/LibraryActivity.java` | Java `FolderTests`, `ShelfTests`, `CatalogueTests`; `test.sh` T20 |
+| R24 | `shell/Bars.java`, `shell/Zones.java` | Java `TouchTests`; `test.sh` T17 |
+| N5 | no dependency but the SDK's own classes; `android/build.sh` | `core/tests/layers.rs`; the list of files in the APK |
+| D18, D19 | `core/wire.rs` (`java`), `shell/Wire.java` | core tests (T22) |
+| D22, D23 | `shell/Parts.java`, `shell/OpenBook.java`, `shell/Portraits.java`, `shell/Library.java`, `shell/Store.java`, `shell/Stage.java` | `core/tests/layers.rs` (T24); Java tests (T23) |
 
 "By hand" means: done on the emulator through `adb`, and the screen looked at.
 
 ## 6. What was measured
 
-On the emulators (Android 14, x86_64, on the build machine), 25 December 2026, after R18–R25.
-`test.sh` passed its 41 checks on the phone and on the tablet.
+On the emulators (Android 14, x86_64, on the build machine), 25 December 2026, after D18–D25.
+`test.sh` passed its 46 checks on the phone and on the tablet.
 
 | Requirement | Assumed limit | Measured |
 |---|---|---|
-| N1 size | 5 MB | 1.78 MB (arm64-v8a), 1.88 MB (x86_64); 0.09 MB more than before R18–R25, of which 0.02 MB is the licence |
-| N2 start | 1 s | From the screen to the first page: 105–175 ms (EPUB, PDF), 200–285 ms (a large FB2, DjVu); on the tablet 140–380 ms |
-| N3 page | 50 ms | Text 3 ms (phone), 5–6 ms (tablet); PDF 24–27 ms and DjVu 22–23 ms (phone), 44–55 ms (tablet) |
-| N4 memory | 100 MB | 45 MB (phone), 55 MB (tablet) with an EPUB |
+| N1 size | 5 MB | 1.82 MB (arm64-v8a), 1.92 MB (x86_64); 0.04 MB more than before D18–D25 |
+| N2 start | 1 s | From the screen to the first page: 100–165 ms (EPUB, PDF), 200–300 ms (a large FB2, DjVu); on the tablet 145–420 ms |
+| N3 page | 50 ms | Text 3 ms (phone), 5–7 ms (tablet). PDF and DjVu, turning to the page that was drawn ahead: 3–5 ms (phone), 6–10 ms (tablet); they were 22–27 ms and 44–55 ms |
+| N4 memory | 100 MB | With an EPUB: 44 MB (phone), 53 MB (tablet). With a PDF: 80 MB (phone), 131 MB (tablet) |
 
-Before R18–R25 a PDF page on the phone took 20 ms. It takes more now because the empty
-margins are cut unless the reader chooses "Whole" (R23): the page is drawn once small to find
-its margins, and then larger than the screen so that its print fills it. Measured on the same
-12 pages: 24–30 ms with the margins cut, 17–20 ms with the whole page. A PDF page on the
-tablet is at the assumed limit.
-The memory with a large FB2 (74 MB before) was not measured again.
+- **A fixed page that was not drawn ahead** - the first of a book, one gone to by the slider,
+  a page behind the reader - takes as long as drawing it: 20–30 ms on the phone, up to 130 ms
+  for the first, which is also measured for its margins.
+- **The memory with a PDF is above the assumed limit on the tablet.** N4 was written for an
+  EPUB; a PDF was not measured before D20. The drawn page in view and the one drawn ahead are
+  kept, each as large as the screen and a little more (the cut margins are drawn too): about
+  11 MB each on the phone and 26 MB on the tablet. That is what turning a page in 5 ms costs.
+  It is an open point: the limit for a PDF is the customer's to give.
+- **Two fingers spread on a page** could not be tried on the emulator: the test tool's pinch
+  arrives as one event. The rule behind it is tested in the core (T25), and two taps, which use
+  the same rule, on the emulator (T8).
+- The memory with a large FB2 (74 MB before) was not measured again.
 
 Built for size instead of speed (`opt-level = "s"`), the APK is 1.51 MB and a page takes about
 twice as long. Speed was chosen. Catching a fault of the core instead of ending the app

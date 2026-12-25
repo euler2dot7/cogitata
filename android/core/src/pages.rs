@@ -5,11 +5,20 @@
 //! `Paged`): the same as in the window. Here is only what a phone adds -
 //! the part of the screen the pages have, and what a hand does to them.
 
-use cogitata_engine::{Ahead, PageView, Paged, Session, Zoom};
+use cogitata_engine::{Ahead, Limits, PageView, Paged, Session, Zoom};
 use cogitata_model::PageSource;
 use cogitata_render::{Canvas, Theme};
 
 use crate::view::View;
+
+/// What a phone or tablet gives to drawn pages. The pages in view and
+/// those drawn ahead are kept; the one behind is let go, and drawn again
+/// if the reader turns back. A page is drawn with at most twelve million
+/// pixels (48 MB), half of what a window on a desk spends; the bytes kept
+/// are room for two such pages and no less, or the page drawn ahead on a
+/// large screen would be let go at the next painting and drawn twice.
+const LIMITS: Limits =
+    Limits { page_pixels: 12_000_000.0, kept_bytes: 100 * 1024 * 1024, keep_behind: false };
 
 #[derive(Debug)]
 pub struct Pages {
@@ -32,6 +41,7 @@ impl Pages {
         // page in view.
         let whole = cogitata_engine::Arrangement { trim: false, ..view.arrangement() };
         let mut pages = PageView::new(source, whole, (area.2, area.3), view.density);
+        pages.set_limits(LIMITS);
         pages.go_to_page(source.page_at(&session.locator()));
         if view.trim {
             let _ = pages.set_trim(true, source);

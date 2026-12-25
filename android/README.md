@@ -2,7 +2,8 @@
 
 The reader as an Android app: EPUB, FB2, PDF and DjVu, on phones and tablets, in ten languages.
 It is the desktop's core (`crates/`) with a thin shell around it, and is made to be small and
-fast: one APK of 1.8 MB, a page of text in 3 ms, no library but Android's own.
+fast: one APK of 1.8 MB, a page of text in 3 ms, a page of a PDF in 5 ms once it is drawn
+ahead, no library but Android's own.
 
 `architecture/android.md` is the model: requirements, design decisions with their reasons, the
 test plan, and what was measured.
@@ -32,9 +33,12 @@ test plan, and what was measured.
   (a dictionary, a translator). Tap a highlight to change or remove it. All marks can be
   written to a file.
 - **PDF and DjVu:** a page fills the screen, or its width (then a tap moves down the page
-  before it turns it); the empty margins can be cut; two fingers or a double tap make the page
-  larger. A PDF can be read as text, set like any other book. A tablet on its side shows two
-  pages. A locked PDF asks for its password.
+  before it turns it); the empty margins can be cut, on all pages alike. Two fingers or a
+  double tap make the pages larger: they then lie on a strip that moves under the finger and
+  goes on when thrown, and "back" fits them again. The page that comes next is drawn ahead, so
+  turning to it takes no time. Words looked for are marked on the page. A PDF can be read as
+  text, set like any other book. A tablet on its side shows two pages. A locked PDF asks for
+  its password.
 
 Not yet: highlights, selection and links on PDF and DjVu pages; a list of all places a search
 found; remembering a password. A book in a folder that Android does not let be read in its
@@ -58,16 +62,24 @@ notices of the hyphenation patterns are in the APK's `assets`.
 ## Test
 
 ```
-cd android/core && cargo test          # the bridge's rules, on this machine
+cd android/core && cargo test          # the core's rules, and the guard of the layers, on this machine
+android/test-java.sh                   # the shell's rules that need no device, in plain Java
 android/emulator.sh start phone        # also: tablet; stop, shot, rotate, status (WINDOW=1: with a window)
 android/test.sh phone  FOLDER          # FOLDER: one .epub, .fb2, .pdf and .djvu at least
 android/test.sh tablet FOLDER
 ```
 
-`test.sh` installs the APK, opens each format, turns pages, checks the place after a restart,
-the contents, a bookmark, a note of the book, the tools of a selection, the brightness, the
-look, a PDF as text, a folder of books and the language, and measures time, size and memory. The two emulators
-(Android 14) are made by `emulator.sh` in `android/build/avd`.
+- `cargo test` opens a small book and a book of sheets and does with them all the app can ask
+  for; it checks that `Wire.java` is what the core would write; and `tests/layers.rs` reads the
+  sources of both languages and fails when a part reaches where it may not.
+- `test-java.sh` compiles the classes of the shell that use nothing of Android without Android,
+  and runs the checks in `app/test`: the shelf and its folders, the order of the list of books,
+  the look, the record of the state, what a tap means. No test library is used.
+- `test.sh` installs the APK, opens each format, turns pages, checks the place after a restart,
+  the contents, a bookmark, a note of the book, the tools of a selection, the brightness, the
+  look, a PDF made larger, searched and read as text, a folder of books and the language, and
+  measures time, size and memory. The two emulators (Android 14) are made by `emulator.sh` in
+  `android/build/avd`.
 
 ## How it is made
 
@@ -75,14 +87,34 @@ look, a PDF as text, a folder of books and the language, and measures time, size
 |---|---|---|
 | `core/` | The composition root for Android (formats, the device's fonts) and the bridge to Java | Rust |
 | `app/java/` | The shell: screens, touch, files | Java, Android's own classes only |
+| `app/test/` | Tests of the shell's rules that need no device | Java, no library |
 | `app/res/` | Icons as vectors; colours and themes | XML |
 
-- **`core/src/reading.rs`** is one open book: all that can be done with it, as plain
-  functions. It is tested on the build machine. **`bridge.rs`** only passes bytes and
-  numbers between Java and it; it is the one place with `unsafe`.
-- **`Desk.java`** owns the open book and does all work on it on one worker thread; the
-  screen's thread only asks and is told. **`Shelf.java`** keeps the books, places and look.
-- **`ReaderActivity`** and **`LibraryActivity`** are the two screens; `PageView` is the page
-  and the hand on it; `Lists` and `LookSheet` are the panel and the sheet.
-- The texts are the desktop's (`crates/locale`): `T.java` has their numbers.
+The core (`core/src`):
+
+- **`reading.rs`** is one open book: all that can be done with it, by the numbers the app sends.
+  **`telling.rs`** is what it tells: where the reader is, its lists and texts. **`pages.rs`**
+  puts the engine's page view (`cogitata_engine::PageView`, the window's own) into the part of
+  the screen that pages of a PDF or DjVu have. **`cover.rs`** and **`words.rs`** need no open book.
+- **`wire.rs`** has every number the two languages share, once. `Wire.java` is written from
+  it (`COGITATA_WRITE_WIRE=1 cargo test wire`), never by hand.
+- **`book.rs`** is the one place that names a format; **`fonts.rs`** finds the device's fonts
+  and the reader's own. **`bridge.rs`** only passes bytes and numbers between Java and the
+  rest; it is the one place with `unsafe`.
+
+The shell (`app/java/it/golovchenko/cogitata`):
+
+- **`Parts`** is the one place that makes the concrete parts. The screens get them as what they
+  are for: **`OpenBook`** (the open book; `Desk` is it, with one worker thread for all work on
+  the book), **`Portraits`** (small pictures of books), **`Library`** (the books kept; `Shelf`
+  is it, on a `Store` of short texts and the `Folders` the reader granted).
+- **`LibraryActivity`** and **`ReaderActivity`** are the two screens. The reading screen is
+  divided by task - `Bars`, `SearchBar`, `Tools`, `NoteSheet`, `Sheets`, `OwnFonts`,
+  `NotesFile`, `Ambient`, `Dialogs`, `Notice` - and each part knows the screen only as `Stage`.
+- **`PageView`** is the page and the hand on it; `Lists` and `LookSheet` are the panel and the
+  sheet. They show what they are told, and say what the hand did.
+- What decides and needs no Android class is by itself and tested without a device:
+  `Catalogue` (the order of the books), `Zones` (what a tap means), `ToolsPlace`,
+  `StatusLine`, `State`, and the rules of `Shelf`.
+- The texts are the desktop's (`crates/locale`); `T` has them by the numbers of `Wire`.
 - Text is set in the device's fonts (`core/src/fonts.rs`): Noto Serif, and a sans serif.

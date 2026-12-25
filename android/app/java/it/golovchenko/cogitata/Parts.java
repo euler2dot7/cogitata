@@ -14,7 +14,12 @@ final class Parts {
     }
 
     /** The desk a screen has its open book on, with a worker of its own. */
-    static Desk desk(Context context) {
+    static OpenBook desk(Context context) {
+        return new Desk(context);
+    }
+
+    /** Who makes the small pictures for the list of books: a desk of its own, with no book open on it. */
+    static Portraits portraits(Context context) {
         return new Desk(context);
     }
 }

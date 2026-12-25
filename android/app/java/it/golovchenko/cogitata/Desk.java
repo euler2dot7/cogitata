@@ -24,41 +24,7 @@ import java.util.ArrayDeque;
  * only asks, and is told when something is ready. So the screen never
  * waits for a page, and the core is used by one thread, as it must be.
  */
-final class Desk {
-    /** Told, on the screen's thread, what the worker has made. */
-    interface Watcher {
-        /** A page was painted; `state` says where the reader is. */
-        void shown(Bitmap page, State state);
-
-        /** The book cannot be used any more. */
-        void broken();
-    }
-
-    interface Opened {
-        /** `uri`: where the book is from now on (it changes if it had to be copied). */
-        void opened(String uri);
-
-        void refused(int kind, String words);
-    }
-
-    interface Came {
-        void of(int outcome, long mark);
-    }
-
-    interface Rows {
-        void are(String[][] rows);
-    }
-
-    interface Words {
-        void are(String words);
-    }
-
-    interface Picture {
-        void is(Bitmap picture, int page);
-    }
-
-    static final String TAG = "cogitata";
-
+final class Desk implements OpenBook, Portraits {
     private final Context context;
     private final Handler work;
     private final Handler screen = new Handler(Looper.getMainLooper());
@@ -83,12 +49,14 @@ final class Desk {
         work = new Handler(thread.getLooper());
     }
 
-    void watch(Watcher watcher) {
+    @Override
+    public void watch(Watcher watcher) {
         this.watcher = watcher;
     }
 
     /** Open a book for a view. `lent`: it was handed over for now only, and is copied to be kept. */
-    void open(Shelf.Book entry, File notes, boolean lent, String view, int w, int h, String password,
+    @Override
+    public void open(Shelf.Book entry, File notes, boolean lent, String view, int w, int h, String password,
             Opened then) {
         work.post(() -> {
             shut();
@@ -192,7 +160,8 @@ final class Desk {
     }
 
     /** The view has another size, or the reader chose another look. */
-    void view(String view, int w, int h) {
+    @Override
+    public void view(String view, int w, int h) {
         work.post(() -> {
             if (book == 0) {
                 return;
@@ -205,7 +174,8 @@ final class Desk {
     }
 
     /** Ask something of the book. A page that changed is painted before `then` is told. */
-    void act(int what, float x, float y, long id, Came then) {
+    @Override
+    public void act(int what, float x, float y, long id, Came then) {
         work.post(() -> {
             if (book == 0) {
                 return;
@@ -226,7 +196,8 @@ final class Desk {
         });
     }
 
-    void find(String words, boolean forward, Runnable then) {
+    @Override
+    public void find(String words, boolean forward, Runnable then) {
         work.post(() -> {
             if (book == 0) {
                 return;
@@ -243,21 +214,24 @@ final class Desk {
         });
     }
 
-    void list(int which, Rows then) {
+    @Override
+    public void list(int which, Rows then) {
         work.post(() -> {
             String[][] rows = book == 0 ? new String[0][] : Core.rows(Core.list(book, which));
             screen.post(() -> then.are(rows));
         });
     }
 
-    void text(int which, long id, Words then) {
+    @Override
+    public void text(int which, long id, Words then) {
         work.post(() -> {
             String words = book == 0 ? "" : Core.text(Core.text(book, which, id));
             screen.post(() -> then.are(words));
         });
     }
 
-    void note(long id, String note, Runnable then) {
+    @Override
+    public void note(long id, String note, Runnable then) {
         work.post(() -> {
             if (book != 0) {
                 Core.note(book, id, Core.bytes(note));
@@ -272,7 +246,8 @@ final class Desk {
      * page is painted: what it moved by in the meantime is added up, and
      * the pages are moved by all of it at once.
      */
-    void move(float dx, float dy) {
+    @Override
+    public void move(float dx, float dy) {
         synchronized (moved) {
             moved[0] += dx;
             moved[1] += dy;
@@ -302,7 +277,8 @@ final class Desk {
     }
 
     /** Make the small picture of the book on the desk, if it has none yet. */
-    void cover(File to, int w, int h, Runnable then) {
+    @Override
+    public void cover(File to, int w, int h, Runnable then) {
         work.post(() -> {
             if (book == 0 || to.exists()) {
                 return;
@@ -323,7 +299,8 @@ final class Desk {
      * list of books), and say what the book is called and by whom: a
      * record of title and author; empty if the file cannot be read.
      */
-    void portrait(Shelf.Book entry, File to, int w, int h, Words then) {
+    @Override
+    public void portrait(Shelf.Book entry, File to, int w, int h, Words then) {
         work.post(() -> {
             String told = "";
             ParcelFileDescriptor own = null;
@@ -375,7 +352,8 @@ final class Desk {
     }
 
     /** The note that a tap called up, painted on paper of its own size. */
-    void notePaper(Picture then) {
+    @Override
+    public void notePaper(Picture then) {
         work.post(() -> {
             if (book == 0) {
                 return;
@@ -486,7 +464,8 @@ final class Desk {
     }
 
     /** Close the book and end the worker. */
-    void quit() {
+    @Override
+    public void quit() {
         watcher = null;
         work.post(() -> {
             shut();
@@ -514,7 +493,8 @@ final class Desk {
     }
 
     /** A page that is no longer shown: it can be painted on again. */
-    void give(Bitmap page) {
+    @Override
+    public void give(Bitmap page) {
         if (page == null || page.isRecycled()) {
             return;
         }
