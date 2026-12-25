@@ -35,7 +35,7 @@ pub use outline::Outline;
 pub use paged::{fold, Ahead, PageText, Paged};
 pub use pagemap::BookPages;
 #[cfg(feature = "fixed-pages")]
-pub use pageview::{Arrangement, Frame, Margins, PageView, Trimming, Zoom};
+pub use pageview::{Arrangement, Frame, Limits, Margins, PageView, Trimming, Zoom};
 pub use search::{words_around, Found};
 pub use session::{Activation, NoSuchPlace, PageInfo, Session};
 pub use settings::{PageMode, ViewSettings};

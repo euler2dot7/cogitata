@@ -894,7 +894,7 @@ mod fixed_pages {
     use cogitata_render::Theme;
 
     use super::{settings, BlockFont};
-    use crate::{Ahead, Arrangement, PageMode, PageView, Paged, Session, Stretch, Zoom};
+    use crate::{Ahead, Arrangement, Limits, PageMode, PageView, Paged, Session, Stretch, Zoom};
 
     /// Nine blank pages of 400 x 600 points with a line of text each;
     /// each is a chapter of its own. It counts how often a page is drawn.
@@ -1027,6 +1027,48 @@ mod fixed_pages {
         paged.view.go_to_end();
         paged.view.paint(&mut canvas, source, &theme);
         assert_eq!(paged.work_ahead(source, &theme), Ahead::Nothing);
+    }
+
+    #[test]
+    fn a_view_with_little_memory_keeps_no_page_behind_and_draws_none_too_large() {
+        let (session, mut paged, drawn) = open(None);
+        let source = session.book().pages().unwrap();
+        let theme = Theme::LIGHT;
+        let mut pixels = vec![0u32; 400 * 600];
+        let mut canvas = cogitata_render::Canvas::new(&mut pixels, 400, 600).unwrap();
+        let turn_and_back = |paged: &mut Paged, canvas: &mut cogitata_render::Canvas<'_>| {
+            paged.view.go_to_page(3);
+            paged.view.paint(canvas, source, &theme);
+            assert!(paged.view.step(true, true));
+            paged.view.paint(canvas, source, &theme);
+            let before = drawn.get();
+            assert!(paged.view.step(false, true));
+            paged.view.paint(canvas, source, &theme);
+            drawn.get() - before
+        };
+        // As a window has it: the page behind is kept, and turning back draws nothing.
+        assert_eq!(turn_and_back(&mut paged, &mut canvas), 0);
+        // With little memory the page behind is let go: turning back draws it again.
+        let little = Limits { keep_behind: false, ..Limits::default() };
+        paged.view.set_limits(little);
+        assert_eq!(turn_and_back(&mut paged, &mut canvas), 1);
+        // The page ahead is still kept - it is what a quiet moment draws, and here it was in
+        // view a moment ago: there is nothing to draw, and turning to it draws nothing.
+        assert_eq!(paged.work_ahead(source, &theme), Ahead::Nothing);
+        let before = drawn.get();
+        assert!(paged.view.step(true, true));
+        paged.view.paint(&mut canvas, source, &theme);
+        assert_eq!(drawn.get(), before);
+
+        // No page is drawn with more pixels than the view may spend on one, however large it is asked for.
+        paged.view.set_limits(Limits { page_pixels: 400.0 * 600.0, ..little });
+        paged.view.set_zoom(Zoom::Custom(6.0));
+        let frame = paged.view.visible()[0];
+        assert!(
+            frame.scale <= 1.0 + 1.0e-3,
+            "a page of 400 x 600 points at {} pixels to the point",
+            frame.scale
+        );
     }
 
     #[test]

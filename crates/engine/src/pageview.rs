@@ -112,6 +112,27 @@ const MARGINS_REACH: usize = 60;
 /// The margin kept around trimmed pages, as a share of the page.
 const KEPT_MARGIN: f32 = 0.012;
 
+/// What a view may spend on drawn pages. A window on a desk and a phone
+/// have different amounts of memory to give.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Limits {
+    /// A page is never drawn with more pixels than this.
+    pub page_pixels: f32,
+    /// At most this many bytes of drawn pages are kept; those in view
+    /// always are.
+    pub kept_bytes: usize,
+    /// The pages of the row before those in view are kept, so that
+    /// turning back takes no drawing. (Those of the row after them
+    /// always are: they are what is drawn ahead.)
+    pub keep_behind: bool,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { page_pixels: MAX_PAGE_PIXELS, kept_bytes: CACHE_BYTES, keep_behind: true }
+    }
+}
+
 /// One row of the strip: a page, or a pair.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Row {
@@ -190,6 +211,7 @@ pub struct PageView {
     /// Page sizes in points.
     sizes: Vec<(f32, f32)>,
     arrangement: Arrangement,
+    limits: Limits,
     /// Display scale: physical pixels per logical pixel.
     scale: f32,
     view: (f32, f32),
@@ -244,6 +266,7 @@ impl PageView {
         let mut pages = Self {
             sizes,
             arrangement,
+            limits: Limits::default(),
             scale,
             view: (view.0 as f32, view.1 as f32),
             margins: [[0.0; 4]; 2],
@@ -338,7 +361,8 @@ impl PageView {
             let sizes = &self.sizes[first..first + count];
             let area = sizes.iter().map(|(width, height)| width * height).fold(1.0, f32::max);
             let side = sizes.iter().map(|(width, height)| width.max(*height)).fold(1.0, f32::max);
-            let scale = scale.min((MAX_PAGE_PIXELS / area).sqrt()).min(MAX_PAGE_SIDE / side).max(0.01);
+            let most = self.limits.page_pixels.max(1.0);
+            let scale = scale.min((most / area).sqrt()).min(MAX_PAGE_SIDE / side).max(0.01);
             let width = points * scale + gaps;
             let page_height = tallest * scale;
             let x = if width < view_width { ((view_width - width) / 2.0).round() } else { 0.0 };
@@ -468,6 +492,12 @@ impl PageView {
 
     pub fn arrangement(&self) -> Arrangement {
         self.arrangement
+    }
+
+    /// Spend no more than this on drawn pages, from now on.
+    pub fn set_limits(&mut self, limits: Limits) {
+        self.limits = limits;
+        self.lay_out();
     }
 
     pub fn set_zoom(&mut self, zoom: Zoom) {
@@ -854,7 +884,8 @@ impl PageView {
         // The pages of the rows in view, and of a row each side.
         let (first, last) = (self.row_at(self.top), self.row_at(self.top + self.view.1 - 1.0));
         let near = |row: usize| self.rows.get(row).map(|row| row.first..row.first + row.count);
-        let from = near(first.saturating_sub(1)).map_or(0, |pages| pages.start);
+        let behind = if self.limits.keep_behind { first.saturating_sub(1) } else { first };
+        let from = near(behind).map_or(0, |pages| pages.start);
         let to = near(last + 1).or_else(|| near(last)).map_or(0, |pages| pages.end);
         let paints = self.paints;
         // What is in view stays, whatever its size; what is far goes, and
@@ -865,7 +896,7 @@ impl PageView {
             drawn.used == paints || ((from..to).contains(&drawn.page) && !shown.contains(&drawn.page))
         });
         let bytes = |drawn: &[Drawn]| drawn.iter().map(|d| d.pixels.len() * 4).sum::<usize>();
-        while bytes(&self.drawn) > CACHE_BYTES {
+        while bytes(&self.drawn) > self.limits.kept_bytes {
             let oldest =
                 self.drawn.iter().enumerate().filter(|(_, d)| d.used != paints).min_by_key(|(_, d)| d.used);
             match oldest {
