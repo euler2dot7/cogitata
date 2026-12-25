@@ -46,7 +46,7 @@ final class Wire {
         static final int NEW_FONT = 18;
         /** Start a selection at a point: it is drawn out from there. */
         static final int SELECT_FROM = 19;
-        /** Move fixed pages under the finger, by `x` and `y` pixels. */
+        /** Move what lies on a strip - fixed pages, or scrolled text - under the finger, by `x` and `y` pixels. */
         static final int MOVE = 20;
         /** Fixed pages larger (or smaller) by the factor `id` in thousandths, around the point `x`, `y`. */
         static final int LARGER = 21;
@@ -160,7 +160,8 @@ final class Wire {
         static final int BRIGHTNESS = 62;
         static final int OTHER_APPS = 63;
         static final int BOOKS = 64;
-        static final int COUNT = 65;
+        static final int SCROLLING = 65;
+        static final int COUNT = 66;
     }
 
     static final class Field {
@@ -191,7 +192,9 @@ final class Wire {
         static final int LEFT = 11;
         /** Where the selection begins and ends on the screen: "x y x y", -1 for an end that is not in view; empty without a selection. */
         static final int SELECTION = 12;
-        static final int COUNT = 13;
+        /** How far a tap at a side moves scrolled text, in pixels; 0 where pages are turned. */
+        static final int STEP = 13;
+        static final int COUNT = 14;
     }
 
     static final class Flag {
@@ -209,7 +212,7 @@ final class Wire {
         static final int HAS_CONTENTS = 64;
         /** Fixed pages are larger than the reader has them fitted. */
         static final int ENLARGED = 128;
-        /** Fixed pages lie on a strip that moves under the finger. */
+        /** What is read lies on a strip that moves under the finger: fixed pages not shown one whole page at a time, or scrolled text. */
         static final int MOVES = 256;
         /** There is something to do in a quiet moment. */
         static final int WORK = 512;
@@ -245,7 +248,9 @@ final class Wire {
         static final int TRIM = 14;
         /** 1: a fixed page is as wide as the view, not whole in it. */
         static final int FIT_WIDTH = 15;
-        static final int COUNT = 16;
+        /** 1: the text of a book is scrolled, not turned page by page. */
+        static final int SCROLL = 16;
+        static final int COUNT = 17;
     }
 
     /** The formats of books: what each is called, and which endings of a file's name say it. */

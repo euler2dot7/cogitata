@@ -282,6 +282,7 @@ align_left = Sola yaslı
 look_hyphenation = Heceleme
 switch_on = Açık
 switch_off = Kapalı
+look_scrolling = Sürekli kaydırma
 look_taps = Dokunma
 look_rotation = Döndürme
 rotation_locked = Kilitli

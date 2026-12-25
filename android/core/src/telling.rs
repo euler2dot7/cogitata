@@ -76,7 +76,7 @@ impl Reading {
             (flag::TWO_PAGES, pages.last > pages.first || info.shown > 1),
             (flag::HAS_CONTENTS, !self.session.toc().is_empty()),
             (flag::ENLARGED, fixed.is_some_and(Pages::enlarged)),
-            (flag::MOVES, fixed.is_some_and(Pages::moves)),
+            (flag::MOVES, fixed.is_some_and(Pages::moves) || self.session.is_scrolling()),
             // Pages that are pictures can always be drawn ahead; a book
             // of text has its pages to count.
             (flag::WORK, fixed.is_some() || !self.session.pages_counted()),
@@ -110,6 +110,8 @@ impl Reading {
         set(field::FIRST_PAGE, pages.first.to_string());
         set(field::LEFT, left);
         set(field::SELECTION, self.selection_ends());
+        let step = if self.session.is_scrolling() { self.session.scroll_step().round() } else { 0.0 };
+        set(field::STEP, step.to_string());
         record(&fields)
     }
 

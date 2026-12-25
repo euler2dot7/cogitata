@@ -59,6 +59,8 @@ pub struct View {
     pub trim: bool,
     /// A page that is a picture is as wide as the view, not whole in it.
     pub fit_width: bool,
+    /// The text of a book is scrolled as one strip, not turned.
+    pub scroll: bool,
 }
 
 impl View {
@@ -94,6 +96,7 @@ impl View {
             hyphens: at(line::HYPHENS) >= 1.0,
             trim: at(line::TRIM) >= 1.0,
             fit_width: at(line::FIT_WIDTH) >= 1.0,
+            scroll: at(line::SCROLL) >= 1.0,
         })
     }
 
@@ -141,6 +144,13 @@ impl View {
         (left.round() as u32, top.round() as u32, width.max(1.0) as u32, height.max(1.0) as u32)
     }
 
+    /// How high the line of progress along the foot of the view is, in
+    /// pixels, and how much of the view is above its foot: what the
+    /// screen keeps at the bottom is below it.
+    pub fn progress_line(&self) -> (f32, u32) {
+        (self.density, (self.height as f32 - self.insets[3]).max(1.0) as u32)
+    }
+
     /// How the reader has pages that are pictures fitted.
     pub fn fit(&self) -> Zoom {
         if self.fit_width {
@@ -163,7 +173,7 @@ mod tests {
 
     #[test]
     fn a_view_is_a_line_of_numbers_and_nothing_else() {
-        let view = View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48 0 1 0 0").unwrap();
+        let view = View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48 0 1 0 0 0").unwrap();
         assert_eq!((view.width, view.height, view.theme, view.typeface), (1080, 2400, 2, 1));
         let settings = view.settings(false);
         assert_eq!((settings.font_px, settings.line_height), (47.25, 1.5));
@@ -175,15 +185,21 @@ mod tests {
         assert_eq!(view.page_area(), (0, 96, 1080, (2400.0 - 96.0 - 34.0 * 2.625 - 48.0) as u32));
         // Pictures of pages: two on a tablet on its side, else one.
         let pages = |line: &str| View::parse(line).unwrap().settings(true).pages;
-        assert_eq!(pages("2560 1600 2 0 18 0 0 0 0 0 0 0 0 1 0 0"), PageMode::Two);
-        assert_eq!(pages("1600 2560 2 0 18 0 0 0 0 0 0 0 0 1 0 0"), PageMode::One);
-        assert_eq!(pages("2400 1080 2.625 0 18 0 0 0 0 0 0 0 0 1 0 0"), PageMode::One, "a phone on its side");
+        assert_eq!(pages("2560 1600 2 0 18 0 0 0 0 0 0 0 0 1 0 0 0"), PageMode::Two);
+        assert_eq!(pages("1600 2560 2 0 18 0 0 0 0 0 0 0 0 1 0 0 0"), PageMode::One);
+        assert_eq!(
+            pages("2400 1080 2.625 0 18 0 0 0 0 0 0 0 0 1 0 0 0"),
+            PageMode::One,
+            "a phone on its side"
+        );
         assert_eq!(view.settings(false).pages, PageMode::Auto);
-        for bad in ["", "1080 2400", "a b c d e f g h i j k l m n o p", "0 0 1 0 18 0 0 0 0 0 0 0 0 1 0 0"] {
+        for bad in
+            ["", "1080 2400", "a b c d e f g h i j k l m n o p q", "0 0 1 0 18 0 0 0 0 0 0 0 0 1 0 0 0"]
+        {
             assert_eq!(View::parse(bad), None, "{bad}");
         }
         // What is out of range is brought into it, not refused.
-        let odd = View::parse("100 100 99 9 900 9 9 9 -5 NaN 0 0 7 0 1 0").unwrap();
+        let odd = View::parse("100 100 99 9 900 9 9 9 -5 NaN 0 0 7 0 1 0 0").unwrap();
         assert_eq!((odd.theme, odd.text_size, odd.spacing, odd.margins, odd.density), (3, 40.0, 2, 2, 8.0));
         assert_eq!((odd.typeface, odd.ragged, odd.hyphens, odd.trim), (2, true, false, true));
         assert_eq!(THEMES[3].background, Color(0, 0, 0));
@@ -192,9 +208,14 @@ mod tests {
             (view.fit(), view.arrangement().trim, view.arrangement().cover),
             (Zoom::FitPage, false, false)
         );
-        let wide = View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48 0 1 1 1").unwrap();
+        let wide = View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48 0 1 1 1 0").unwrap();
         assert_eq!((wide.fit(), wide.arrangement().trim), (Zoom::FitWidth, true));
-        assert_eq!(View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48 0 1 1"), None, "a number is missing");
+        assert_eq!(View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48 0 1 1 1"), None, "a number is missing");
+        // Scrolled or turned; and where the line of progress is: above what the screen keeps at its foot.
+        assert!(
+            !wide.scroll && View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48 0 1 1 1 1").unwrap().scroll
+        );
+        assert_eq!(wide.progress_line(), (2.625, 2400 - 48));
         assert_eq!(odd.insets, [0.0; 4]);
     }
 }

@@ -27,6 +27,8 @@ final class State {
     final int left;
     /** Where the selection begins and ends on the screen; -1 for an end that is not in view. */
     final int fromX, fromY, toX, toY;
+    /** How far a tap at a side moves scrolled text, in pixels; 0 where pages are turned. */
+    final int step;
 
     /** From the record the core gives: its fields stand where {@link Wire.Field} says. */
     State(String record) {
@@ -58,6 +60,7 @@ final class State {
         pages = (int) number(at(f, Wire.Field.PAGES), 0f);
         firstPage = (int) number(at(f, Wire.Field.FIRST_PAGE), 0f);
         left = (int) number(at(f, Wire.Field.LEFT), 0f);
+        step = Math.max(0, (int) number(at(f, Wire.Field.STEP), 0f));
         String ends = at(f, Wire.Field.SELECTION);
         long[] end = numbers(ends, 4);
         boolean chosen = !ends.isEmpty();

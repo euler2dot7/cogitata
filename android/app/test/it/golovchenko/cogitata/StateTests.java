@@ -24,6 +24,7 @@ final class StateTests {
         f[Wire.Field.FIRST_PAGE] = "11";
         f[Wire.Field.LEFT] = "7";
         f[Wire.Field.SELECTION] = selection;
+        f[Wire.Field.STEP] = "0";
         return String.join(Wire.FIELD, f);
     }
 
@@ -46,6 +47,16 @@ final class StateTests {
             same("true false false true", whole.fixedPages + " " + whole.enlarged + " " + whole.moves + " " + whole.work);
             State large = new State(record("3 / 12", Wire.Flag.FIXED | Wire.Flag.ENLARGED | Wire.Flag.MOVES, ""));
             same("true true", large.enlarged + " " + large.moves);
+        });
+        check("R26 scrolled text moves under the finger, and a tap moves it by the step the core gives", () -> {
+            String turned = record("3 / 12", 0, "");
+            same("false 0", new State(turned).moves + " " + new State(turned).step);
+            String[] f = record("3 / 12", Wire.Flag.MOVES, "").split(Wire.FIELD, -1);
+            f[Wire.Field.STEP] = "1830";
+            State scrolled = new State(String.join(Wire.FIELD, f));
+            same("true false 1830", scrolled.moves + " " + scrolled.fixedPages + " " + scrolled.step);
+            f[Wire.Field.STEP] = "-5";
+            same(0, new State(String.join(Wire.FIELD, f)).step);
         });
         check("R21 the ends of a selection, for its handles; none without one", () -> {
             State chosen = new State(record("1 / 2", Wire.Flag.SELECTING, "10 20 -1 -1"));

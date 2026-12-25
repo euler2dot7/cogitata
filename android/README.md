@@ -18,14 +18,21 @@ test plan, and what was measured.
 - **Reading:** a tap at the right or a stroke to the left turns the page; so do the volume keys.
   A tap in the middle shows the bars. The book opens where it was left. Under the page: the
   time, the battery, the page, and the pages left in the chapter. The screen stays lit while
-  pages are turned. A finger along the left edge sets the brightness.
+  pages are turned. A finger along the left edge sets the brightness. Along the foot of the
+  page a thin line says how far into the book the reader is, cut where its chapters begin, as
+  in the window of the desktop.
+- **Scrolling:** a book of text can be read as one strip instead: it moves under the finger,
+  goes on when thrown, and a tap at a side glides on by a screen. Chapter follows chapter. A
+  page is still a page: its number, a bookmark and the place kept are the same either way
+  (but where two pages lie side by side, on a tablet on its side, scrolled text is one column
+  with pages of its own).
 - **Notes of the book:** a tap on the number of a note shows the note over the foot of the page.
 - **Bars:** at the top, the title and the part. At the bottom, in reach of a thumb: a slider
   through the book and the page number (tap it to go to a page); contents, bookmarks and
   highlights; search; bookmark; the look.
 - **Look:** theme (as the system, light, sepia, dark, black), brightness, text size, typeface
   (serif, sans, or font files of the reader's own), line spacing, margins, justified or ragged
-  text, hyphenation, which side of the screen turns the page (for the right hand, for one
+  text, hyphenation, scrolling, which side of the screen turns the page (for the right hand, for one
   thumb, for the left hand), and whether the screen turns with the device. Two fingers on a
   page of text change its size.
 - **Marks:** hold a word, then draw the selection out by its two handles. Highlight in four

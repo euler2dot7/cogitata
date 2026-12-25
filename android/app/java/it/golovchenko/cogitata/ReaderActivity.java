@@ -463,8 +463,21 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
             bars.show(true);
             return;
         }
-        // (Where a page is taller than the screen, the core moves down it before it turns it.)
-        desk.act(meant == Zones.Tap.FORWARD ? Core.NEXT : Core.PREVIOUS, 0, 0, 0, null);
+        step(meant == Zones.Tap.FORWARD);
+    }
+
+    /**
+     * On by what the reader takes in at once, or back: a page is turned, a
+     * strip of fixed pages moved down (the core moves down a page taller
+     * than the screen before it turns it), and scrolled text glides by the
+     * step the core gives, so that the eye can follow the line it was on.
+     */
+    private void step(boolean forward) {
+        if (state != null && state.step > 0) {
+            page.glide(forward ? -state.step : state.step);
+        } else {
+            desk.act(forward ? Core.NEXT : Core.PREVIOUS, 0, 0, 0, null);
+        }
     }
 
     private void outside(String address) {
@@ -480,7 +493,7 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
         if (over != null || bars.shown()) {
             return;
         }
-        desk.act(forward ? Core.NEXT : Core.PREVIOUS, 0, 0, 0, null);
+        step(forward);
     }
 
     @Override
@@ -549,12 +562,12 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
                 case KeyEvent.KEYCODE_PAGE_DOWN:
                 case KeyEvent.KEYCODE_DPAD_RIGHT:
                 case KeyEvent.KEYCODE_SPACE:
-                    desk.act(Core.NEXT, 0, 0, 0, null);
+                    step(true);
                     return true;
                 case KeyEvent.KEYCODE_VOLUME_UP:
                 case KeyEvent.KEYCODE_PAGE_UP:
                 case KeyEvent.KEYCODE_DPAD_LEFT:
-                    desk.act(Core.PREVIOUS, 0, 0, 0, null);
+                    step(false);
                     return true;
                 default:
                     break;

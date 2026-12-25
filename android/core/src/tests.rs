@@ -45,7 +45,7 @@ fn book(name: &str) -> PathBuf {
 }
 
 fn view() -> View {
-    View::parse("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0").unwrap()
+    View::parse("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 0").unwrap()
 }
 
 fn fields(record: &str) -> Vec<String> {
@@ -160,7 +160,7 @@ fn a_book_is_opened_read_and_marked() {
     assert_eq!(again.list(list::HIGHLIGHTS), "");
 
     // Another look: the same place, another theme and size.
-    again.set_view(View::parse("720 400 2 2 22 2 2 1 0 0 0 0 1 0 0 0").unwrap());
+    again.set_view(View::parse("720 400 2 2 22 2 2 1 0 0 0 0 1 0 0 0 0").unwrap());
     let state = fields(&again.state());
     assert_eq!(state[2], "Part Two");
     assert_eq!(
@@ -212,7 +212,7 @@ fn the_text_is_set_as_the_reader_wants_at_the_same_place() {
         before[field::LEFT as usize]
     );
     // Ragged, unhyphenated, in the reader's own font (there is none: the device's stands in).
-    reading.set_view(View::parse("360 640 1 3 18 0 1 2 0 0 0 0 1 0 0 0").unwrap());
+    reading.set_view(View::parse("360 640 1 3 18 0 1 2 0 0 0 0 1 0 0 0 0").unwrap());
     let after = fields(&reading.state());
     assert_eq!((after[2].as_str(), after[4].as_str()), ("Part Two", before[4].as_str()));
     assert_eq!(reading.act(ask::NEW_FONT, 0.0, 0.0, 0), Outcome::Changed);
@@ -351,7 +351,7 @@ fn dark(reading: &mut Reading, (width, height): (u32, u32), x: u32, y: u32) -> b
 /// marked by the engine's page view (D20), one whole page at a time.
 #[test]
 fn fixed_pages_are_turned_and_gone_to() {
-    let mut reading = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0");
+    let mut reading = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 0");
     assert_eq!(told(&mut reading, field::LABEL), "1 / 12");
     let now = flags(&mut reading);
     assert_eq!(
@@ -406,7 +406,7 @@ fn fixed_pages_are_turned_and_gone_to() {
 /// core alone knows where they are.
 #[test]
 fn fixed_pages_are_made_larger_moved_and_fitted_again() {
-    let mut reading = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0");
+    let mut reading = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 0");
     assert_eq!(reading.act(ask::PAGE, 0.0, 0.0, 3), Outcome::Changed);
     // Twice as large, around a point: the page moves under the finger from then on.
     assert_eq!(reading.act(ask::LARGER, 180.0, 300.0, 2000), Outcome::Changed);
@@ -445,7 +445,7 @@ fn fixed_pages_are_made_larger_moved_and_fitted_again() {
 #[test]
 fn fixed_pages_fill_the_width_and_lose_their_margins() {
     // On its side, a phone: the page is far taller than the view.
-    let mut reading = sheets("640 360 1 0 18 0 1 0 0 0 0 0 0 1 0 1");
+    let mut reading = sheets("640 360 1 0 18 0 1 0 0 0 0 0 0 1 0 1 0");
     assert_eq!(flags(&mut reading) & (flag::MOVES | flag::ENLARGED), flag::MOVES);
     assert_eq!(reading.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Changed);
     assert_eq!(told(&mut reading, field::LABEL), "1 / 12", "further down the same page");
@@ -461,17 +461,17 @@ fn fixed_pages_fill_the_width_and_lose_their_margins() {
     assert_eq!(reading.act(ask::MOVE, 0.0, 120.0, 0), Outcome::Changed);
 
     // Whole, the page has its margins; trimmed, its print reaches the sides of the view.
-    let mut whole = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0");
+    let mut whole = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 0");
     assert!(!dark(&mut whole, (360, 640), 30, 300));
-    whole.set_view(View::parse("360 640 1 0 18 0 1 0 0 0 0 0 0 1 1 0").unwrap());
+    whole.set_view(View::parse("360 640 1 0 18 0 1 0 0 0 0 0 0 1 1 0 0").unwrap());
     assert!(dark(&mut whole, (360, 640), 30, 300), "the margins are cut");
     assert_eq!(told(&mut whole, field::LABEL), "1 / 12");
-    whole.set_view(View::parse("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0").unwrap());
+    whole.set_view(View::parse("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 0").unwrap());
     assert!(!dark(&mut whole, (360, 640), 30, 300), "and there again");
 
     // Trimmed from the start, at a place: the same page, cut.
     let place = Locator { chapter: 6, position: Position::default() };
-    let view = View::parse("360 640 1 2 18 0 1 0 0 0 0 0 0 1 1 0").unwrap();
+    let view = View::parse("360 640 1 2 18 0 1 0 0 0 0 0 0 1 1 0 0").unwrap();
     let mut trimmed = Reading::of(Box::new(Sheets::new(12)), "sheets.pdf", "sheets", None, view, Some(place));
     assert_eq!(told(&mut trimmed, field::LABEL), "7 / 12");
     // In the dark theme light and dark change places: the print is light.
@@ -482,18 +482,18 @@ fn fixed_pages_fill_the_width_and_lose_their_margins() {
 /// and the quiet moments, which end.
 #[test]
 fn fixed_pages_lie_in_pairs_and_are_drawn_ahead() {
-    let mut reading = sheets("1280 800 1 0 18 0 1 0 0 0 0 0 0 1 0 0");
+    let mut reading = sheets("1280 800 1 0 18 0 1 0 0 0 0 0 0 1 0 0 0");
     assert_eq!(reading.act(ask::PAGE, 0.0, 0.0, 5), Outcome::Changed);
     assert_eq!(told(&mut reading, field::LABEL), "5\u{2013}6 / 12");
     assert_eq!(flags(&mut reading) & flag::TWO_PAGES, flag::TWO_PAGES);
     assert_eq!(reading.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Changed);
     assert_eq!(told(&mut reading, field::LABEL), "7\u{2013}8 / 12");
     // A phone on its side shows one, however wide it is.
-    let mut phone = sheets("800 360 1 0 18 0 1 0 0 0 0 0 0 1 0 0");
+    let mut phone = sheets("800 360 1 0 18 0 1 0 0 0 0 0 0 1 0 0 0");
     assert_eq!(told(&mut phone, field::LABEL), "1 / 12");
 
     // The page that will be wanted next is drawn in a quiet moment, and then there is nothing to do.
-    let mut reading = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 1 0");
+    let mut reading = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 1 0 0");
     assert!(dark(&mut reading, (360, 640), 180, 300));
     let mut turns = 0;
     loop {
@@ -512,7 +512,7 @@ fn fixed_pages_lie_in_pairs_and_are_drawn_ahead() {
     assert!(dark(&mut reading, (360, 640), 180, 300));
 
     // What the screen keeps at its left and right (a camera, a phone on its side) stays paper.
-    let mut kept = sheets("360 640 1 0 18 0 1 0 40 30 20 10 0 1 1 0");
+    let mut kept = sheets("360 640 1 0 18 0 1 0 40 30 20 10 0 1 1 0 0");
     assert!(dark(&mut kept, (360, 640), 190, 300));
     assert!(!dark(&mut kept, (360, 640), 20, 300), "left of the pages");
     assert!(!dark(&mut kept, (360, 640), 350, 300), "right of them");
@@ -523,7 +523,7 @@ fn fixed_pages_lie_in_pairs_and_are_drawn_ahead() {
 /// R11: words are looked for on the pages themselves.
 #[test]
 fn words_are_found_on_fixed_pages() {
-    let mut reading = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0");
+    let mut reading = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 0");
     assert!(reading.find("page 4 line 7", true));
     assert_eq!(told(&mut reading, field::LABEL), "4 / 12");
     assert_eq!(told(&mut reading, field::NOTICE), "", "nothing to tell when it is found");
@@ -545,4 +545,134 @@ fn words_are_found_on_fixed_pages() {
     assert_eq!(told(&mut reading, field::LABEL), "4 / 12");
     assert!(!reading.find("  ", true), "nothing to look for");
     assert_eq!(told(&mut reading, field::NOTICE), "");
+}
+
+// ----- Scrolled text, and the line of progress -----------------------------
+
+/// R26, D26: a book of text scrolled under the finger - the engine's
+/// strip, by the numbers the app sends.
+#[test]
+fn text_is_scrolled_under_the_finger() {
+    let folder = book("scrolled");
+    let file = folder.join("book.fb2");
+    let scrolled = "360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 1";
+    let mut reading =
+        Reading::open(&file, "book.fb2", None, View::parse(scrolled).unwrap(), None, "", false).unwrap();
+    let now = flags(&mut reading);
+    assert_eq!(now & (flag::MOVES | flag::FIXED | flag::ENLARGED), flag::MOVES, "a strip of text");
+    let step: f32 = told(&mut reading, field::STEP).parse().unwrap();
+    assert!(step > 400.0 && step < 640.0, "a tap moves it by most of a screen: {step}");
+    assert_eq!(told(&mut reading, field::PLACE), "0 0 0 0");
+
+    // The finger moves up by a hundred pixels: the text goes with it, a few lines on.
+    assert_eq!(reading.act(ask::MOVE, 0.0, -100.0, 0), Outcome::Changed);
+    let place = told(&mut reading, field::PLACE);
+    assert_ne!(place, "0 0 0 0");
+    assert_eq!(told(&mut reading, field::SECTION), "Part One");
+    // Sideways it does not go.
+    assert_eq!(reading.act(ask::MOVE, 300.0, 0.0, 0), Outcome::Nothing);
+    assert_eq!(told(&mut reading, field::PLACE), place);
+    // It is painted there, with what is above the text and below it left as paper.
+    let mut pixels = vec![0x00FF_00FFu32; 360 * 640];
+    assert!(reading.paint(&mut pixels, 360, 640));
+    assert!(!pixels.contains(&0x00FF_00FF));
+    assert_eq!(pixels[0], Theme::LIGHT.background.to_pixel());
+
+    // A tap at the side: on by a step, and back; the screen turned: the same line at the top.
+    assert_eq!(reading.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Changed);
+    let further = told(&mut reading, field::PLACE);
+    assert_ne!(further, place);
+    reading.set_view(View::parse("640 360 1 0 18 0 1 0 0 0 0 0 0 1 0 0 1").unwrap());
+    assert_eq!(told(&mut reading, field::PLACE), further);
+    reading.set_view(View::parse(scrolled).unwrap());
+    assert_eq!(reading.act(ask::PREVIOUS, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::PLACE), place);
+
+    // Through the end of the first part into the second, without a turn of a page.
+    let mut moves = 0;
+    while told(&mut reading, field::SECTION) == "Part One" {
+        assert_eq!(reading.act(ask::MOVE, 0.0, -600.0, 0), Outcome::Changed);
+        moves += 1;
+        assert!(moves < 200, "the part does not end");
+    }
+    assert_eq!(told(&mut reading, field::SECTION), "Part Two");
+    // To the ends of the book, and no further; what is no number moves nothing.
+    assert_eq!(reading.act(ask::MOVE, 0.0, -1.0e9, 0), Outcome::Changed);
+    assert_eq!(reading.act(ask::MOVE, 0.0, -50.0, 0), Outcome::Nothing, "the last line is at the foot");
+    assert_eq!(reading.act(ask::MOVE, 0.0, 1.0e9, 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::PLACE), "0 0 0 0");
+    assert_eq!(reading.act(ask::MOVE, 0.0, 50.0, 0), Outcome::Nothing, "the first line is at the top");
+    assert_eq!(reading.act(ask::MOVE, f32::NAN, f32::NAN, 0), Outcome::Nothing);
+
+    // Pages turned again, at the line the reader scrolled to; and the place kept is that line.
+    assert_eq!(reading.act(ask::MOVE, 0.0, -100.0, 0), Outcome::Changed);
+    reading.set_view(View::parse("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 0").unwrap());
+    assert_eq!(flags(&mut reading) & flag::MOVES, 0);
+    assert_eq!(told(&mut reading, field::STEP), "0");
+    assert_eq!(told(&mut reading, field::PLACE), place);
+    assert_eq!(reading.act(ask::MOVE, 0.0, -100.0, 0), Outcome::Nothing, "pages are turned");
+
+    // A book shorter than the screen has nowhere to go.
+    let short = "<?xml version=\"1.0\"?><FictionBook><description><title-info><book-title>Short</book-title>\
+                 </title-info></description><body><section><p>One line.</p></section></body></FictionBook>";
+    std::fs::write(folder.join("short.fb2"), short).unwrap();
+    let view = View::parse(scrolled).unwrap();
+    let mut little =
+        Reading::open(&folder.join("short.fb2"), "short.fb2", None, view, None, "", false).unwrap();
+    assert_eq!(little.act(ask::MOVE, 0.0, -100.0, 0), Outcome::Nothing);
+    assert_eq!(little.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Nothing);
+
+    // Pages that are pictures have their own way of moving: the choice is not theirs.
+    let mut sheets = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 1");
+    assert_eq!(flags(&mut sheets) & flag::MOVES, 0);
+    assert_eq!(told(&mut sheets, field::STEP), "0");
+    assert_eq!(sheets.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(told(&mut sheets, field::LABEL), "2 / 12");
+}
+
+/// R27, D27: along the foot of the page, how far the reader is.
+#[test]
+fn a_line_along_the_foot_says_how_far_the_reader_is() {
+    // The row of the line, and whether a point of it is of the part that is read.
+    let foot = |reading: &mut Reading, size: (u32, u32), row: u32| -> Vec<u32> {
+        let mut pixels = vec![0u32; (size.0 * size.1) as usize];
+        assert!(reading.paint(&mut pixels, size.0, size.1));
+        pixels[(row * size.0) as usize..((row + 1) * size.0) as usize].to_vec()
+    };
+    // A book of pages that are pictures: read to the end of page 6 of 12, the line is half filled.
+    let mut reading = sheets("360 640 2 0 18 0 1 0 0 0 0 0 0 1 0 0 0");
+    assert_eq!(reading.act(ask::PAGE, 0.0, 0.0, 6), Outcome::Changed);
+    let line = foot(&mut reading, (360, 640), 638);
+    let paper = Theme::LIGHT.background.to_pixel();
+    assert!(
+        line.iter().filter(|pixel| **pixel == paper).count() <= 30,
+        "only the cuts between chapters are paper"
+    );
+    assert_eq!(line[10], line[170], "read");
+    assert_eq!(line[190], line[350], "not read yet");
+    assert_ne!(line[170], line[190]);
+    // Six pixels high at two pixels to the point: not higher.
+    assert!(foot(&mut reading, (360, 640), 633)
+        .iter()
+        .all(|pixel| *pixel != line[10] && *pixel != line[350]));
+    // The twelve parts of the book are cut apart.
+    assert!(line.iter().filter(|pixel| **pixel == paper).count() >= 8, "{:?}", &line[..40]);
+
+    // What the screen keeps at its foot is below the line.
+    let mut kept = sheets("360 640 2 0 18 0 1 0 0 0 0 20 0 1 0 0 0");
+    assert_eq!(kept.act(ask::PAGE, 0.0, 0.0, 12), Outcome::Changed);
+    assert!(foot(&mut kept, (360, 640), 638).iter().all(|pixel| *pixel == paper));
+    let line = foot(&mut kept, (360, 640), 618);
+    assert!(line[5] != paper && line[5] == line[350], "read to the end");
+
+    // A book of text: nothing read at its first page, all of it at its last.
+    let folder = book("progress");
+    let mut text =
+        Reading::open(&folder.join("book.fb2"), "book.fb2", None, view(), None, "", false).unwrap();
+    let start = foot(&mut text, (360, 640), 639);
+    assert_eq!(start[5], start[350], "nothing read");
+    assert_ne!(start[5], Theme::LIGHT.background.to_pixel());
+    assert_eq!(text.act(ask::SLIDE, 1.0, 0.0, 0), Outcome::Changed);
+    let end = foot(&mut text, (360, 640), 639);
+    assert_ne!(end[5], start[5], "read");
 }

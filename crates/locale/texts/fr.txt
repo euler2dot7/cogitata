@@ -282,6 +282,7 @@ align_left = À gauche
 look_hyphenation = Césure
 switch_on = Oui
 switch_off = Non
+look_scrolling = Défilement
 look_taps = Zones tactiles
 look_rotation = Rotation
 rotation_locked = Verrouillée

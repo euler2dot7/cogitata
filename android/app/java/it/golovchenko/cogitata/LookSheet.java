@@ -115,6 +115,9 @@ final class LookSheet extends ScrollView {
                     choice -> look.ragged = choice == 1));
             row(T.HYPHENATION, choices(names(T.ON, T.OFF), look.hyphens ? 0 : 1, Chosen.PAGE,
                     choice -> look.hyphens = choice == 0));
+            // The text as one strip that moves under the finger, or pages that are turned.
+            row(T.SCROLLING, choices(names(T.ON, T.OFF), look.scroll ? 0 : 1, Chosen.PAGE,
+                    choice -> look.scroll = choice == 0));
         }
         if (pdf) {
             row(T.SHOW_AS, choices(names(T.PAGES, T.TEXT), book.asText ? 1 : 0, Chosen.SHOW_AS,

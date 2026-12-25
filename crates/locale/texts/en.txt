@@ -340,6 +340,9 @@ align_left <=16 = Left
 look_hyphenation <=18 = Hyphenation
 switch_on <=10 = On
 switch_off <=10 = Off
+# The text of a book moves under the finger as one strip, instead of
+# being turned page by page: a setting that is on or off.
+look_scrolling <=18 = Scrolling
 # Which side of the screen turns the page forward when it is tapped.
 look_taps <=18 = Taps
 # Whether the picture turns when the phone is turned ("Auto"), or stays.

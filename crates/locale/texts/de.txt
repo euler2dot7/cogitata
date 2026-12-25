@@ -282,6 +282,7 @@ align_left = Linksbündig
 look_hyphenation = Silbentrennung
 switch_on = Ein
 switch_off = Aus
+look_scrolling = Scrollen
 look_taps = Tippbereiche
 look_rotation = Drehung
 rotation_locked = Gesperrt

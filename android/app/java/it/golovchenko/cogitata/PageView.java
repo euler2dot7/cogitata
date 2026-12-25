@@ -61,6 +61,8 @@ final class PageView extends View {
         void brighter(float by);
     }
 
+    /** How long a glide takes, in milliseconds: long enough for the eye to follow the line it was on. */
+    private static final int GLIDE = 280;
     /** A second tap on fixed pages makes them so much larger. */
     private static final float DOUBLE_TAP = 2.2f;
     /** The share of the width, at the left, where a finger moved up or down changes the brightness. */
@@ -252,9 +254,27 @@ final class PageView extends View {
         return state != null && state.fixedPages;
     }
 
-    /** Whether the pages lie on a strip that moves under the finger. */
+    /** Whether what is read lies on a strip that moves under the finger: fixed pages, or scrolled text. */
     private boolean moves() {
-        return fixed() && state.moves;
+        return state != null && state.moves;
+    }
+
+    /**
+     * Move the strip by so many pixels, gliding: what a tap at a side does
+     * to scrolled text. A glide still going is finished at once first, so
+     * that two taps are two steps.
+     */
+    void glide(float dy) {
+        if (!thrown.isFinished()) {
+            int rest = thrown.getFinalY() - thrown.getCurrY();
+            thrown.forceFinished(true);
+            if (hand != null && rest != 0) {
+                hand.moved(0f, rest);
+            }
+        }
+        thrownX = thrownY = 0;
+        thrown.startScroll(0, 0, 0, Math.round(dy), GLIDE);
+        postInvalidateOnAnimation();
     }
 
     /** Pages that were thrown go on, slower and slower, a frame at a time. */
@@ -294,7 +314,10 @@ final class PageView extends View {
             // A finger on pages that were thrown stops them.
             thrown.forceFinished(true);
             boolean large = fixed() && state.enlarged;
-            dimming = !large && downX < getWidth() * EDGE && handleAt(downX, downY) == 0;
+            // (Text that is scrolled is moved by the same stroke up and down: the edge that
+            // is for the brightness is half as wide there, and the rest is for the text.)
+            float edge = moves() && !fixed() ? EDGE / 2f : EDGE;
+            dimming = !large && downX < getWidth() * edge && handleAt(downX, downY) == 0;
             // A handle of the selection taken hold of: the selection is
             // drawn out anew from its other end.
             int handle = handleAt(downX, downY);

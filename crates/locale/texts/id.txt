@@ -282,6 +282,7 @@ align_left = Rata kiri
 look_hyphenation = Pemenggalan kata
 switch_on = Aktif
 switch_off = Nonaktif
+look_scrolling = Pengguliran
 look_taps = Ketukan
 look_rotation = Rotasi
 rotation_locked = Terkunci

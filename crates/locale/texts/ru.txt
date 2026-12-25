@@ -282,6 +282,7 @@ align_left = По левому краю
 look_hyphenation = Переносы
 switch_on = Вкл.
 switch_off = Выкл.
+look_scrolling = Прокрутка
 look_taps = Касания
 look_rotation = Поворот экрана
 rotation_locked = Заблокирован

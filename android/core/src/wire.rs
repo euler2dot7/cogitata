@@ -99,7 +99,8 @@ numbers! {
         NEW_FONT = 18,
         /// Start a selection at a point: it is drawn out from there.
         SELECT_FROM = 19,
-        /// Move fixed pages under the finger, by `x` and `y` pixels.
+        /// Move what lies on a strip - fixed pages, or scrolled text -
+        /// under the finger, by `x` and `y` pixels.
         MOVE = 20,
         /// Fixed pages larger (or smaller) by the factor `id` in
         /// thousandths, around the point `x`, `y`.
@@ -192,6 +193,9 @@ numbers! {
         /// Where the selection begins and ends on the screen: "x y x y",
         /// -1 for an end that is not in view; empty without a selection.
         SELECTION = 12,
+        /// How far a tap at a side moves scrolled text, in pixels; 0
+        /// where pages are turned.
+        STEP = 13,
     }
 }
 
@@ -209,7 +213,8 @@ numbers! {
         HAS_CONTENTS = 64,
         /// Fixed pages are larger than the reader has them fitted.
         ENLARGED = 128,
-        /// Fixed pages lie on a strip that moves under the finger.
+        /// What is read lies on a strip that moves under the finger:
+        /// fixed pages not shown one whole page at a time, or scrolled text.
         MOVES = 256,
         /// There is something to do in a quiet moment.
         WORK = 512,
@@ -246,6 +251,8 @@ numbers! {
         TRIM = 14,
         /// 1: a fixed page is as wide as the view, not whole in it.
         FIT_WIDTH = 15,
+        /// 1: the text of a book is scrolled, not turned page by page.
+        SCROLL = 16,
     }
 }
 
@@ -317,6 +324,7 @@ pub const TEXTS: &[(&str, Text)] = &[
     ("BRIGHTNESS", say::LOOK_BRIGHTNESS),
     ("OTHER_APPS", say::OTHER_APPS),
     ("BOOKS", say::BOOKS),
+    ("SCROLLING", say::LOOK_SCROLLING),
 ];
 
 /// The texts of the interface in the language spoken, in the order of

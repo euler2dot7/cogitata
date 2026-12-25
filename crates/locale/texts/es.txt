@@ -282,6 +282,7 @@ align_left = Izquierda
 look_hyphenation = Dividir palabras
 switch_on = Sí
 switch_off = No
+look_scrolling = Desplazamiento
 look_taps = Toques
 look_rotation = Rotación
 rotation_locked = Bloqueada

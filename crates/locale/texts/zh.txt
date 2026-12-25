@@ -282,6 +282,7 @@ align_left = 左对齐
 look_hyphenation = 断字
 switch_on = 开
 switch_off = 关
+look_scrolling = 滚动
 look_taps = 点按
 look_rotation = 旋转
 rotation_locked = 锁定

@@ -282,6 +282,7 @@ align_left = À esquerda
 look_hyphenation = Hifenização
 switch_on = Sim
 switch_off = Não
+look_scrolling = Rolagem
 look_taps = Toques
 look_rotation = Rotação
 rotation_locked = Bloqueada

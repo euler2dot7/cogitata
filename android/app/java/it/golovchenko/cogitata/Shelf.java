@@ -75,6 +75,8 @@ final class Shelf implements Library {
         boolean trim = true;
         /** A fixed page is as wide as the screen, and moved up and down. */
         boolean fitWidth;
+        /** The text of a book is one strip that moves under the finger; else its pages are turned. */
+        boolean scroll;
         /** Which sides turn forward: 0 the right one, 1 both, 2 the left one. */
         int taps;
         /** The picture stays as it is when the phone is turned. */
@@ -129,6 +131,7 @@ final class Shelf implements Library {
             n[Wire.Line.HYPHENS] = hyphens ? 1 : 0;
             n[Wire.Line.TRIM] = trim ? 1 : 0;
             n[Wire.Line.FIT_WIDTH] = fitWidth ? 1 : 0;
+            n[Wire.Line.SCROLL] = scroll ? 1 : 0;
             StringBuilder line = new StringBuilder();
             for (float number : n) {
                 // Whole numbers without a point: they are sizes and choices.
@@ -413,6 +416,7 @@ final class Shelf implements Library {
         look.hyphens = is("hyphens", look.hyphens);
         look.trim = is("trim", look.trim);
         look.fitWidth = is("fitWidth", look.fitWidth);
+        look.scroll = is("scroll", look.scroll);
         look.taps = whole("taps", look.taps);
         look.locked = is("locked", look.locked);
         look.brightness = number("brightness", look.brightness);
@@ -430,6 +434,7 @@ final class Shelf implements Library {
         kept.put("hyphens", String.valueOf(look.hyphens));
         kept.put("trim", String.valueOf(look.trim));
         kept.put("fitWidth", String.valueOf(look.fitWidth));
+        kept.put("scroll", String.valueOf(look.scroll));
         kept.put("taps", String.valueOf(look.taps));
         kept.put("locked", String.valueOf(look.locked));
         kept.put("brightness", String.valueOf(look.brightness));

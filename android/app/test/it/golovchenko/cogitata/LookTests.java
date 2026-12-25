@@ -8,12 +8,12 @@ final class LookTests {
     private LookTests() {}
 
     static void all() {
-        check("R7 R25 the look at first", () -> same("-1 18.0 1 1 0 false true true false 0 false -1.0",
+        check("R7 R25 the look at first", () -> same("-1 18.0 1 1 0 false true true false false 0 false -1.0",
                 words(new Fakes.Room().shelf().look())));
         check("R7 R25 the look is there after the app is started again", () -> {
             Fakes.Room room = new Fakes.Room();
             room.shelf().keep(other());
-            same("3 21.5 2 0 2 true false false true 2 true 0.37", words(room.shelf().look()));
+            same("3 21.5 2 0 2 true false false true true 2 true 0.37", words(room.shelf().look()));
         });
         check("R7 R25 the look can be put back to what it was at first", () -> {
             Fakes.Room room = new Fakes.Room();
@@ -28,11 +28,14 @@ final class LookTests {
             for (int i = 0; i < old.length; i += 2) {
                 room.kept.values.put((String) old[i], old[i + 1]);
             }
-            same(words(other()), words(room.shelf().look()));
+            // (That version knew nothing of scrolling: pages are turned, as it turned them.)
+            Shelf.Look then = other();
+            then.scroll = false;
+            same(words(then), words(room.shelf().look()));
             // Kept anew it is text, and says the same.
             room.shelf().keep(room.shelf().look());
             same("3", room.kept.values.get("theme"));
-            same(words(other()), words(room.shelf().look()));
+            same(words(then), words(room.shelf().look()));
         });
         check("R7 R25 what cannot be read of a look is as at first, the rest is as chosen", () -> {
             Fakes.Room room = new Fakes.Room();
@@ -41,7 +44,7 @@ final class LookTests {
             room.kept.values.put("size", "");
             room.kept.values.put("hyphens", "perhaps");
             room.kept.values.put("ragged", 1);
-            same("-1 18.0 2 0 2 false true false true 2 true 0.37", words(room.shelf().look()));
+            same("-1 18.0 2 0 2 false true false true true 2 true 0.37", words(room.shelf().look()));
         });
         check("R7 the theme of the system is light by day and dark by night; a chosen one stays", () -> {
             Shelf.Look look = new Shelf.Look();
@@ -72,6 +75,10 @@ final class LookTests {
             same("1 0 0 1", n[Wire.Line.RAGGED] + " " + n[Wire.Line.HYPHENS] + " " + n[Wire.Line.TRIM] + " "
                     + n[Wire.Line.FIT_WIDTH]);
         });
+        check("R26 D18 pages are turned at first; scrolling is told to the core where it looks for it", () -> {
+            same("0", new Shelf.Look().line(1, 1, 1f, 1f, false, new int[4]).split(" ")[Wire.Line.SCROLL]);
+            same("1", other().line(1, 1, 1f, 1f, false, new int[4]).split(" ")[Wire.Line.SCROLL]);
+        });
         check("R7 the line for the core has the dark theme by night", () -> same("2",
                 new Shelf.Look().line(1, 1, 1f, 1f, true, new int[4]).split(" ")[Wire.Line.THEME]));
         check("R7 a size that is no whole number keeps its part", () -> {
@@ -93,6 +100,7 @@ final class LookTests {
         look.hyphens = false;
         look.trim = false;
         look.fitWidth = true;
+        look.scroll = true;
         look.taps = 2;
         look.locked = true;
         look.brightness = 0.37f;
@@ -101,7 +109,7 @@ final class LookTests {
 
     private static String words(Shelf.Look look) {
         return look.theme + " " + look.size + " " + look.spacing + " " + look.margins + " " + look.typeface + " "
-                + look.ragged + " " + look.hyphens + " " + look.trim + " " + look.fitWidth + " " + look.taps + " "
-                + look.locked + " " + look.brightness;
+                + look.ragged + " " + look.hyphens + " " + look.trim + " " + look.fitWidth + " " + look.scroll + " "
+                + look.taps + " " + look.locked + " " + look.brightness;
     }
 }

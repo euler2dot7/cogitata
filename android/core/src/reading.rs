@@ -15,7 +15,8 @@ use std::rc::Rc;
 use std::thread::ThreadId;
 
 use cogitata_annotations::{AnnotationId, Annotations, FileStore, HighlightColor, MemoryStore};
-use cogitata_engine::{explain, Activation, Ahead, Excerpt, NoHyphenation, Session};
+use cogitata_engine::{explain, progress_marks, progress_read, Activation, Ahead, Excerpt, NoHyphenation};
+use cogitata_engine::{ProgressLine, Session};
 use cogitata_fonts::{FontBackend, FontNames, FontSet};
 use cogitata_locale::say;
 use cogitata_model::{BookError, BookSource, LinkId, Locator, PageSource, TocEntry};
@@ -119,6 +120,9 @@ pub struct Reading {
     pub(crate) fixed: Option<Pages>,
     /// The pages of a book of text were all counted when last asked.
     counted: bool,
+    /// The line along the foot of the view: how far the reader is, and
+    /// where the chapters begin. It is the window's own.
+    progress: ProgressLine,
     /// The file's name, for a book that has no title.
     pub(crate) name: String,
     /// What the file is called where it was opened, without its ending.
@@ -182,7 +186,10 @@ impl Reading {
         if let Some(hyphenator) = cogitata_hyphen::for_language(&language).filter(|_| view.hyphens) {
             session = session.with_hyphenator(hyphenator);
         }
+        // Text is scrolled if the reader wants it so; pages that are pictures move in their own way.
+        session.set_scrolling(view.scroll && !fixed);
         Self {
+            progress: ProgressLine::new(progress_marks(&session)),
             fixed: Pages::of(&session, &view),
             counted: session.pages_counted(),
             stem: stem.to_owned(),
@@ -240,8 +247,9 @@ impl Reading {
             self.ragged.set(view.ragged);
             self.session.restore(self.session.locator());
         }
-        if let Some(pages) = &mut self.fixed {
-            pages.set_view(&self.session, &view);
+        match &mut self.fixed {
+            Some(pages) => pages.set_view(&self.session, &view),
+            None => self.session.set_scrolling(view.scroll),
         }
         self.counted = self.session.pages_counted();
         self.note = None;
@@ -257,10 +265,16 @@ impl Reading {
             return false;
         }
         let Some(mut canvas) = Canvas::new(pixels, width, height) else { return false };
+        let theme = self.view.theme();
         match &mut self.fixed {
-            Some(pages) => pages.paint(&mut canvas, &self.session, &self.view.theme()),
+            Some(pages) => pages.paint(&mut canvas, &self.session, &theme),
             None => self.session.paint(&mut canvas),
         }
+        // Along the foot, above what the screen keeps there: how far the reader is.
+        let (scale, above) = self.view.progress_line();
+        let last = self.fixed.as_ref().map(|pages| (pages.in_view().1, pages.count()));
+        let read = progress_read(&self.session, last);
+        self.progress.draw(&mut canvas.rows(0, above), &theme, scale, read);
         true
     }
 
@@ -339,9 +353,11 @@ impl Reading {
                 self.session.begin_selection(x, y);
                 Outcome::Nothing
             }
-            ask::MOVE => {
-                changed(self.fixed.as_mut().is_some_and(|pages| pages.move_by(&mut self.session, x, y)))
-            }
+            ask::MOVE => changed(match &mut self.fixed {
+                Some(pages) => pages.move_by(&mut self.session, x, y),
+                // Scrolled text goes up and down with the finger, and nowhere else.
+                None => self.session.scroll_by(-y),
+            }),
             ask::LARGER => {
                 let factor = id as f32 / 1000.0;
                 changed(

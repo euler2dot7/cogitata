@@ -30,6 +30,7 @@ pub fn cover(path: &Path, name: &str, pixels: &mut [u32], width: u32, height: u3
         hyphens: true,
         trim: false,
         fit_width: false,
+        scroll: false,
     };
     let mut reading = Reading::open(path, name, None, view, None, "", false).ok()?;
     let told = record(&[reading.title(), reading.session.metadata().authors.join(", ")]);

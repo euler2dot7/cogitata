@@ -41,6 +41,8 @@ by day.
 | R23 | read a PDF or DjVu on a small screen: the page fills the width and taps move down it; its empty margins are cut; a PDF is read as text | important |
 | R24 | do everything with one thumb: what is done is at the bottom of the screen, and the reader chooses which side turns the page | important |
 | R25 | choose more of the look: a black theme, the system's dark mode, font files of their own, text with a ragged edge, no hyphenation | useful |
+| R26 | read a book of text as one strip that moves under the finger and goes on when thrown, chapter after chapter, instead of turning its pages | important |
+| R27 | see along the foot of the page how far into the book they are, and where its chapters begin, as on the desktop | useful |
 
 Not in this version: highlights, selection and links on the pages of a PDF or DjVu; a list of
 all places a search found; a password that is remembered.
@@ -76,7 +78,7 @@ The customer gave no numbers. These are **assumptions**, to be confirmed or chan
 | ID | Use case | Requirements |
 |---|---|---|
 | UC1 | Open a book | R1, R3, R4, R16, R17, R22, N6 |
-| UC2 | Read | R2, R6, R8, R12, R18, R19, R20, R24 |
+| UC2 | Read | R2, R6, R8, R12, R18, R19, R20, R24, R26, R27 |
 | UC3 | Go to a place | R5, R6, R9, R11 |
 | UC6 | Mark the text | R14, R15, R21 |
 | UC4 | Change the look | R7, R25 |
@@ -94,6 +96,19 @@ and stays in the library.
 page before; a tap in the middle shows the bars (the title at the top; the slider, contents,
 search, bookmark and look at the bottom); a tap on a link goes where it leads, and "back"
 returns; a tap on the number of a note shows the note over the foot of the page.
+
+**UC2, scrolling (R26).** 1. The reader chooses "Scrolling: On" in the look of a book of text.
+2. The text is one column and moves with the finger; thrown, it goes on and slows down. 3. A tap
+at a side moves it by a screen less a line, gliding. 4. Where a chapter ends the next one
+follows after a gap. 5. The line under the page names the page at the top of the screen, as
+when pages are turned; the place kept for the next reading is the line at the top.
+*Alternatives:* at the end of the book the text stops with its last line at the foot of the
+screen, at its beginning with its first at the top; the screen is turned or the text made
+larger: the same line is at the top; a word is held: it is selected, and marked, where it is;
+the book is a PDF or DjVu: its pages have their own way of moving (UC5), and the choice is not
+offered; words are looked for: what is found is shown a third of the way down the screen, not
+under the bar at its top; the screen is wide enough for two pages side by side (a tablet on its
+side): scrolled text is one column there, and its pages are counted anew.
 
 **UC5, main scenario.** 1. The reader opens a PDF or DjVu. 2. The app shows its pages as
 printed, a whole page in view, without its empty margins. 3. The reader spreads two fingers, or
@@ -120,6 +135,8 @@ the margins are shown; "Text" (a PDF): the book is laid out as text.
 | UC5 | Pages wanted smaller than fitted, or larger than can be drawn | They stay fitted; they are as large as the engine draws a page | core tests |
 | UC5 | A PDF without text is read as text | A notice says its pages are scanned pictures | not tested on Android (the desktop's rule) |
 | UC6 | No other app takes words (no dictionary is installed) | The button for other apps is not shown | not tested |
+| UC2 | While scrolling, a chapter of the book cannot be read | A notice stands in its place in the strip; the chapters around it are read | engine tests |
+| UC2 | While scrolling, the book is shorter than the screen | Nothing moves | core tests |
 | any | The core meets a fault while a book is used | The book is closed, the reader is told, the app lives | not tested |
 
 ## 2. Logical architecture
@@ -193,6 +210,8 @@ These are done first.
 | D23 | The reading screen is divided by task: the bars, the tools for marked words, the note of the book, the reader's own fonts, the clock and the light. Each part reaches the screen through `Stage`, not through the activity | One class had every task (1214 lines) | Leaving it whole |
 | D24 | A test of the core (`core/tests/layers.rs`) reads the sources of both languages and fails when a layer reaches where it may not: only `book.rs` names a format, only `bridge.rs` is `unsafe`, only `Desk` calls the core for a book, a class marked as free of Android imports none of it | The main workspace's guard does not see this folder | Rules kept by review alone |
 | D25 | On Android the page view keeps the pages in view and those drawn ahead, not the one behind, and draws no page with more than 12 million pixels (`engine::Limits`) | A phone has less memory than a desk (N4). The window keeps its own limits | The window's limits: one drawn page more is kept, 11 MB on the phone |
+| D26 | Scrolled text is the chapter's own pages laid end to end, by the engine (`Session::set_scrolling`, `scroll_by`); the chapter after the one being read is laid out too where its beginning is in view. The shell sends what the finger did, as for fixed pages (D21) | Nothing is laid out twice, and a page is still a page: its number, a bookmark and the place kept mean the same in both ways of reading (R6, R9, R3) | A second layout of each chapter as one tall page: twice the time and memory, and other page numbers. A picture taller than the screen moved by the shell: the state in two places |
+| D27 | The line of progress is the engine's (`ProgressLine`), painted by the core into the picture of the page | One rule for where chapters begin and how far the reader is, for the window and the app | Drawn by the shell from numbers of its own |
 
 The parts, and what each may reach (`core/tests/layers.rs` keeps it so):
 
@@ -291,6 +310,8 @@ Layout of the folder:
 | T23 | D19, D22 | Run `android/test-java.sh` | The rules of the shell hold, without a device |
 | T24 | D24 | Let a module or a class reach where it may not | `core/tests/layers.rs` fails and names it |
 | T25 | UC5, R10, R23, D20, D21 | In the core, with a book of sheets: turn pages, go to one, make them larger around a point, move them, fit them again, cut their margins, look for words, use quiet moments | The page and the place are right after each; nothing is done with what is no number; the quiet work ends |
+| T26 | UC2, R26, D26 | Choose "Scrolling"; move the text with a finger, throw it, tap at a side; go through the end of a chapter; turn the screen | The text moves as one piece, the page named changes with it, the chapter after follows, the same line stays at the top |
+| T27 | R27, D27 | Read to the middle of a book | The line along the foot is filled to there, and cut where chapters begin |
 
 ## 5. Where each requirement is, and how it was tested
 
@@ -314,6 +335,8 @@ Layout of the folder:
 | R21 | `core/reading.rs` (`ask::SELECT_FROM`), `core/telling.rs` (`selection_ends`), `shell/PageView.java` (`handleAt`), `shell/Tools.java`, `shell/ToolsPlace.java` | core tests; Java `TouchTests`, `StateTests`; `test.sh` T15; by hand: the other apps. Not tested on a device: drawing a handle |
 | R22 | `shell/Shelf.java` (`addFolder`, `scan`, `reading`), `shell/Folders.java`, `shell/TreeFolders.java`, `shell/Catalogue.java`, `shell/LibraryActivity.java` | Java `FolderTests`, `ShelfTests`, `CatalogueTests`; `test.sh` T20 |
 | R24 | `shell/Bars.java`, `shell/Zones.java` | Java `TouchTests`; `test.sh` T17 |
+| R26 | `layout` (`Page::line_tops`, `height`, `gap_above`), `engine/session/scroll.rs` (`set_scrolling`, `scroll_by`, `scroll_step`), `core/reading.rs` (`act`: `ask::MOVE`), `core/telling.rs` (`state`: the step, "moves"), `shell/PageView.java` (`glide`, `moved` of its `Hand`), `shell/ReaderActivity.java` (`step`), `shell/LookSheet.java` | layout test (pages end to end are the chapter in one piece); engine tests (the picture moves as one piece through pages and chapters); core tests; Java `LookTests`, `StateTests`; `test.sh` T26; by hand: a word held, the screen turned |
+| R27 | `engine/progress.rs` (`ProgressLine`, `marks`, `read`), `core/reading.rs` (`paint`), `core/view.rs` (`progress_line`) | engine test; core tests; `test.sh` T27 |
 | N5 | no dependency but the SDK's own classes; `android/build.sh` | `core/tests/layers.rs`; the list of files in the APK |
 | D18, D19 | `core/wire.rs` (`java`), `shell/Wire.java` | core tests (T22) |
 | D22, D23 | `shell/Parts.java`, `shell/OpenBook.java`, `shell/Portraits.java`, `shell/Library.java`, `shell/Store.java`, `shell/Stage.java` | `core/tests/layers.rs` (T24); Java tests (T23) |
@@ -327,11 +350,14 @@ On the emulators (Android 14, x86_64, on the build machine), 25 December 2026, a
 
 | Requirement | Assumed limit | Measured |
 |---|---|---|
-| N1 size | 5 MB | 1.82 MB (arm64-v8a), 1.92 MB (x86_64); 0.04 MB more than before D18–D25 |
+| N1 size | 5 MB | 1.83 MB (arm64-v8a), 1.94 MB (x86_64); 0.01 MB more for scrolling and the line of progress (R26, R27) |
 | N2 start | 1 s | From the screen to the first page: 100–165 ms (EPUB, PDF), 200–300 ms (a large FB2, DjVu); on the tablet 145–420 ms |
 | N3 page | 50 ms | Text 3 ms (phone), 5–7 ms (tablet). PDF and DjVu, turning to the page that was drawn ahead: 3–5 ms (phone), 6–10 ms (tablet); they were 22–27 ms and 44–55 ms |
 | N4 memory | 100 MB | With an EPUB: 44 MB (phone), 53 MB (tablet). With a PDF: 80 MB (phone), 131 MB (tablet) |
 
+- **Scrolled text (R26):** a throw of the finger over a third of the book's page painted 115 to
+  184 pictures on the phone, each in 5.4 ms at the median and 13 ms at the most: the text can
+  follow the finger at every frame of the screen.
 - **A fixed page that was not drawn ahead** - the first of a book, one gone to by the slider,
   a page behind the reader - takes as long as drawing it: 20–30 ms on the phone, up to 130 ms
   for the first, which is also measured for its margins.

@@ -49,6 +49,19 @@ open() {
     sleep "${2:-2}"
 }
 log() { adb logcat -d -s cogitata; }
+# The middle of a choice in the row of the look sheet that has a name: "x y". The same word
+# (On, Off) stands in more than one row.
+in_row() {
+    screen | tr '>' '\n' | awk -v row="text=\"$1\"" -v choice="text=\"$2\"" '
+        function middle(line,    box, n) {
+            match(line, /bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"/)
+            n = split(substr(line, RSTART, RLENGTH), box, /[^0-9]+/)
+            x = int((box[2] + box[4]) / 2); y = int((box[3] + box[5]) / 2)
+        }
+        index($0, row) { middle($0); at = y }
+        index($0, choice) { middle($0); xs[++count] = x; ys[count] = y }
+        END { for (i = 1; i <= count; i++) if (at && ys[i] > at - 40 && ys[i] < at + 40) { print xs[i], ys[i]; exit } }'
+}
 pixel() { adb exec-out screencap -p >"$shots/$device-pixel.png"; magick "$shots/$device-pixel.png" -format "%[hex:p{$1,$2}]" info:; }
 top() { adb shell dumpsys activity activities | grep -m1 topResumedActivity | grep -o "$app/[.A-Za-z]*" || true; }
 alive() { ! adb logcat -d | grep -q 'FATAL EXCEPTION' && adb shell pidof $app >/dev/null; }
@@ -288,6 +301,62 @@ adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.L
 sleep 2
 check "T20 a book that was put away is not opened again ($(top))" test "$(top)" = "$app/.LibraryActivity"
 adb shell rm -r /sdcard/Documents/CogitataBooks
+
+echo "== T26, T27: the text scrolled, and the line of progress (the EPUB)"
+open "$book" 2
+for _ in 1 2 3 4 5 6; do next; sleep 0.3; done
+sleep 0.6
+# The line has what is read in one colour, what is to read in another, and cuts in the page's own
+# where chapters begin; the row of pixels above it is the page alone.
+adb exec-out screencap -p >"$shots/$device-progress.png"
+colours() { magick "$shots/$device-progress.png" -crop "${width}x1+0+$1" +repage -unique-colors -format '%w' info:; }
+on_line=$(colours $((height - 2)))
+above=$(colours $((height - 12)))
+check "T27 a line along the foot of the page: $on_line colours on it, $above above it" test "$on_line" -ge 3 -a "$above" -le 2
+centre
+before=$(label)
+tap 'content-desc="Appearance"' 1
+adb shell input swipe $((width / 2)) $((height * 9 / 10)) $((width / 2)) $((height / 2)) 300
+sleep 0.8
+at=$(in_row Scrolling On) || true
+check "T26 the look of a book of text has scrolling (${at:-not found})" test -n "$at"
+# shellcheck disable=SC2086
+adb shell input tap $at
+sleep 1.2
+adb shell input keyevent BACK
+sleep 0.8
+adb logcat -c
+# A finger thrown up the page: the text goes on by more than the finger went.
+adb shell input swipe $((width / 2)) $((height * 3 / 4)) $((width / 2)) $((height / 4)) 90
+sleep 2.5
+frames=$(log | grep -c 'painted in' || true)
+adb exec-out screencap -p >"$shots/$device-scrolled.png"
+centre
+thrown=$(label)
+check "T26 thrown, the text goes on ($before, then $thrown; $frames pictures)" test "${thrown%% *}" -gt "${before%% *}" -a "$frames" -ge 10
+centre
+# A tap at the side glides on by a screen; so does a second, though the first is still gliding.
+next
+sleep 0.1
+next
+sleep 1.2
+centre
+tapped=$(label)
+check "T26 two taps at the side are two screens on ($thrown, then $tapped)" test "${tapped%% *}" -gt "${thrown%% *}"
+check "T26 the app is alive" alive
+# Pages again, for what follows: at the page the reader scrolled to.
+tap 'content-desc="Appearance"' 1
+adb shell input swipe $((width / 2)) $((height * 9 / 10)) $((width / 2)) $((height / 2)) 300
+sleep 0.8
+at=$(in_row Scrolling Off) || true
+# shellcheck disable=SC2086
+adb shell input tap $at
+sleep 1.2
+adb shell input keyevent BACK
+sleep 0.8
+centre
+turned=$(label)
+check "T26 pages turned again, at the page that was scrolled to ($tapped, then $turned)" test "${turned%% *}" -ge "${tapped%% *}"
 
 echo "== T11: size and memory"
 open "$book" 2
