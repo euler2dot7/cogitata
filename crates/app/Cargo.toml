@@ -27,6 +27,7 @@ gui = [
     "dep:cogitata-bundled-fonts",
     "dep:cogitata-render",
     "cogitata-engine/images",
+    "cogitata-engine/fixed-pages",
     "cogitata-locale/window",
 ]
 # The terminal: EPUB and FB2 as text. Needs no font, picture or window

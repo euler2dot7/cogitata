@@ -18,6 +18,10 @@ cogitata-render.workspace = true
 # image decoder is built.
 default = ["images"]
 images = ["cogitata-render/images"]
+# Books of fixed pages (a PDF, a scan) shown as their pages: how they are
+# arranged, fitted and trimmed, and the text that lies on them. The window
+# and the Android app have it; the terminal shows no pictures.
+fixed-pages = ["cogitata-locale/window"]
 
 [dev-dependencies]
 cogitata-fonts = { workspace = true, features = ["truetype"] }

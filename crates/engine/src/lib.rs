@@ -16,7 +16,11 @@ mod images;
 mod marker;
 mod note;
 mod outline;
+#[cfg(feature = "fixed-pages")]
+mod paged;
 mod pagemap;
+#[cfg(feature = "fixed-pages")]
+mod pageview;
 mod search;
 mod session;
 mod settings;
@@ -27,7 +31,11 @@ pub use cogitata_layout::{Hyphenator, NoHyphenation};
 pub use help::{HelpSection, Press};
 pub use note::Excerpt;
 pub use outline::Outline;
+#[cfg(feature = "fixed-pages")]
+pub use paged::{fold, Ahead, PageText, Paged};
 pub use pagemap::BookPages;
+#[cfg(feature = "fixed-pages")]
+pub use pageview::{Arrangement, Frame, Margins, PageView, Trimming, Zoom};
 pub use search::{words_around, Found};
 pub use session::{Activation, NoSuchPlace, PageInfo, Session};
 pub use settings::{PageMode, ViewSettings};

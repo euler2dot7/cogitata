@@ -14,7 +14,7 @@
 
 use std::rc::Rc;
 
-use cogitata_engine::PageMode;
+use crate::PageMode;
 use cogitata_locale::{say, Text};
 use cogitata_model::PageSource;
 use cogitata_render::{empty_margins, Canvas, Color, Theme};

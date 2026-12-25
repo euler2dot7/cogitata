@@ -19,10 +19,10 @@ use crate::cli::Args;
 use crate::export::NotesFile;
 use crate::library::Disk;
 use crate::look::{self, Margins, Spacing, Typeface};
-use crate::pageview::Trimming;
 use crate::reader::{Preferences, Reader, DEFAULT_FONT_PX};
 use crate::store::{self, book_key, font_cache, full_path, Stamp, Store, Trimmed};
-use crate::{command, pageview, pdf, sidebar, window, Error};
+use crate::{command, pdf, sidebar, window, Error};
+use cogitata_engine::{Trimming, Zoom};
 
 /// Choose the backend for a file; everything else works with
 /// [`BookSource`].
@@ -245,8 +245,8 @@ pub fn run(args: Args) -> Result<(), Error> {
             .zoom
             .as_deref()
             .or(state.zoom.as_deref())
-            .and_then(pageview::Zoom::from_name)
-            .unwrap_or(pageview::Zoom::FitPage),
+            .and_then(Zoom::from_name)
+            .unwrap_or(Zoom::FitPage),
         // Trimmed unless said otherwise: text, not paper, fills the window.
         trim: args.trim.or(state.trim).unwrap_or(true),
         wide: state.wide.unwrap_or(false),

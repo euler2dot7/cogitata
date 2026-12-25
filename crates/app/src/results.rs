@@ -8,7 +8,7 @@
 use cogitata_engine::{Found, Session};
 use cogitata_locale::say;
 
-use crate::paged::PageText;
+use cogitata_engine::PageText;
 
 /// No more places than this are listed: a word that is everywhere is
 /// not looked for by reading a list.
@@ -71,7 +71,7 @@ impl Results {
         let (before, room) = (self.places.len(), MOST - self.places.len());
         let count = match session.book().pages() {
             Some(source) => {
-                let needle = crate::paged::fold(&self.query);
+                let needle = cogitata_engine::fold(&self.query);
                 let to = (self.next + PAGES_AT_ONCE).min(source.page_count());
                 for page in self.next..to {
                     let text = PageText::new(source.page_text(page));

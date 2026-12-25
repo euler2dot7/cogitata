@@ -34,10 +34,6 @@ mod notes;
 #[cfg(feature = "gui")]
 mod opener;
 #[cfg(feature = "gui")]
-mod paged;
-#[cfg(feature = "gui")]
-mod pageview;
-#[cfg(feature = "gui")]
 mod pdf;
 #[cfg(feature = "gui")]
 mod progress;

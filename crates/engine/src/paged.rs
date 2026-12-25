@@ -10,9 +10,9 @@
 
 use std::rc::Rc;
 
-use cogitata_engine::{words_around, Stretch};
+use crate::{words_around, Session, Stretch};
 use cogitata_locale::say;
-use cogitata_model::{PageAim, PageRun, PageSource};
+use cogitata_model::{Locator, PageAim, PageRun, PageSource};
 use cogitata_render::{Canvas, Color, Theme};
 
 use crate::pageview::{Frame, PageView};
@@ -106,6 +106,11 @@ impl PageText {
     /// How many characters the page's text has.
     pub fn len(&self) -> usize {
         self.chars.len()
+    }
+
+    /// A page without text: a picture, or a scan no machine has read.
+    pub fn is_empty(&self) -> bool {
+        self.chars.is_empty()
     }
 
     /// The character nearest to a point of the page, for a selection
@@ -221,6 +226,21 @@ pub struct Paged {
     /// and a character of its text.
     selection: Option<(Place, Place)>,
     search: Option<Search>,
+    /// Where the session was when the pages last went to it, or it to
+    /// them: the two are at one place while it is still there.
+    synced: Option<Locator>,
+}
+
+/// What a quiet moment was used for ([`Paged::work_ahead`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ahead {
+    /// There was nothing to do.
+    Nothing,
+    /// Something was done, and more may be left.
+    Worked,
+    /// The pages are to be trimmed otherwise than they are shown: they
+    /// are worth painting again.
+    Retrimmed,
 }
 
 impl std::fmt::Debug for Paged {
@@ -234,7 +254,46 @@ impl std::fmt::Debug for Paged {
 
 impl Paged {
     pub fn new(view: PageView) -> Self {
-        Self { view, texts: Vec::new(), selection: None, search: None }
+        Self { view, texts: Vec::new(), selection: None, search: None, synced: None }
+    }
+
+    /// The pages go to where the session has gone (by the contents, a
+    /// bookmark, "back"). Nothing moves if the session has not.
+    pub fn follow(&mut self, session: &Session) {
+        let now = session.locator();
+        if self.synced == Some(now) {
+            return;
+        }
+        self.synced = Some(now);
+        if let Some(source) = session.book().pages() {
+            self.view.go_to_page(source.page_at(&now));
+        }
+    }
+
+    /// The session goes to where the pages have been moved, so that
+    /// bookmarks, the contents and the saved place know of it.
+    pub fn lead(&mut self, session: &mut Session) {
+        let Some(page) = session.book().pages().map(|source| source.locator(self.view.current_page())) else {
+            return;
+        };
+        if self.synced != Some(page) {
+            session.restore(page);
+            self.synced = Some(session.locator());
+        }
+    }
+
+    /// Use a quiet moment for the pages: first finish deciding how they
+    /// are trimmed (a page drawn ahead before that might have to be
+    /// drawn again), then draw the page that will be wanted next.
+    pub fn work_ahead(&mut self, source: &dyn PageSource, theme: &Theme) -> Ahead {
+        if self.view.measuring() {
+            return if self.view.measure_more(source) { Ahead::Retrimmed } else { Ahead::Worked };
+        }
+        if self.view.draw_ahead(source, theme) {
+            Ahead::Worked
+        } else {
+            Ahead::Nothing
+        }
     }
 
     /// The text of a page, read from the book once and kept for a while.
@@ -501,7 +560,7 @@ impl Paged {
 
 #[cfg(test)]
 mod tests {
-    use cogitata_engine::PageMode;
+    use crate::PageMode;
     use cogitata_model::{Locator, PageLink};
 
     use super::*;

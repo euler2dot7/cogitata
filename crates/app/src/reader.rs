@@ -29,14 +29,13 @@ use crate::look::{Margins, Spacing, Typeface};
 use crate::menu::{Menu, MenuHit, MenuItem};
 use crate::notes::{NoteBox, NotePage, NoteText};
 use crate::opener::Opener;
-use crate::paged::Paged;
-use crate::pageview::{Arrangement, PageView, Trimming, Zoom};
 use crate::progress::{Mark, ProgressLine};
 use crate::results::{Place, Results};
 use crate::sidebar::{self, Hit, Row, Sidebar, Tab};
 use crate::topbar::TopBar;
 use crate::topbar::{BarButton, BarState};
 use crate::turner::PageTurner;
+use cogitata_engine::{Ahead, Arrangement, PageView, Paged, Trimming, Zoom};
 
 pub const THEMES: [(&str, Theme); 3] =
     [("light", Theme::LIGHT), ("sepia", Theme::SEPIA), ("dark", Theme::DARK)];
@@ -312,9 +311,6 @@ pub struct Reader {
     note_press: bool,
     /// The note of a reference that was clicked, in place of the page.
     note_page: Option<NotePage>,
-    /// The session's position the page view was last brought in line
-    /// with (either may move; the other then follows).
-    synced: Locator,
 }
 
 impl Reader {
@@ -333,7 +329,6 @@ impl Reader {
         scale: f32,
         known: Option<Trimming>,
     ) -> Self {
-        let synced = session.locator();
         let pages = session.book().pages().map(|source| {
             let arrangement = Arrangement {
                 zoom: preferences.zoom,
@@ -342,13 +337,16 @@ impl Reader {
                 cover: preferences.cover,
             };
             let mut view = PageView::new(source, arrangement, session.size(), scale);
-            view.go_to_page(source.page_at(&synced));
+            view.go_to_page(source.page_at(&session.locator()));
             match known {
                 _ if !preferences.trim => {}
                 Some(known) => view.trim_as_before(known, source),
                 None => drop(view.set_trim(true, source)),
             }
-            Paged::new(view)
+            let mut paged = Paged::new(view);
+            // The pages and the session begin at one place.
+            paged.follow(&session);
+            paged
         });
         let progress = ProgressLine::new(chapter_marks(&session));
         Self {
@@ -384,7 +382,6 @@ impl Reader {
             edge: None,
             last_click: None,
             indicator: (None, None),
-            synced,
             session,
             fonts,
             preferences,
@@ -869,26 +866,16 @@ impl Reader {
     /// The page view goes to where the session has gone (by the table
     /// of contents, a bookmark, "back").
     pub fn follow_session(&mut self) {
-        let now = self.session.locator();
-        if now == self.synced {
-            return;
-        }
-        self.synced = now;
-        if let (Some(paged), Some(source)) = (&mut self.pages, self.session.book().pages()) {
-            paged.view.go_to_page(source.page_at(&now));
+        if let Some(paged) = &mut self.pages {
+            paged.follow(&self.session);
         }
     }
 
     /// The session goes to where the page view has been scrolled, so
     /// that bookmarks, the contents and the saved place know of it.
     fn lead_session(&mut self) {
-        let page = match (&self.pages, self.session.book().pages()) {
-            (Some(paged), Some(source)) => source.locator(paged.view.current_page()),
-            _ => return,
-        };
-        if page != self.synced {
-            self.session.restore(page);
-            self.synced = self.session.locator();
+        if let Some(paged) = &mut self.pages {
+            paged.lead(&mut self.session);
         }
     }
 
@@ -2953,15 +2940,14 @@ impl Reader {
         let (Some(paged), Some(source)) = (&mut self.pages, self.session.book().pages()) else {
             return false;
         };
-        // First finish deciding how the pages are trimmed: a page drawn
-        // ahead before that might have to be drawn again.
-        if paged.view.measuring() {
-            if paged.view.measure_more(source) {
+        match paged.work_ahead(source, &theme) {
+            Ahead::Nothing => false,
+            Ahead::Worked => true,
+            Ahead::Retrimmed => {
                 self.repaint = true;
+                true
             }
-            return true;
         }
-        paged.view.draw_ahead(source, &theme)
     }
 
     /// Count the pages of one more chapter of a book of text, if its

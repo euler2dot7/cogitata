@@ -138,7 +138,7 @@ flowchart TB
     reader["reader.rs<br/>Reader: state, commands and painting"]
     command["command.rs<br/>Command, key table"]
     views["Views<br/>topbar, sidebar, menu, appearance,<br/>opener, notes, progress, turner"]
-    paged["paged.rs, pageview.rs<br/>fixed pages: place, zoom, search, selection"]
+    paged["engine: paged.rs, pageview.rs<br/>fixed pages: place, zoom, search, selection"]
     ports["library.rs, clipboard.rs<br/>traits and their adapters"]
     store["store.rs<br/>state file"]
     winit["winit"]
@@ -354,7 +354,7 @@ have no depth limit (U25), and `gui.rs:216` uses the saved `font_px` without the
 | 7 | Add a test that reads `cargo metadata` and checks the direction of the dependencies (`crates/app/tests/layers.rs` reads the manifests) | Layer rule | Small | Done |
 | 8 | Write one page of requirements: the main use cases, and limits for start time and memory | 8, 11 | Small. You must give the numbers | Now |
 | 9 | Make one type for "what is open over the page", then divide `Reader` into control and painting | 2, 3 | Large | When a new screen is added |
-| 10 | Move the control of fixed pages to `engine` | 4 | Large | Before an Android version |
+| 10 | Move the control of fixed pages to `engine` | 4 | Large | Done in part: the page view, the text on pages and how the session follows are `engine::PageView` and `engine::Paged`, used by the window and by Android. `Reader` still asks many times whether the book has fixed pages |
 
 No work is recommended now for No. 9, 10 and 12. Correct them when you change that code.
 

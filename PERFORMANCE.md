@@ -242,7 +242,7 @@ The binary is 0.9 MB. It depends only on `rustix` and `miniz_oxide`.
   frame. It measures the other pages when it has no other work. It
   applies the new margins when the next page comes into view. Thus the
   visible page does not move.
-- Files: `crates/app/src/pageview.rs`, `crates/app/src/reader.rs`,
+- Files: `crates/engine/src/pageview.rs` (then in `crates/app`), `crates/app/src/reader.rs`,
   `crates/app/src/window.rs`.
 
 ### 4.2 Item 3: DjVu background to the necessary scale
@@ -282,7 +282,7 @@ The binary is 0.9 MB. It depends only on `rustix` and `miniz_oxide`.
   before and one row after. The limit is 48 MB. It removes a page that it
   drew in other colours or at another size.
 - Result: memory after 30 pages decreased by approximately 50 %.
-- File: `crates/app/src/pageview.rs`.
+- File: `crates/engine/src/pageview.rs` (then in `crates/app`).
 
 ### 4.5 Item 6: FB2 memory
 

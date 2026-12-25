@@ -261,7 +261,7 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Parsed, St
             "--zoom" => {
                 let zoom = value("--zoom")?;
                 #[cfg(feature = "gui")]
-                if crate::pageview::Zoom::from_name(&zoom).is_none() {
+                if cogitata_engine::Zoom::from_name(&zoom).is_none() {
                     return Err("--zoom: expected fit-page, fit-width or a percentage (10 to 600)".into());
                 }
                 args.zoom = Some(zoom);
