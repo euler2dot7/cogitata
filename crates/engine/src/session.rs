@@ -413,21 +413,23 @@ impl Session {
 
         let gutter = GUTTER_EM * s.font_px;
         let half = (available - gutter) / 2.0;
-        // Scrolled text is one column: two strips side by side would move as one.
-        let pages = if self.scrolled.is_some() { PageMode::One } else { s.pages };
-        let min_half_em = match pages {
+        let min_half_em = match s.pages {
             PageMode::Auto => AUTO_SPREAD_PAGE_EM,
             PageMode::Two => MIN_SPREAD_PAGE_EM,
             PageMode::One => f32::INFINITY,
         };
-        if half >= min_half_em * s.font_px {
+        let two = half >= min_half_em * s.font_px;
+        // Scrolled text is one column: two strips side by side would move as one.
+        if two && self.scrolled.is_none() {
             // The two pages and the gutter fill the view between its margins.
             let second = rect(s.margin_x + half + gutter, half);
             return Spread { first: rect(s.margin_x, half), second: Some(second) };
         }
         // One page fills the view too, unless that was asked for by name:
-        // then it is a column of comfortable width.
-        let w = if pages == PageMode::One { available.min(longest) } else { available };
+        // then it is a column of comfortable width. So is scrolled text
+        // where two pages would lie; elsewhere it is as wide as the page
+        // that is turned, and its pages are the same pages.
+        let w = if s.pages == PageMode::One || two { available.min(longest) } else { available };
         let w = w.max(smallest);
         Spread { first: rect((width - w) / 2.0, w), second: None }
     }
@@ -1326,6 +1328,7 @@ impl Session {
     fn select_found(&mut self, start: Locator, end: Position) {
         self.selection = Some((start.position, end));
         self.selected_in = start.chapter;
+        self.show_what_was_found();
     }
 
     /// Every place in a chapter where text stands, in reading order, but

@@ -1238,6 +1238,100 @@ mod scrolling {
         assert_eq!(s.locator(), Locator { chapter: 0, position: line(0) });
     }
 
+    /// A book whose last chapter is shorter than the view: its end is at the foot of the view
+    /// with the end of the chapter before it above, and the text rests there.
+    #[test]
+    fn the_end_of_the_book_is_at_the_foot_though_its_last_chapter_is_short() {
+        use cogitata_model::{
+            Block, BlockStyle, BookSource, Chapter, Inline, Metadata, Paragraph, TextRun, TextStyle, TocEntry,
+        };
+        struct Tail(Metadata);
+        impl BookSource for Tail {
+            fn metadata(&self) -> &Metadata {
+                &self.0
+            }
+            fn toc(&self) -> &[TocEntry] {
+                &[]
+            }
+            fn chapter_count(&self) -> usize {
+                2
+            }
+            fn chapter(&self, index: usize) -> cogitata_model::Result<Chapter> {
+                // Twelve lines, then a chapter of one.
+                let lines = if index == 0 { 12 } else { 1 };
+                let line = |i: usize| {
+                    let run =
+                        TextRun { text: format!("c{index}p{i}"), style: TextStyle::default(), link: None };
+                    Block::Paragraph(Paragraph {
+                        style: BlockStyle::default(),
+                        inlines: vec![Inline::Text(run)],
+                    })
+                };
+                Ok(Chapter { blocks: (0..lines).map(line).collect(), links: Vec::new() })
+            }
+            fn chapter_weight(&self, _: usize) -> u64 {
+                1
+            }
+            fn resource(&self, path: &str) -> cogitata_model::Result<Vec<u8>> {
+                Err(cogitata_model::BookError::NotFound(path.into()))
+            }
+        }
+        let book = Box::new(Tail(Metadata::default()));
+        let mut s = Session::open(book, Rc::new(BlockFont), settings(), (WIDTH as u32, HEIGHT as u32), None);
+        s.set_scrolling(true);
+        assert!(s.scroll_by(1.0e9));
+        // The one line of the last chapter is at the foot (40 to 50); above it the gap between
+        // chapters (three lines), and the last line of the chapter before at the very top.
+        let end = s.locator();
+        assert_eq!((end.chapter, end.position.block), (0, 11));
+        assert!(s.select_word(5.0, 5.0));
+        assert_eq!(s.selected_text().as_deref(), Some("c0p11"));
+        s.clear_selection();
+        let picture = painted(&mut s);
+        let paper = s.settings().theme.background.to_pixel();
+        assert!(
+            picture[45 * WIDTH..46 * WIDTH].iter().any(|pixel| *pixel != paper),
+            "the last line of the book"
+        );
+        assert!(
+            picture[20 * WIDTH..35 * WIDTH].iter().all(|pixel| *pixel == paper),
+            "the gap before its chapter"
+        );
+        // It rests there: more of the same moves nothing, however often.
+        for _ in 0..3 {
+            assert!(!s.scroll_by(50.0) && !s.next_page());
+            assert_eq!(s.locator(), end);
+        }
+        assert_eq!(painted(&mut s), picture);
+        assert!(s.scroll_by(-10.0));
+        assert_eq!(s.locator().position.block, 10);
+    }
+
+    #[test]
+    fn what_is_found_is_shown_below_the_top_of_the_view() {
+        let mut s = open(None);
+        s.set_scrolling(true);
+        assert!(s.find("c2p7", true));
+        assert_eq!(s.selected_text().as_deref(), Some("c2p7"));
+        // A third of the view (of five lines) is above it: the line before last is at the top.
+        assert_eq!((s.locator().chapter, s.locator().position.block), (2, 5));
+        let colour = s.settings().theme.selection.to_pixel();
+        let picture = painted(&mut s);
+        let rows: Vec<usize> =
+            (0..HEIGHT).filter(|row| picture[row * WIDTH..(row + 1) * WIDTH].contains(&colour)).collect();
+        assert_eq!((rows.first(), rows.len()), (Some(&17), 10), "the found words, a third down");
+        // The next place is looked for from what was found, not from the top of the view.
+        assert!(s.find("c2p", true));
+        assert_eq!(s.selected_text().as_deref(), Some("c2p8"));
+        // At the very beginning of the book there is nothing to put above it.
+        assert!(s.find("c0p0", true));
+        assert_eq!((s.locator().chapter, s.locator().position.block), (0, 0));
+        // Pages that are turned show it where it stands on its page, as they did.
+        s.set_scrolling(false);
+        assert!(s.find("c2p7", true));
+        assert_eq!((s.page_info().page, s.locator().position.block), (1, 7));
+    }
+
     #[test]
     fn a_bookmark_and_a_highlight_are_where_the_reader_scrolled_to() {
         let mut s = open(None);
@@ -1286,5 +1380,15 @@ mod scrolling {
         assert!(pixels[10 * 400..60 * 400].iter().any(|pixel| *pixel != paper), "the text between");
         s.set_scrolling(false);
         assert_eq!(s.pages_shown(), 2);
+
+        // Where one page is shown when pages are turned, scrolled text is as wide as that page:
+        // the pages are the same pages, and so are their numbers.
+        let one = ViewSettings { pages: PageMode::Auto, ..settings() };
+        let mut s = Session::open(Box::new(FakeBook::new()), Rc::new(BlockFont), one, (200, 50), None);
+        while s.count_pages() {}
+        let (width, count) = (s.text_area().w, s.book_pages().count);
+        s.set_scrolling(true);
+        while s.count_pages() {}
+        assert_eq!((s.text_area().w, s.book_pages().count), (width, count));
     }
 }

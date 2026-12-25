@@ -93,6 +93,16 @@ impl Session {
         }
     }
 
+    /// What was looked for and found is shown a third of the way down
+    /// the view, with what leads up to it above it - not on the very first
+    /// line, where a bar of the app may lie over it. (Turned pages show it
+    /// wherever on its page it stands.)
+    pub(super) fn show_what_was_found(&mut self) {
+        if self.scrolled.is_some() {
+            self.scroll_by(-self.spread().first.h / 3.0);
+        }
+    }
+
     fn chapter_gap(&self) -> f32 {
         CHAPTER_GAP_LINES * self.settings.font_px * self.settings.line_height
     }
@@ -247,15 +257,31 @@ impl Session {
     }
 
     /// At the end of the book the text stops with its last line at the
-    /// foot of the view, not with an empty view under it.
+    /// foot of the view, not with an empty view under it. The end may be
+    /// that of the chapter after this one, if that is a short one.
     fn keep_the_end_in_view(&mut self) {
-        if self.scrolled.is_none() || self.chapter_index + 1 < self.book.chapter_count() {
+        if self.scrolled.is_none() {
             return;
         }
-        let pages = &self.layout.pages;
-        let gap_after = |page: usize| pages.get(page + 1).map_or(0.0, |next| next.gap_above);
-        let rest: f32 = (self.page..pages.len()).map(|page| pages[page].height + gap_after(page)).sum();
-        let short = self.spread().first.h - (rest - self.offset());
+        // What of the strip lies below the top of the view, to the end of the book.
+        let whole = |layout: &ChapterLayout, from: usize| -> f32 {
+            let pages = &layout.pages;
+            let gap_after = |page: usize| pages.get(page + 1).map_or(0.0, |next| next.gap_above);
+            (from..pages.len()).map(|page| pages[page].height + gap_after(page)).sum()
+        };
+        let mut rest = whole(&self.layout, self.page) - self.offset();
+        let last = self.book.chapter_count().saturating_sub(1);
+        if self.chapter_index < last {
+            self.tend_what_follows();
+            match &self.after {
+                Some(after) if after.index == last && after.index == self.chapter_index + 1 => {
+                    rest += self.chapter_gap() + whole(&after.layout, 0);
+                }
+                // More of the book follows than is laid out: its end is not near.
+                _ => return,
+            }
+        }
+        let short = self.spread().first.h - rest;
         if short > 0.0 {
             self.move_strip(-short);
         }
