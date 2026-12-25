@@ -78,5 +78,14 @@ interface OpenBook {
     void give(Bitmap page);
 
     /** Close the book and end the worker. */
+    /**
+     * The book is put aside for now - another app is in front: what is kept only to be quick
+     * (drawn pages, a spare picture) is let go. `show` paints the page again when the reader is back.
+     */
+    void rest();
+
+    /** Paint the page as it is now. */
+    void show();
+
     void quit();
 }

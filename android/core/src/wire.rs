@@ -110,6 +110,10 @@ numbers! {
         FIT = 22,
         /// The search is over: what it found is no longer marked.
         END_SEARCH = 23,
+        /// The book is put aside for now (another app is in front): what
+        /// was drawn to be at hand is let go, and drawn again when the
+        /// page is painted again.
+        REST = 24,
     }
 }
 
@@ -193,8 +197,8 @@ numbers! {
         /// Where the selection begins and ends on the screen: "x y x y",
         /// -1 for an end that is not in view; empty without a selection.
         SELECTION = 12,
-        /// How far a tap at a side moves scrolled text, in pixels; 0
-        /// where pages are turned.
+        /// How far a tap at a side moves a strip (scrolled text, or
+        /// fixed pages on one), in pixels; 0 where pages are turned.
         STEP = 13,
     }
 }
@@ -251,7 +255,8 @@ numbers! {
         TRIM = 14,
         /// 1: a fixed page is as wide as the view, not whole in it.
         FIT_WIDTH = 15,
-        /// 1: the text of a book is scrolled, not turned page by page.
+        /// 1: what is read is scrolled as one strip - the text of a book,
+        /// or its pages one after another - not turned page by page.
         SCROLL = 16,
     }
 }

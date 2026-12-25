@@ -59,7 +59,8 @@ pub struct View {
     pub trim: bool,
     /// A page that is a picture is as wide as the view, not whole in it.
     pub fit_width: bool,
-    /// The text of a book is scrolled as one strip, not turned.
+    /// What is read is scrolled as one strip - the text of a book, or
+    /// its pages one after another - not turned.
     pub scroll: bool,
 }
 

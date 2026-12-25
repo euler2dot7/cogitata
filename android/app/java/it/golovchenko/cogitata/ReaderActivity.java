@@ -178,12 +178,37 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
     protected void onStart() {
         super.onStart();
         ambient.start();
+        // Back from another app: the page is painted again, and what it rested from is at hand again.
+        if (desk != null && opened) {
+            desk.show();
+        }
     }
 
     @Override
     protected void onStop() {
         super.onStop();
         ambient.stop();
+        // Another app is in front: what was kept only to be quick is given back.
+        if (desk != null) {
+            desk.rest();
+        }
+    }
+
+    /**
+     * Another book is to be read, while one is open here: this screen takes it. There is one
+     * reading screen, and one open book, however a book is opened - from the list, from another
+     * app, from a second "open with" - so no book stays open behind another.
+     */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        Intent now = getIntent();
+        boolean same = java.util.Objects.equals(intent.getDataString(), now.getDataString())
+                && java.util.Objects.equals(intent.getStringExtra(BOOK), now.getStringExtra(BOOK));
+        if (!same) {
+            setIntent(intent);
+            recreate();
+        }
     }
 
     // ----- Opening the book -------------------------------------------------

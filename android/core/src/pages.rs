@@ -11,14 +11,17 @@ use cogitata_render::{Canvas, Theme};
 
 use crate::view::View;
 
-/// What a phone or tablet gives to drawn pages. The pages in view and
-/// those drawn ahead are kept; the one behind is let go, and drawn again
-/// if the reader turns back. A page is drawn with at most twelve million
-/// pixels (48 MB), half of what a window on a desk spends; the bytes kept
-/// are room for two such pages and no less, or the page drawn ahead on a
-/// large screen would be let go at the next painting and drawn twice.
-const LIMITS: Limits =
-    Limits { page_pixels: 12_000_000.0, kept_bytes: 100 * 1024 * 1024, keep_behind: false };
+/// What a phone or tablet gives to drawn pages. The pages in view are
+/// kept, the one drawn ahead - after them, or before them when the
+/// reader goes back - and the one left behind: a reader who scrolls
+/// moves a little each way all the time, and one who turns pages looks
+/// back at the page before; drawing a page takes several frames. A page
+/// is drawn with at most twelve million pixels (48 MB), half of what a
+/// window on a desk spends; the bytes kept are room for two such pages
+/// and no less, or the page drawn ahead on a large screen would be let
+/// go at the next painting and drawn twice. (Those farthest from use go
+/// first, when the pages are made that large.)
+const LIMITS: Limits = Limits { page_pixels: 12_000_000.0, kept_bytes: 100 * 1024 * 1024, keep_behind: true };
 
 #[derive(Debug)]
 pub struct Pages {
@@ -42,6 +45,7 @@ impl Pages {
         let whole = cogitata_engine::Arrangement { trim: false, ..view.arrangement() };
         let mut pages = PageView::new(source, whole, (area.2, area.3), view.density);
         pages.set_limits(LIMITS);
+        pages.set_continuous(view.scroll);
         pages.go_to_page(source.page_at(&session.locator()));
         if view.trim {
             let _ = pages.set_trim(true, source);
@@ -72,6 +76,7 @@ impl Pages {
             self.fit = view.fit();
             pages.set_zoom(self.fit);
         }
+        pages.set_continuous(view.scroll);
         if wanted.trim != pages.arrangement().trim {
             let _ = pages.set_trim(wanted.trim, source);
         }
@@ -99,7 +104,7 @@ impl Pages {
             // on its side): painted apart, and put in its place.
             canvas.clear(theme.background);
             let mut part = vec![0u32; width as usize * height as usize];
-            if let Some(mut inner) = Canvas::new(&mut part, width, height) {
+            if let Some(mut inner) = Canvas::new_as(&mut part, width, height, canvas.order()) {
                 self.paged.view.paint(&mut inner, source, theme);
                 self.paged.paint_marks(&mut inner, source, theme, &marks);
             }
@@ -177,9 +182,22 @@ impl Pages {
     }
 
     /// Whether the pages lie on a strip that moves under the finger. One
-    /// whole page at a time does not: it is turned.
+    /// whole page at a time does not, unless the reader has pages
+    /// scrolled: it is turned.
     pub fn moves(&self) -> bool {
-        self.paged.view.arrangement().zoom != Zoom::FitPage
+        !self.paged.view.turns_pages()
+    }
+
+    /// How far a tap at a side moves the strip, in pixels: a page where
+    /// whole pages lie on it, most of a screen where they are larger.
+    /// Nothing where pages are turned, or were made larger by the reader
+    /// (a tap then calls the bars).
+    pub fn step_distance(&self) -> f32 {
+        if self.enlarged() {
+            0.0
+        } else {
+            self.paged.view.step_distance()
+        }
     }
 
     /// The first and the last page with any part in view, from 0.
@@ -213,6 +231,11 @@ impl Pages {
         let searching = self.paged.searching();
         self.paged.end_search();
         searching
+    }
+
+    /// Let go of the drawn pages: the book is put aside for now.
+    pub fn rest(&mut self) {
+        self.paged.view.forget_drawn();
     }
 
     /// Use a quiet moment: settle how the pages are trimmed, or draw the

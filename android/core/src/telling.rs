@@ -110,7 +110,11 @@ impl Reading {
         set(field::FIRST_PAGE, pages.first.to_string());
         set(field::LEFT, left);
         set(field::SELECTION, self.selection_ends());
-        let step = if self.session.is_scrolling() { self.session.scroll_step().round() } else { 0.0 };
+        let step = match fixed {
+            Some(pages) => pages.step_distance().round(),
+            None if self.session.is_scrolling() => self.session.scroll_step().round(),
+            None => 0.0,
+        };
         set(field::STEP, step.to_string());
         record(&fields)
     }

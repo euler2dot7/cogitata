@@ -25,7 +25,9 @@ test plan, and what was measured.
   goes on when thrown, and a tap at a side glides on by a screen. Chapter follows chapter. A
   page is still a page: its number, a bookmark and the place kept are the same either way
   (but where two pages lie side by side, on a tablet on its side, scrolled text is one column
-  with pages of its own).
+  with pages of its own). The pages of a PDF or DjVu are scrolled by the same choice: they lie
+  one under another, each as large as when it was turned, and a tap at a side glides to the
+  next one.
 - **Notes of the book:** a tap on the number of a note shows the note over the foot of the page.
 - **Bars:** at the top, the title and the part. At the bottom, in reach of a thumb: a slider
   through the book and the page number (tap it to go to a page); contents, bookmarks and

@@ -621,13 +621,6 @@ fn text_is_scrolled_under_the_finger() {
         Reading::open(&folder.join("short.fb2"), "short.fb2", None, view, None, "", false).unwrap();
     assert_eq!(little.act(ask::MOVE, 0.0, -100.0, 0), Outcome::Nothing);
     assert_eq!(little.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Nothing);
-
-    // Pages that are pictures have their own way of moving: the choice is not theirs.
-    let mut sheets = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 1");
-    assert_eq!(flags(&mut sheets) & flag::MOVES, 0);
-    assert_eq!(told(&mut sheets, field::STEP), "0");
-    assert_eq!(sheets.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Changed);
-    assert_eq!(told(&mut sheets, field::LABEL), "2 / 12");
 }
 
 /// R27, D27: along the foot of the page, how far the reader is.
@@ -675,4 +668,105 @@ fn a_line_along_the_foot_says_how_far_the_reader_is() {
     assert_eq!(text.act(ask::SLIDE, 1.0, 0.0, 0), Outcome::Changed);
     let end = foot(&mut text, (360, 640), 639);
     assert_ne!(end[5], start[5], "read");
+}
+
+/// R23, R26: the pages of a PDF or DjVu one after another on a strip,
+/// when the reader has scrolling on - whole pages too.
+#[test]
+fn fixed_pages_are_scrolled_one_after_another() {
+    // Whole pages, turned: nothing moves under the finger, and a tap has no distance to glide.
+    let mut reading = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 0");
+    assert_eq!(flags(&mut reading) & flag::MOVES, 0);
+    assert_eq!(told(&mut reading, field::STEP), "0");
+    assert_eq!(reading.act(ask::PAGE, 0.0, 0.0, 4), Outcome::Changed);
+
+    // Scrolled: the same page stays in view, as large as it was, with the next one below it.
+    reading.set_view(View::parse("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 1").unwrap());
+    assert_eq!(flags(&mut reading) & (flag::MOVES | flag::ENLARGED | flag::FIXED), flag::MOVES | flag::FIXED);
+    assert_eq!(
+        told(&mut reading, field::LABEL),
+        "4\u{2013}5 / 12",
+        "a page of 360 by 480 in a view 606 high"
+    );
+    let step: f32 = told(&mut reading, field::STEP).parse().unwrap();
+    assert!(step > 480.0 && step < 500.0, "a tap moves on by a page and the gap after it: {step}");
+    assert!(dark(&mut reading, (360, 640), 180, 240));
+    // The finger moves the strip; the page named is the one at the top.
+    assert_eq!(reading.act(ask::MOVE, 0.0, -step, 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::LABEL), "5\u{2013}6 / 12");
+    assert_eq!(told(&mut reading, field::PLACE), "4 0 0 0", "the session follows");
+    assert_eq!(reading.act(ask::MOVE, 0.0, -100.0, 0), Outcome::Changed);
+    assert_eq!(reading.act(ask::MOVE, 0.0, 100.0, 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::LABEL), "5\u{2013}6 / 12");
+    // A key or a tap without a glide: on by a page, the next one at the top.
+    assert_eq!(reading.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::FIRST_PAGE), "5");
+    // To the ends of the book, and no further.
+    assert_eq!(reading.act(ask::MOVE, 0.0, -1.0e9, 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::LABEL), "11\u{2013}12 / 12");
+    assert_eq!(reading.act(ask::MOVE, 0.0, -50.0, 0), Outcome::Nothing);
+    assert_eq!(reading.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Nothing);
+    assert_eq!(reading.act(ask::MOVE, 0.0, 1.0e9, 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::FIRST_PAGE), "0");
+    assert_eq!(reading.act(ask::MOVE, 0.0, 50.0, 0), Outcome::Nothing);
+
+    // Made larger there is no step: a tap calls the bars. Fitted again, there is.
+    assert_eq!(reading.act(ask::LARGER, 180.0, 300.0, 2000), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::STEP), "0");
+    assert_eq!(reading.act(ask::FIT, 0.0, 0.0, 0), Outcome::Changed);
+    assert_ne!(told(&mut reading, field::STEP), "0");
+    // Turned again: the page being read has the view to itself.
+    assert_eq!(reading.act(ask::PAGE, 0.0, 0.0, 7), Outcome::Changed);
+    assert_eq!(reading.act(ask::MOVE, 0.0, -400.0, 0), Outcome::Changed);
+    reading.set_view(View::parse("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 0").unwrap());
+    assert_eq!(flags(&mut reading) & flag::MOVES, 0);
+    assert_eq!(told(&mut reading, field::LABEL), "8 / 12", "most of the view was page 8");
+    // Opened scrolled, at a place: that page is at the top.
+    let place = Locator { chapter: 9, position: Position::default() };
+    let view = View::parse("360 640 1 0 18 0 1 0 0 0 0 0 0 1 1 0 1").unwrap();
+    let mut again = Reading::of(Box::new(Sheets::new(12)), "sheets.pdf", "sheets", None, view, Some(place));
+    assert_eq!(told(&mut again, field::FIRST_PAGE), "9");
+    assert_eq!(flags(&mut again) & flag::MOVES, flag::MOVES);
+}
+
+/// N3: a page painted in the order an Android bitmap keeps its pixels
+/// in is the page as it is painted for a window, each pixel in that
+/// order - without going through them a second time.
+#[test]
+fn a_page_is_painted_in_the_order_android_keeps_pixels_in() {
+    use cogitata_render::PixelOrder;
+    let put = |pixels: &[u32]| pixels.iter().map(|p| PixelOrder::Rgba.from_rgb(*p)).collect::<Vec<u32>>();
+    // Pages that are pictures, with ink on them, in the dark theme and cut; scrolled, so two are in view.
+    for view in ["360 640 1 2 18 0 1 0 0 0 0 0 0 1 1 0 1", "360 640 1 1 18 0 1 0 12 30 8 10 0 1 0 0 0"] {
+        let mut reading = sheets(view);
+        assert_eq!(reading.act(ask::PAGE, 0.0, 0.0, 3), Outcome::Changed);
+        let (mut window, mut android) = (vec![0u32; 360 * 640], vec![0u32; 360 * 640]);
+        assert!(reading.paint(&mut window, 360, 640));
+        assert!(reading.paint_as(&mut android, 360, 640, PixelOrder::Rgba));
+        assert!(android == put(&window), "{view}");
+        assert!(android.iter().all(|pixel| pixel >> 24 == 0xFF), "every pixel is opaque");
+    }
+    // A book of text with a highlight and a selection on the page, and the note of the book.
+    let folder = book("order");
+    let mut reading =
+        Reading::open(&folder.join("book.fb2"), "book.fb2", None, view(), None, "", false).unwrap();
+    assert!(reading.find("remarkable", true));
+    assert!(matches!(reading.act(ask::HIGHLIGHT, 0.0, 0.0, 1), Outcome::Mark(_)));
+    assert!(reading.find("remarkable", true));
+    let (mut window, mut android) = (vec![0u32; 360 * 640], vec![0u32; 360 * 640]);
+    assert!(reading.paint(&mut window, 360, 640));
+    assert!(reading.paint_as(&mut android, 360, 640, PixelOrder::Rgba));
+    assert!(android == put(&window));
+    assert!(window.iter().collect::<std::collections::HashSet<_>>().len() >= 2, "paper and the line");
+    let points = (60..200).step_by(4).flat_map(|y| (0..360).step_by(3).map(move |x| (x as f32, y as f32)));
+    reading.act(ask::DESELECT, 0.0, 0.0, 0);
+    reading.act(ask::SLIDE, 0.0, 0.0, 0);
+    let mut points = points.skip_while(|&(x, y)| reading.act(ask::TAP, x, y, 0) != Outcome::Note);
+    assert!(points.next().is_some(), "no note was found by tapping");
+    let size: Vec<u32> = reading.text(text::NOTE_SIZE, 0).split(' ').map(|n| n.parse().unwrap()).collect();
+    let count = (size[0] * size[1]) as usize;
+    let (mut window, mut android) = (vec![0u32; count], vec![0u32; count]);
+    assert!(reading.paint_note(&mut window, size[0], size[1]));
+    assert!(reading.paint_note_as(&mut android, size[0], size[1], PixelOrder::Rgba));
+    assert!(android == put(&window));
 }

@@ -20,7 +20,7 @@ use cogitata_engine::{ProgressLine, Session};
 use cogitata_fonts::{FontBackend, FontNames, FontSet};
 use cogitata_locale::say;
 use cogitata_model::{BookError, BookSource, LinkId, Locator, PageSource, TocEntry};
-use cogitata_render::Canvas;
+use cogitata_render::{Canvas, PixelOrder};
 
 use crate::book;
 use crate::fonts::{dress, DeviceFonts};
@@ -261,10 +261,17 @@ impl Reading {
     /// Paint what is in view into `pixels` (`0x00RRGGBB`), which must be
     /// of the size of the view.
     pub fn paint(&mut self, pixels: &mut [u32], width: u32, height: u32) -> bool {
+        self.paint_as(pixels, width, height, PixelOrder::Rgb)
+    }
+
+    /// Paint what is in view into pixels of an order: the one an Android
+    /// bitmap keeps them in, so that they are painted once and not gone
+    /// through again to be put in it.
+    pub fn paint_as(&mut self, pixels: &mut [u32], width: u32, height: u32, order: PixelOrder) -> bool {
         if (width, height) != (self.view.width, self.view.height) {
             return false;
         }
-        let Some(mut canvas) = Canvas::new(pixels, width, height) else { return false };
+        let Some(mut canvas) = Canvas::new_as(pixels, width, height, order) else { return false };
         let theme = self.view.theme();
         match &mut self.fixed {
             Some(pages) => pages.paint(&mut canvas, &self.session, &theme),
@@ -281,7 +288,12 @@ impl Reading {
     /// Paint the note that is shown ([`Outcome::Note`]) on paper of its
     /// own: `pixels` are of the size [`which::NOTE_SIZE`] gives.
     pub fn paint_note(&mut self, pixels: &mut [u32], width: u32, height: u32) -> bool {
-        let Some(mut canvas) = Canvas::new(pixels, width, height) else { return false };
+        self.paint_note_as(pixels, width, height, PixelOrder::Rgb)
+    }
+
+    /// The same, into pixels of an order ([`Reading::paint_as`]).
+    pub fn paint_note_as(&mut self, pixels: &mut [u32], width: u32, height: u32, order: PixelOrder) -> bool {
+        let Some(mut canvas) = Canvas::new_as(pixels, width, height, order) else { return false };
         canvas.clear(self.view.theme().background);
         match &self.note {
             Some((note, _)) => self.session.paint_excerpt(note, &mut canvas, (0.0, 0.0)),
@@ -366,6 +378,13 @@ impl Reading {
             }
             ask::FIT => changed(self.fixed.as_mut().is_some_and(|pages| pages.fit(&mut self.session))),
             ask::END_SEARCH => changed(self.fixed.as_mut().is_some_and(Pages::end_search)),
+            ask::REST => {
+                if let Some(pages) = &mut self.fixed {
+                    pages.rest();
+                }
+                self.session.rest();
+                Outcome::Nothing
+            }
             _ => Outcome::Nothing,
         }
     }

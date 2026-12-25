@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Process;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.system.Os;
@@ -28,7 +29,7 @@ final class Desk implements OpenBook, Portraits {
     private final Context context;
     private final Handler work;
     private final Handler screen = new Handler(Looper.getMainLooper());
-    private final HandlerThread thread = new HandlerThread("cogitata-desk");
+    private final HandlerThread thread;
     /** Bitmaps of the size of the view that are not shown now. */
     private final ArrayDeque<Bitmap> spare = new ArrayDeque<>();
     private Watcher watcher;
@@ -43,8 +44,15 @@ final class Desk implements OpenBook, Portraits {
     private final float[] moved = new float[2];
     private boolean moving;
 
-    Desk(Context context) {
+    /**
+     * `shown`: what this desk paints is on the screen at once, and follows the reader's
+     * finger. Its worker then has the rank of what draws the screen: left at the rank of work
+     * in the background, a phone runs it on its slow cores, and a moving page stutters.
+     */
+    Desk(Context context, boolean shown) {
         this.context = context.getApplicationContext();
+        int rank = shown ? Process.THREAD_PRIORITY_DISPLAY : Process.THREAD_PRIORITY_DEFAULT;
+        thread = new HandlerThread("cogitata-desk", rank);
         thread.start();
         work = new Handler(thread.getLooper());
     }
@@ -374,8 +382,24 @@ final class Desk implements OpenBook, Portraits {
     }
 
     /** Paint the page as it is now (a look that changes nothing of the text, say). */
-    void show() {
+    @Override
+    public void show() {
         work.post(this::paint);
+    }
+
+    @Override
+    public void rest() {
+        work.post(() -> {
+            if (book != 0 && Core.act(book, Core.REST, 0, 0, 0) < 0) {
+                broke();
+            }
+            synchronized (spare) {
+                for (Bitmap bitmap : spare) {
+                    bitmap.recycle();
+                }
+                spare.clear();
+            }
+        });
     }
 
     private void paint() {

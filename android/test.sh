@@ -358,6 +358,83 @@ centre
 turned=$(label)
 check "T26 pages turned again, at the page that was scrolled to ($tapped, then $turned)" test "${turned%% *}" -ge "${tapped%% *}"
 
+echo "== T28: the pages of a PDF scrolled one after another"
+open "$pdf" 3
+sheet
+# Whole pages, which are turned unless they are scrolled.
+at=$(in_row Fit Page) || true
+# shellcheck disable=SC2086
+adb shell input tap $at
+sleep 1.2
+at=$(in_row Scrolling On) || true
+check "T28 the look of a PDF has scrolling (${at:-not found})" test -n "$at"
+# shellcheck disable=SC2086
+adb shell input tap $at
+sleep 1.2
+adb shell input keyevent BACK
+sleep 0.8
+centre
+before=$(label)
+centre
+adb logcat -c
+# A finger drawn half way up the page: the next page follows the one that was read, in the same view.
+adb shell input swipe $((width / 2)) $((height * 3 / 4)) $((width / 2)) $((height / 4)) 1200
+sleep 1
+adb exec-out screencap -p >"$shots/$device-pdf-scrolled.png"
+centre
+drawn=$(label)
+check "T28 moved by half a screen, two pages are in view ($before, then $drawn)" test "${drawn#*–}" != "$drawn"
+centre
+adb logcat -c
+# Thrown onwards and thrown back: the pages go on and come back, and the page before is at hand.
+adb shell input swipe $((width / 2)) $((height * 3 / 4)) $((width / 2)) $((height / 4)) 90
+sleep 2.5
+centre
+thrown=$(label)
+centre
+adb shell input swipe $((width / 2)) $((height / 4)) $((width / 2)) $((height * 3 / 4)) 90
+sleep 2.5
+frames=$(log | grep -c 'painted in' || true)
+slowest=$(log | grep -o 'painted in [0-9]*' | awk '{print $3}' | sort -n | tail -1)
+centre
+back=$(label)
+centre
+check "T28 thrown, the pages go on ($drawn, then $thrown)" test "${thrown%%[!0-9]*}" -gt "${drawn%%[!0-9]*}"
+check "T28 and thrown back, they come back ($back; $frames pictures, the slowest ${slowest:-?} us)" test "${back%%[!0-9]*}" -lt "${thrown%%[!0-9]*}" -a "$frames" -ge 20
+check "T28 the app is alive" alive
+
+echo "== T29: a book put aside gives back what was kept to be quick"
+sleep 2
+held=$(adb shell dumpsys meminfo $app | awk '/TOTAL PSS/{printf "%.0f", $3/1024}')
+adb shell input keyevent HOME
+sleep 3
+aside=$(adb shell dumpsys meminfo $app | awk '/TOTAL PSS/{printf "%.0f", $3/1024}')
+check "T29 memory with the PDF in view $held MB, behind another app $aside MB" test "${aside:-999}" -lt "${held:-0}"
+adb shell monkey -p $app -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+sleep 2.5
+centre
+again=$(label)
+centre
+check "T29 taken up again, the book is where it was ($back, then $again; $(top))" test "$again" = "$back" -a "$(top)" = "$app/.ReaderActivity"
+
+echo "== T30: one book is open, however many are opened"
+adb shell am start -W -a android.intent.action.VIEW -d "file://$files/$book" -n $app/.ReaderActivity >/dev/null 2>&1
+sleep 3
+readers=$(adb shell dumpsys activity activities | grep -c "Hist.*$app/.ReaderActivity" || true)
+centre
+other=$(label)
+centre
+check "T30 another book opened from outside takes the screen of the first ($readers reading screen, at $other)" test "$readers" = 1 -a -n "$other" -a "$other" != "$again"
+check "T30 the app is alive" alive
+# Pages turned again, for what follows.
+open "$pdf" 3
+sheet
+at=$(in_row Scrolling Off) || true
+# shellcheck disable=SC2086
+adb shell input tap $at
+sleep 1.2
+adb shell input keyevent BACK
+
 echo "== T11: size and memory"
 open "$book" 2
 for _ in $(seq 1 20); do next; done

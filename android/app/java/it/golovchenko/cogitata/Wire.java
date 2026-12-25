@@ -54,6 +54,8 @@ final class Wire {
         static final int FIT = 22;
         /** The search is over: what it found is no longer marked. */
         static final int END_SEARCH = 23;
+        /** The book is put aside for now (another app is in front): what was drawn to be at hand is let go, and drawn again when the page is painted again. */
+        static final int REST = 24;
 
         // What came of it: the lowest byte of the answer.
         /** Nothing to show for it. */
@@ -192,7 +194,7 @@ final class Wire {
         static final int LEFT = 11;
         /** Where the selection begins and ends on the screen: "x y x y", -1 for an end that is not in view; empty without a selection. */
         static final int SELECTION = 12;
-        /** How far a tap at a side moves scrolled text, in pixels; 0 where pages are turned. */
+        /** How far a tap at a side moves a strip (scrolled text, or fixed pages on one), in pixels; 0 where pages are turned. */
         static final int STEP = 13;
         static final int COUNT = 14;
     }
@@ -248,7 +250,7 @@ final class Wire {
         static final int TRIM = 14;
         /** 1: a fixed page is as wide as the view, not whole in it. */
         static final int FIT_WIDTH = 15;
-        /** 1: the text of a book is scrolled, not turned page by page. */
+        /** 1: what is read is scrolled as one strip - the text of a book, or its pages one after another - not turned page by page. */
         static final int SCROLL = 16;
         static final int COUNT = 17;
     }

@@ -35,6 +35,7 @@
              the activity lays it out anew itself. -->
         <activity
             android:name=".ReaderActivity"
+            android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|density|uiMode|fontScale"
             android:exported="true"
             android:theme="@style/Reader"

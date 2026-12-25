@@ -20,6 +20,7 @@ use std::sync::Mutex;
 
 use cogitata_locale::Language;
 use cogitata_model::{Locator, Position};
+use cogitata_render::PixelOrder;
 
 use crate::reading::{Reading, Refusal};
 use crate::view::View;
@@ -110,13 +111,20 @@ unsafe fn array(env: Env, data: &[u8]) -> Object {
     out
 }
 
-/// Let `paint` fill the pixels of a bitmap, as `0x00RRGGBB`; they are
-/// then put in the order Android keeps them in. `false` if the bitmap is
-/// not one of four bytes a pixel, or `paint` says so.
+/// Let `paint` fill the pixels of a bitmap. `in_order`: it paints them in
+/// the order Android keeps them in ([`ANDROID`]); else as `0x00RRGGBB`,
+/// and they are put in that order afterwards - one more pass over all of
+/// them, which a page that follows a finger cannot afford. `false` if the
+/// bitmap is not one of four bytes a pixel, or `paint` says so.
 ///
 /// # Safety
 /// As for [`java`]; `bitmap` must be an `android.graphics.Bitmap`.
-unsafe fn with_pixels(env: Env, bitmap: Object, paint: impl FnOnce(&mut [u32], u32, u32) -> bool) -> bool {
+unsafe fn with_pixels(
+    env: Env,
+    bitmap: Object,
+    in_order: bool,
+    paint: impl FnOnce(&mut [u32], u32, u32) -> bool,
+) -> bool {
     let mut info = BitmapInfo { width: 0, height: 0, stride: 0, format: 0, flags: 0 };
     if bitmap.is_null() || AndroidBitmap_getInfo(env, bitmap, &mut info) != 0 {
         return false;
@@ -136,8 +144,10 @@ unsafe fn with_pixels(env: Env, bitmap: Object, paint: impl FnOnce(&mut [u32], u
         let pixels = std::slice::from_raw_parts_mut(address.cast::<u32>(), count);
         // A fault while painting must still unlock the bitmap.
         let painted = catch_unwind(AssertUnwindSafe(|| paint(pixels, info.width, info.height)));
-        for pixel in pixels.iter_mut() {
-            *pixel = to_android(*pixel);
+        if !in_order {
+            for pixel in pixels.iter_mut() {
+                *pixel = ANDROID.from_rgb(*pixel);
+            }
         }
         painted
     } else {
@@ -150,12 +160,9 @@ unsafe fn with_pixels(env: Env, bitmap: Object, paint: impl FnOnce(&mut [u32], u
     }
 }
 
-/// `0x00RRGGBB`, as the core paints, to the bytes red, green, blue, alpha
-/// that Android keeps (on the processors Android runs on, the lowest byte
-/// comes first).
-fn to_android(pixel: u32) -> u32 {
-    0xFF00_0000 | (pixel & 0x0000_FF00) | ((pixel & 0xFF) << 16) | ((pixel >> 16) & 0xFF)
-}
+/// The order Android keeps the pixels of a bitmap in: the bytes red,
+/// green, blue, alpha.
+const ANDROID: PixelOrder = PixelOrder::Rgba;
 
 /// The book behind a number from Java, if it is one that may be used.
 ///
@@ -303,7 +310,9 @@ pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_paint(
     with_book(number, -1, |reading| {
         // SAFETY: Java gave `env` and `bitmap` to this call.
         i32::from(unsafe {
-            with_pixels(env, bitmap, |pixels, width, height| reading.paint(pixels, width, height))
+            with_pixels(env, bitmap, true, |pixels, width, height| {
+                reading.paint_as(pixels, width, height, ANDROID)
+            })
         })
     })
 }
@@ -405,7 +414,9 @@ pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_paintNote(
 ) -> i32 {
     with_book(number, -1, |reading| {
         // SAFETY: Java gave `env` and `bitmap` to this call.
-        i32::from(unsafe { with_pixels(env, bitmap, |pixels, w, h| reading.paint_note(pixels, w, h)) })
+        i32::from(unsafe {
+            with_pixels(env, bitmap, true, |pixels, w, h| reading.paint_note_as(pixels, w, h, ANDROID))
+        })
     })
 }
 
@@ -425,7 +436,7 @@ pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_cover(
     let painted = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: Java gave `env` and `bitmap` to this call.
         unsafe {
-            with_pixels(env, bitmap, |pixels, w, h| {
+            with_pixels(env, bitmap, false, |pixels, w, h| {
                 told = crate::cover::cover(Path::new(&path), &name, pixels, w, h);
                 told.is_some()
             })
