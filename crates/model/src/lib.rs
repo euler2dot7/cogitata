@@ -18,7 +18,7 @@ mod locator;
 pub mod pack;
 pub mod paged;
 
-pub use book::{BookSource, Metadata, PageAim, PageLink, PageRun, PageSource, TocEntry};
+pub use book::{BookSource, ChapterKind, Metadata, PageAim, PageLink, PageRun, PageSource, TocEntry};
 pub use content::{
     Align, Baseline, Block, BlockStyle, Cell, CellPlacer, Chapter, FontFamily, ImageRef, Inline, LinkId,
     LinkTarget, Paragraph, TextRun, TextStyle,

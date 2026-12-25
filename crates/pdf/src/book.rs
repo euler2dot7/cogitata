@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use cogitata_model::paged::{chapter_of_page, page_key};
 use cogitata_model::{
-    Block, BookError, BookSource, Chapter, Inline, Metadata, PageAim, PageLink, PageRun, Paragraph, Result,
-    Target, TextRun, TocEntry,
+    Block, BookError, BookSource, Chapter, ChapterKind, Inline, Metadata, PageAim, PageLink, PageRun, Result,
+    Target, TocEntry,
 };
 
 use crate::content::{Fonts, Interpreter, PageContent};
@@ -665,16 +665,13 @@ fn contents(bookmarks: &[Bookmark], chapters: &[Range<usize>], inherited_page: u
 
 /// A file without bookmarks is listed by its pages.
 fn page_contents(chapters: &[Range<usize>]) -> Vec<TocEntry> {
-    let entry = |(index, range): (usize, &Range<usize>)| TocEntry {
-        title: if range.len() == 1 {
-            format!("Page {}", range.start + 1)
-        } else {
-            format!("Pages {}–{}", range.start + 1, range.end)
-        },
+    let entry = |index: usize| TocEntry {
+        // The reader names it by its pages: `chapter_kind` says which.
+        title: String::new(),
         target: Target { chapter: index, anchor: None },
         children: Vec::new(),
     };
-    chapters.iter().enumerate().map(entry).collect()
+    (0..chapters.len()).map(entry).collect()
 }
 
 impl BookSource for PdfBook {
@@ -714,20 +711,23 @@ impl BookSource for PdfBook {
             });
             pages.push((number, read_page(content, page.bounds)));
         }
-        let mut chapter = build_chapter(pages);
+        let chapter = build_chapter(pages);
         // Pages that are pictures of text in a format this reader cannot
-        // show: say so instead of showing nothing.
-        if chapter.blocks.iter().all(|block| matches!(block, Block::Paragraph(p) if !p.inlines.iter().any(|i| matches!(i, Inline::Text(_) | Inline::Image(_))))) {
-            let pages = if range.len() == 1 { format!("Page {}", range.start + 1) } else { format!("Pages {} to {}", range.start + 1, range.end) };
-            let message = format!("{pages}: no text. These pages are scanned images without a text layer.");
-            let run = TextRun { text: message, style: Default::default(), link: None };
-            chapter.blocks.push(Block::Paragraph(Paragraph { style: Default::default(), inlines: vec![Inline::Text(run)] }));
+        // show have nothing to lay out: say so instead of showing nothing.
+        let shows = |inline: &Inline| matches!(inline, Inline::Text(_) | Inline::Image(_));
+        let empty = |block: &Block| matches!(block, Block::Paragraph(p) if !p.inlines.iter().any(shows));
+        if chapter.blocks.iter().all(empty) {
+            return Err(BookError::NoText);
         }
         Ok(chapter)
     }
 
     fn chapter_weight(&self, index: usize) -> u64 {
         self.chapters.get(index).map_or(0, |range| range.len() as u64)
+    }
+
+    fn chapter_kind(&self, index: usize) -> ChapterKind {
+        self.chapter_pages(index).map_or(ChapterKind::Section, ChapterKind::Pages)
     }
 
     fn image_size(&self, path: &str) -> Option<(u32, u32)> {
@@ -841,7 +841,11 @@ pub(crate) mod tests {
         let book = PdfBook::from_bytes(pdf(&refs, &[])).unwrap();
         assert_eq!(book.chapter_count(), 3);
         let titles: Vec<&str> = book.toc().iter().map(|e| e.title.as_str()).collect();
-        assert_eq!(titles, ["Pages 1–20", "Pages 21–40", "Pages 41–45"]);
+        assert_eq!(titles, ["", "", ""], "the reader names them, by their pages");
+        assert_eq!(
+            [0, 2, 3].map(|chapter| book.chapter_kind(chapter)),
+            [ChapterKind::Pages(0..20), ChapterKind::Pages(40..45), ChapterKind::Section]
+        );
         assert_eq!(text(&book.chapter(2).unwrap()).len(), 5);
         // Every page can be landed on.
         let chapter = book.chapter(1).unwrap();
@@ -894,8 +898,7 @@ pub(crate) mod tests {
     #[test]
     fn scanned_pages_say_so() {
         let book = PdfBook::from_bytes(pdf(&["", ""], &[])).unwrap();
-        let shown = text(&book.chapter(0).unwrap()).join(" ");
-        assert!(shown.contains("Pages 1 to 2") && shown.contains("scanned"), "{shown}");
+        assert!(matches!(book.chapter(0), Err(BookError::NoText)));
         assert!(PdfBook::from_bytes(b"not a pdf".to_vec()).is_err());
     }
 }

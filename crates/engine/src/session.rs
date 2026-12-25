@@ -13,6 +13,7 @@ use cogitata_model::{
 };
 use cogitata_render::{paint_page, Canvas, Theme};
 
+use crate::contents;
 use crate::images::ImageStore;
 use crate::marker;
 use crate::note::{self, Excerpt};
@@ -118,6 +119,9 @@ fn content_bottom(page: &Page) -> f32 {
 /// An open book being read.
 pub struct Session {
     book: Box<dyn BookSource>,
+    /// The book's contents with names for the entries it left without
+    /// one, if it left any ([`contents::named`]).
+    contents: Option<Vec<TocEntry>>,
     fonts: Rc<dyn FontBackend>,
     settings: ViewSettings,
     size: (u32, u32),
@@ -184,9 +188,11 @@ impl Session {
         }
         weights.push(total);
         let page_map = PageMap::new(own, book.toc());
+        let contents = contents::named(&*book);
 
         let mut session = Self {
             book,
+            contents,
             fonts,
             settings,
             size,
@@ -242,8 +248,9 @@ impl Session {
         self.book.metadata()
     }
 
+    /// The contents of the book, every entry with a name.
     pub fn toc(&self) -> &[TocEntry] {
-        self.book.toc()
+        self.contents.as_deref().unwrap_or_else(|| self.book.toc())
     }
 
     pub fn settings(&self) -> &ViewSettings {
@@ -330,7 +337,7 @@ impl Session {
     pub fn current_toc_index(&self) -> Option<usize> {
         let mut current = None;
         let mut index = 0;
-        TocEntry::walk(self.book.toc(), &mut |_, entry| {
+        TocEntry::walk(self.toc(), &mut |_, entry| {
             let reached = match entry.target.chapter.cmp(&self.chapter_index) {
                 Ordering::Less => true,
                 Ordering::Greater => false,
@@ -351,7 +358,7 @@ impl Session {
     pub fn section_title(&self) -> Option<&str> {
         let current = self.current_toc_index()?;
         let mut all = Vec::with_capacity(current + 1);
-        TocEntry::walk(self.book.toc(), &mut |_, entry| all.push(entry));
+        TocEntry::walk(self.toc(), &mut |_, entry| all.push(entry));
         all.get(current).map(|entry| entry.title.as_str())
     }
 

@@ -13,7 +13,7 @@ use cogitata_model::{Block, Chapter, Inline};
 use crate::grid::Grid;
 use crate::metrics::CellMetrics;
 use crate::palette::Palette;
-use crate::plain::PICTURE_LABEL;
+use crate::plain::picture_label;
 
 /// The column a horizontal measure falls on. Justified lines put words
 /// at fractions of a cell: each goes to the nearest.
@@ -91,7 +91,7 @@ pub fn draw_pages(grid: &mut Grid, session: &Session, left: i32, palette: &Palet
         }
         draw_rules(grid, &page.rules, (x0, y0), palette);
         for image in &page.images {
-            grid.put(column(x0 + image.rect.x), row(y0 + image.rect.y), PICTURE_LABEL, palette.muted);
+            grid.put(column(x0 + image.rect.x), row(y0 + image.rect.y), picture_label(), palette.muted);
         }
 
         // Highlights lie over the text, and the selection over them.

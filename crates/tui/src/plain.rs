@@ -1,8 +1,11 @@
 //! A book made fit for a grid of cells.
 
+use cogitata_locale::say;
 use cogitata_model::{
-    Align, Baseline, Block, BookSource, Chapter, Inline, Metadata, Result, TextStyle, TocEntry,
+    Align, Baseline, Block, BookSource, Chapter, ChapterKind, Inline, Metadata, Result, TextStyle, TocEntry,
 };
+
+use crate::width::text_width;
 
 /// Text this much larger than the body is a heading, and is set bold:
 /// a terminal has no larger letters to show it with.
@@ -11,11 +14,13 @@ const HEADING_SIZE: f32 = 1.15;
 const MAX_BLANK_LINES: f32 = 2.0;
 /// Cells of indent from either side, at most.
 const MAX_SIDE_CELLS: f32 = 8.0;
-/// What a picture is told to be, in the pixels books count in (sixteen
-/// to the em): seven cells wide and one row high, room for `[image]`.
-const PICTURE_SIZE: (u32, u32) = (7 * 16, 16);
-/// What stands where a picture would be.
-pub const PICTURE_LABEL: &str = "[image]";
+/// The pixels books count in to the cell: sixteen to the em.
+const CELL: u32 = 16;
+
+/// What stands where a picture would be: "[image]".
+pub fn picture_label() -> &'static str {
+    say::PICTURE.text()
+}
 
 /// Wraps any book and hands out its chapters with their measures made
 /// whole: one size of letter, margins and indents in whole cells and
@@ -67,8 +72,14 @@ impl BookSource for Plain {
         self.inner.resource(path)
     }
 
+    fn chapter_kind(&self, index: usize) -> ChapterKind {
+        self.inner.chapter_kind(index)
+    }
+
+    /// A picture is told to be as wide as what stands for it, and one row
+    /// high.
     fn image_size(&self, _: &str) -> Option<(u32, u32)> {
-        Some(PICTURE_SIZE)
+        Some((text_width(picture_label()) as u32 * CELL, CELL))
     }
 }
 

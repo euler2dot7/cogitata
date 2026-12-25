@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::locator::Locator;
 use crate::{Chapter, Result, Target};
 
@@ -14,6 +16,10 @@ pub struct Metadata {
 /// One entry of the table of contents; entries nest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TocEntry {
+    /// What the book calls it. Empty where the book has no name for it (a
+    /// list made of its pages, notes without a heading): a reader then
+    /// names it in its own words, by what the chapter it leads to is
+    /// ([`BookSource::chapter_kind`]).
     pub title: String,
     pub target: Target,
     pub children: Vec<TocEntry>,
@@ -30,6 +36,19 @@ impl TocEntry {
         }
         go(entries, 0, visit);
     }
+}
+
+/// What a chapter is: enough for a reader to name one that the book's
+/// contents list without a title.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ChapterKind {
+    /// A part of the text like any other.
+    #[default]
+    Section,
+    /// These pages of the book as it was printed, counted from 0.
+    Pages(Range<usize>),
+    /// The notes of the book, gathered in a part of their own.
+    Notes,
 }
 
 /// The port every book format backend implements.
@@ -78,6 +97,12 @@ pub trait BookSource {
     fn image_scaled(&self, path: &str, width: u32, height: u32) -> Option<Vec<u8>> {
         let _ = (path, width, height);
         None
+    }
+
+    /// What chapter `index` is. The default is a section like any other.
+    fn chapter_kind(&self, index: usize) -> ChapterKind {
+        let _ = index;
+        ChapterKind::Section
     }
 
     /// The book as fixed pages, if that is what it is (a PDF shown as

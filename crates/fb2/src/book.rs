@@ -5,7 +5,9 @@ use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use cogitata_markup::{parse, NodeRef, Syntax};
-use cogitata_model::{pack, BookError, BookSource, Chapter, LinkTarget, Metadata, Result, TocEntry};
+use cogitata_model::{
+    pack, BookError, BookSource, Chapter, ChapterKind, LinkTarget, Metadata, Result, TocEntry,
+};
 use cogitata_zip::ZipArchive;
 
 use crate::binaries::Binaries;
@@ -32,6 +34,8 @@ const PORTION: usize = 64 * 1024;
 pub struct Fb2Book {
     metadata: Metadata,
     toc: Vec<TocEntry>,
+    /// The chapters that begin a body of notes.
+    notes: Vec<usize>,
     /// The chapters, each packed ([`cogitata_model::pack`]).
     chapters: Vec<Box<[u8]>>,
     weights: Vec<u64>,
@@ -232,6 +236,7 @@ impl Assembly {
         Ok(Fb2Book {
             metadata: self.metadata,
             toc: built.toc,
+            notes: built.notes,
             chapters: self.chapters,
             weights: self.weights,
             ids: built.ids,
@@ -295,6 +300,14 @@ impl BookSource for Fb2Book {
 
     fn chapter_weight(&self, index: usize) -> u64 {
         self.weights.get(index).copied().unwrap_or(0)
+    }
+
+    fn chapter_kind(&self, index: usize) -> ChapterKind {
+        if self.notes.contains(&index) {
+            ChapterKind::Notes
+        } else {
+            ChapterKind::Section
+        }
     }
 
     fn resource(&self, path: &str) -> Result<Vec<u8>> {
@@ -415,6 +428,16 @@ mod tests {
                 (0, "Notes", 4, None),
             ]
         );
+        assert_eq!(
+            [3, 4].map(|chapter| book.chapter_kind(chapter)),
+            [ChapterKind::Section, ChapterKind::Notes]
+        );
+        // Notes without a heading are listed without a name: the reader
+        // has one for them, in its own language.
+        let nameless = BOOK.replace("<title><p>Notes</p></title>", "");
+        let book = Fb2Book::from_bytes(nameless.as_bytes()).unwrap();
+        let last = book.toc().last().unwrap();
+        assert_eq!((last.title.as_str(), book.chapter_kind(last.target.chapter)), ("", ChapterKind::Notes));
     }
 
     #[test]

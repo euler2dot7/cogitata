@@ -8,6 +8,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use cogitata_annotations::Exporter;
+use cogitata_locale::say;
 
 /// What the name of the file adds to the name of the book.
 const ENDING: &str = " - notes";
@@ -60,7 +61,7 @@ impl NotesFile {
                 Err(error) => return Err(error),
             }
         }
-        Err(io::Error::new(io::ErrorKind::AlreadyExists, "too many files of notes for this book"))
+        Err(io::Error::new(io::ErrorKind::AlreadyExists, say::TOO_MANY_NOTE_FILES.text()))
     }
 }
 

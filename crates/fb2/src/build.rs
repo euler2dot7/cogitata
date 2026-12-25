@@ -92,6 +92,8 @@ struct Line {
 /// drained.
 pub(crate) struct Built {
     pub toc: Vec<TocEntry>,
+    /// The chapters that begin a body of notes.
+    pub notes: Vec<usize>,
     /// The chapter of every element id, for resolving links.
     pub ids: HashMap<String, usize>,
 }
@@ -114,6 +116,8 @@ pub(crate) struct Builder {
     count: usize,
     body: Option<Body>,
     toc: Vec<TocEntry>,
+    /// The chapters that begin a body of notes.
+    notes_bodies: Vec<usize>,
     /// Chapter of every element id, for resolving links.
     ids: HashMap<String, usize>,
     // The chapter being built.
@@ -186,9 +190,11 @@ impl Builder {
         if !body.notes {
             self.toc.append(&mut body.toc);
         } else if !self.blocks.is_empty() {
-            let title = if body.title.is_empty() { "Notes".to_owned() } else { body.title };
+            // Without a title of its own the reader names it: it is told
+            // that these are notes, not what to call them.
+            self.notes_bodies.push(body.chapter);
             let target = Target { chapter: body.chapter, anchor: None };
-            self.toc.push(TocEntry { title, target, children: Vec::new() });
+            self.toc.push(TocEntry { title: body.title, target, children: Vec::new() });
         }
         self.finish_chapter();
     }
@@ -209,7 +215,7 @@ impl Builder {
 
     /// What remains once the chapters are drained.
     pub fn finish(self) -> Built {
-        Built { toc: self.toc, ids: self.ids }
+        Built { toc: self.toc, notes: self.notes_bodies, ids: self.ids }
     }
 
     fn finish_chapter(&mut self) {

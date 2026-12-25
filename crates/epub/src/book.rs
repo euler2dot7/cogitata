@@ -76,7 +76,8 @@ impl<C: Container> EpubBook<C> {
             .unwrap_or_else(|| {
                 (0..package.spine.len())
                     .map(|chapter| TocEntry {
-                        title: format!("Section {}", chapter + 1),
+                        // The reader names it: a section, by its number.
+                        title: String::new(),
                         target: Target { chapter, anchor: None },
                         children: Vec::new(),
                     })

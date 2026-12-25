@@ -8,7 +8,8 @@ use cogitata_model::paged::{
     page_of_locator,
 };
 use cogitata_model::{
-    BookError, BookSource, Chapter, Locator, Metadata, PageRun, PageSource, Result, Target, TocEntry,
+    BookError, BookSource, Chapter, ChapterKind, Locator, Metadata, PageRun, PageSource, Result, Target,
+    TocEntry,
 };
 
 use crate::document::Document;
@@ -139,7 +140,8 @@ fn contents(
 /// Without bookmarks: an entry for each stretch of pages.
 fn page_contents(chapters: &[Range<usize>]) -> Vec<TocEntry> {
     let entry = |pages: &Range<usize>| TocEntry {
-        title: format!("Pages {}–{}", pages.start + 1, pages.end),
+        // The reader names it by its pages: `chapter_kind` says which.
+        title: String::new(),
         target: target(pages.start, chapters),
         children: Vec::new(),
     };
@@ -167,6 +169,10 @@ impl BookSource for DjvuBook {
 
     fn chapter_weight(&self, index: usize) -> u64 {
         self.chapters.get(index).map_or(0, |pages| pages.len() as u64)
+    }
+
+    fn chapter_kind(&self, index: usize) -> ChapterKind {
+        self.chapters.get(index).cloned().map_or(ChapterKind::Section, ChapterKind::Pages)
     }
 
     fn image_size(&self, path: &str) -> Option<(u32, u32)> {
@@ -248,7 +254,7 @@ mod tests {
             (book.metadata().title.as_str(), book.chapter_count(), book.toc().len()),
             ("A scan", 1, 1)
         );
-        assert_eq!(book.toc()[0].title, "Pages 1–1");
+        assert_eq!((book.toc()[0].title.as_str(), book.chapter_kind(0)), ("", ChapterKind::Pages(0..1)));
         let pages = book.pages().unwrap();
         assert_eq!((pages.page_count(), pages.page_size(0)), (1, Some((24.0, 12.0))));
         assert_eq!(pages.draw_page(0, 4, 2), Some(vec![255; 24]), "white paper");

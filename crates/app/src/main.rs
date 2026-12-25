@@ -62,7 +62,7 @@ compile_error!("cogitata needs a front end: build with the feature `gui`, `tui` 
 use std::process::ExitCode;
 
 use cogitata_annotations::{Annotations, FileStore, MemoryStore};
-use cogitata_locale::Language;
+use cogitata_locale::{trouble, Language};
 
 use crate::cli::{Args, Parsed};
 use crate::store::annotations_path;
@@ -147,7 +147,7 @@ fn open_annotations(key: &str) -> Result<Annotations, Error> {
     Ok(match annotations_path(key) {
         Some(path) => {
             let store = Box::new(FileStore::new(&path, key));
-            Annotations::load(store).map_err(|e| format!("{}: {e}", path.display()))?
+            Annotations::load(store).map_err(|e| format!("{}: {}", path.display(), trouble(&e)))?
         }
         // No home directory: highlights work but are not kept.
         None => Annotations::empty(Box::new(MemoryStore::default())),

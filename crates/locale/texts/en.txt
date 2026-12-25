@@ -107,6 +107,19 @@ file_in = {name}  (in {folder})
 # In place of a chapter that is damaged.
 broken_section = This section could not be displayed ({error}).
 
+# The point in a number with a fraction, "1.4", as the language writes it.
+decimal_point = .
+
+# --- Names for what the book gives none: an entry of its contents, a
+# bookmark without text. In a list, so with a capital letter.
+page_number = Page {page}
+# Some pages of the book: "Pages 21–40".
+pages_from_to = Pages {first}–{last}
+section_number = Section {number}
+# The part of a book that holds its notes (footnotes, endnotes), where the
+# book has no heading for it. Not the reader's own notes.
+book_notes = Notes
+
 # --- In the file that notes are exported to.
 before_first_section = Before the first section
 on_page = page {page}
@@ -121,9 +134,16 @@ disk_full = the disk is full
 disk_read_only = the disk is read-only
 # {detail} is technical and stays in English.
 book_damaged = the book is damaged, or not of the kind its name says ({detail})
+# {part}: the name of a file inside the book.
+book_incomplete = the book is damaged, or not of the kind its name says ({part} is missing)
 book_unsupported = the book needs something that cogitata cannot do ({detail})
 book_locked = the book is locked: give its password with --password
 book_wrong_password = this password does not open the book
+# In the brackets of "This section could not be displayed (...)": a PDF that
+# was asked for as text, and has only photographs of its pages.
+book_scanned = these pages are scanned pictures, with no text to show
+# After "Could not export:". Each export that differs makes a new file.
+too_many_note_files = there are too many files of notes for this book
 
 [window]
 # --- The help screen of the window.
@@ -265,9 +285,8 @@ pages_always_one = Pages: always one
 pages_always_two = Pages: always two
 pages_two_once_wider = Pages: two, once the window is wider or the text smaller
 zoom_is = Zoom {percent}%
-# The same share alone, and the point in "1.4", as the language writes them.
+# The same share alone, as the language writes it.
 percent_is = {percent}%
-decimal_point = .
 fitted_page = Fit page
 fitted_page_trimmed = Fit page, margins trimmed
 fitted_width = Fit width
@@ -308,9 +327,6 @@ places_so_far = “{query}”: {count} place so far… | “{query}”: {count} 
 no_bookmarks = No bookmarks yet.\nPress B to bookmark the page you are reading.
 no_highlights = No highlights yet.\nDrag over text to select it, then press H to highlight it or M to add a note.
 looking = Looking for it…
-# The name of a bookmark that has no text.
-page_number = Page {page}
-section_number = Section {number}
 # After the title of a chapter: the page it is on.
 title_and_page = {title}   page {page}
 
@@ -342,6 +358,9 @@ months_ago = {count} month ago | {count} months ago
 years_ago = {count} year ago | {count} years ago
 
 [terminal]
+# What stands in the text where the book has a picture: a terminal shows
+# none. Short, in square brackets.
+picture <=12 = [image]
 # --- The help screen of the terminal reader.
 help_links_and_search = Links and search
 help_side_panel = Side panel

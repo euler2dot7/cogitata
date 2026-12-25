@@ -17,6 +17,9 @@ pub enum BookError {
     /// The book is locked with a password, and none was given or, if one
     /// was `tried`, it does not open the book.
     Locked { tried: bool },
+    /// The chapter is pictures of its pages, a scan, and was asked for as
+    /// text: there is none to give.
+    NoText,
 }
 
 impl fmt::Display for BookError {
@@ -28,6 +31,7 @@ impl fmt::Display for BookError {
             Self::Unsupported(m) => write!(f, "unsupported: {m}"),
             Self::Locked { tried: false } => f.write_str("the book is locked with a password"),
             Self::Locked { tried: true } => f.write_str("the password does not open the book"),
+            Self::NoText => f.write_str("the pages are scanned pictures without text"),
         }
     }
 }

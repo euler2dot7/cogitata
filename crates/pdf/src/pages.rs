@@ -13,7 +13,8 @@ use cogitata_model::paged::{
     chapter_of_pages, default_size, locator_of_page, nominal_size, page_of_key, page_of_locator,
 };
 use cogitata_model::{
-    BookError, BookSource, Chapter, Locator, Metadata, PageLink, PageRun, PageSource, Result, TocEntry,
+    BookError, BookSource, Chapter, ChapterKind, Locator, Metadata, PageLink, PageRun, PageSource, Result,
+    TocEntry,
 };
 
 use crate::book::PdfBook;
@@ -65,6 +66,10 @@ impl<R: PageRenderer> BookSource for PdfPages<R> {
 
     fn chapter_weight(&self, index: usize) -> u64 {
         self.book.chapter_weight(index)
+    }
+
+    fn chapter_kind(&self, index: usize) -> ChapterKind {
+        self.book.chapter_kind(index)
     }
 
     fn image_size(&self, path: &str) -> Option<(u32, u32)> {

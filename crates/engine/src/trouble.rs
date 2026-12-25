@@ -8,7 +8,9 @@ use cogitata_model::BookError;
 pub fn explain(error: &BookError) -> String {
     match error {
         BookError::Io(error) => trouble(error),
-        BookError::Format(detail) | BookError::NotFound(detail) => say::book_damaged(detail),
+        BookError::Format(detail) => say::book_damaged(detail),
+        BookError::NotFound(part) => say::book_incomplete(part),
+        BookError::NoText => say::BOOK_SCANNED.into(),
         BookError::Unsupported(detail) => say::book_unsupported(detail),
         BookError::Locked { tried: false } => say::BOOK_LOCKED.into(),
         BookError::Locked { tried: true } => say::BOOK_WRONG_PASSWORD.into(),
