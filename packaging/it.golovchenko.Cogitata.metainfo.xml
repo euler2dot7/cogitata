@@ -4,7 +4,7 @@
   <name>cogitata</name>
   <summary>A fast, small reader for EPUB, FB2, PDF and DjVu books</summary>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>MIT OR Apache-2.0</project_license>
+  <project_license>GPL-3.0-or-later</project_license>
   <description>
     <p>cogitata reads EPUB and FB2 books as text that fits the window, and PDF and DjVu
     books as their pages, drawn by its own code. It starts in about a tenth of a second,

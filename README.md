@@ -456,3 +456,10 @@ per file, `-- --text file.pdf 3` a chapter as the reader will show it, and
 Cells of a table that go down over several rows (the cell is in its first row only),
 fixed-layout books, embedded book fonts, right-to-left and vertical text,
 MathML, DRM-protected books, and formats other than EPUB, FB2, PDF and DjVu.
+
+## Licence
+
+cogitata is free software under the GNU General Public License, version 3 or (at your option)
+any later version; see [LICENSE](LICENSE). The bundled typeface, Noto Serif, is under the SIL
+Open Font License; see [OFL.txt](crates/bundled-fonts/fonts/OFL.txt). The Android app carries
+no typeface.
