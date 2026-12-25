@@ -85,6 +85,14 @@ impl Session {
         before != (self.chapter_index, self.page, self.offset())
     }
 
+    /// The reader has put the book aside for now: what is kept at hand
+    /// beside the chapter being read - the chapter after it, laid out;
+    /// the pictures decoded - is let go, and made again when it is wanted.
+    pub fn rest(&mut self) {
+        self.after = None;
+        self.images.release_bitmaps();
+    }
+
     /// The line at the top is wholly in view: where the reader was taken
     /// to (a page, a place found) begins at the top of the view.
     pub(super) fn settle_at_the_line(&mut self) {

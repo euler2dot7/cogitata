@@ -17,7 +17,7 @@ use std::rc::Rc;
 use crate::PageMode;
 use cogitata_locale::{say, Text};
 use cogitata_model::PageSource;
-use cogitata_render::{empty_margins, Canvas, Color, Theme};
+use cogitata_render::{empty_margins, Canvas, Color, PixelOrder, Theme};
 
 /// How large the pages are shown.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -121,9 +121,9 @@ pub struct Limits {
     /// At most this many bytes of drawn pages are kept; those in view
     /// always are.
     pub kept_bytes: usize,
-    /// The pages of the row before those in view are kept, so that
-    /// turning back takes no drawing. (Those of the row after them
-    /// always are: they are what is drawn ahead.)
+    /// The pages of the row the reader has left behind are kept too, so
+    /// that turning round takes no drawing. (Those of the row they are
+    /// going towards always are: they are what is drawn ahead.)
     pub keep_behind: bool,
 }
 
@@ -211,6 +211,12 @@ pub struct PageView {
     /// Page sizes in points.
     sizes: Vec<(f32, f32)>,
     arrangement: Arrangement,
+    /// The pages lie on one strip that is scrolled, also where they are
+    /// shown a whole page at a time: they are not turned.
+    continuous: bool,
+    /// The reader last moved towards the beginning of the book: the
+    /// page wanted next is the one before those in view.
+    back: bool,
     limits: Limits,
     /// Display scale: physical pixels per logical pixel.
     scale: f32,
@@ -241,6 +247,9 @@ pub struct PageView {
     top: f32,
     left: f32,
     drawn: Vec<Drawn>,
+    /// The order of the pixels of the canvas the pages were last painted
+    /// on: the drawn pages are kept in it, to be copied there as they are.
+    order: PixelOrder,
     /// Pages that could not be drawn, with the size they were asked at:
     /// they are not asked for again.
     failed: Vec<(usize, u32, u32)>,
@@ -266,6 +275,8 @@ impl PageView {
         let mut pages = Self {
             sizes,
             arrangement,
+            continuous: false,
+            back: false,
             limits: Limits::default(),
             scale,
             view: (view.0 as f32, view.1 as f32),
@@ -281,6 +292,7 @@ impl PageView {
             top: 0.0,
             left: 0.0,
             drawn: Vec::new(),
+            order: PixelOrder::Rgb,
             failed: Vec::new(),
             paints: 0,
         };
@@ -366,9 +378,9 @@ impl PageView {
             let width = points * scale + gaps;
             let page_height = tallest * scale;
             let x = if width < view_width { ((view_width - width) / 2.0).round() } else { 0.0 };
-            let row = match zoom {
+            let row = match self.turns_pages() {
                 // Each row has the view to itself, its pages centred.
-                Zoom::FitPage => Row {
+                true => Row {
                     first,
                     count,
                     top,
@@ -379,7 +391,7 @@ impl PageView {
                     width,
                     page_height,
                 },
-                _ => Row {
+                false => Row {
                     first,
                     count,
                     top,
@@ -397,7 +409,7 @@ impl PageView {
             first += count;
         }
         // No gap after the last row.
-        if zoom != Zoom::FitPage && !self.rows.is_empty() {
+        if !self.turns_pages() && !self.rows.is_empty() {
             top -= row_gap;
         }
         self.extent = (top, widest);
@@ -427,7 +439,7 @@ impl PageView {
     fn hold(&mut self, (page, share): (usize, f32)) {
         if let Some(row) = self.row_of(page) {
             // Page by page, a row is shown whole.
-            let share = if self.arrangement.zoom == Zoom::FitPage { 0.0 } else { share };
+            let share = if self.turns_pages() { 0.0 } else { share };
             self.top = row.top + share * row.height;
         }
         self.clamp();
@@ -436,7 +448,7 @@ impl PageView {
     fn clamp(&mut self) {
         self.top = self.top.clamp(0.0, (self.extent.0 - self.view.1).max(0.0)).round();
         self.left = self.left.clamp(0.0, (self.extent.1 - self.view.0).max(0.0)).round();
-        if self.arrangement.zoom == Zoom::FitPage {
+        if self.turns_pages() {
             // Never between two pages.
             self.top = self.rows.get(self.row_at(self.top + self.view.1 / 2.0)).map_or(0.0, |row| row.top);
         }
@@ -492,6 +504,53 @@ impl PageView {
 
     pub fn arrangement(&self) -> Arrangement {
         self.arrangement
+    }
+
+    /// Whether the pages are turned - one row of them has the view to
+    /// itself, and a step shows the next - or lie on a strip that moves.
+    /// They are turned where a whole page is fitted into the view,
+    /// unless they are to be scrolled all the same
+    /// ([`PageView::set_continuous`]).
+    pub fn turns_pages(&self) -> bool {
+        self.arrangement.zoom == Zoom::FitPage && !self.continuous
+    }
+
+    /// Lay the pages on one strip that is scrolled, one after another,
+    /// also where each is shown whole (`true`); or turn those (`false`,
+    /// as at first). The page in view stays in view.
+    pub fn set_continuous(&mut self, continuous: bool) {
+        if continuous != self.continuous {
+            // The page being read, not the one whose foot is still at the top of the view.
+            let reading = self.current_page();
+            self.continuous = continuous;
+            self.lay_out();
+            if self.turns_pages() {
+                self.go_to_page(reading);
+            }
+        }
+    }
+
+    /// How far a large step (a page key, a tap at the side) moves a
+    /// strip of pages, in pixels. Whole pages go on by one of them, so
+    /// that they stay where they were in the view; pages larger than the
+    /// view by most of the view, a little of what was read staying in
+    /// sight. Nothing where pages are turned.
+    pub fn step_distance(&self) -> f32 {
+        if self.turns_pages() {
+            0.0
+        } else if self.arrangement.zoom == Zoom::FitPage {
+            self.rows.get(self.row_at(self.top + self.view.1 / 3.0)).map_or(self.view.1, |row| row.height)
+        } else {
+            self.view.1 * 0.9
+        }
+    }
+
+    /// Let go of every drawn page: the reader has put the book aside,
+    /// and the memory is wanted elsewhere. They are drawn again when
+    /// they are painted again.
+    pub fn forget_drawn(&mut self) {
+        self.drawn.clear();
+        self.failed.clear();
     }
 
     /// Spend no more than this on drawn pages, from now on.
@@ -711,10 +770,11 @@ impl PageView {
         let before = (self.top, self.left);
         self.left += dx;
         // Page by page, there is no half-way between pages.
-        if self.arrangement.zoom != Zoom::FitPage {
+        if !self.turns_pages() {
             self.top += dy;
         }
         self.clamp();
+        self.heading(before.0);
         (self.top, self.left) != before
     }
 
@@ -723,7 +783,8 @@ impl PageView {
     pub fn step(&mut self, forward: bool, whole: bool) -> bool {
         let before = self.top;
         let direction = if forward { 1.0 } else { -1.0 };
-        if self.arrangement.zoom == Zoom::FitPage {
+        // Whole pages go on by a page, turned or on a strip: the next one begins at the top.
+        if self.turns_pages() || (self.arrangement.zoom == Zoom::FitPage && whole) {
             let row = self.row_at(self.top) as i64 + direction as i64;
             if let Some(row) = usize::try_from(row).ok().and_then(|row| self.rows.get(row)) {
                 self.top = row.top;
@@ -734,11 +795,22 @@ impl PageView {
             self.top += direction * distance;
         }
         self.clamp();
+        self.heading(before);
         self.top != before
+    }
+
+    /// The strip was moved from where its top was: which way the
+    /// reader is going.
+    fn heading(&mut self, before: f32) {
+        if self.top != before {
+            self.back = self.top < before;
+        }
     }
 
     pub fn go_to_page(&mut self, page: usize) {
         self.hold((page.min(self.sizes.len().saturating_sub(1)), 0.0));
+        // From a place gone to, a book is read onwards.
+        self.back = false;
     }
 
     pub fn go_to_end(&mut self) {
@@ -791,10 +863,12 @@ impl PageView {
 
     pub fn paint(&mut self, canvas: &mut Canvas<'_>, source: &dyn PageSource, theme: &Theme) {
         self.take_up_margins();
-        canvas.clear(theme.background);
         self.paints += 1;
+        self.order = canvas.order();
         self.check_margins(source, theme);
-        for frame in self.visible() {
+        let frames = self.visible();
+        self.paint_around(canvas, &frames, theme);
+        for frame in frames {
             let size = self.drawn_size(&frame);
             let (x, y, width, height) =
                 (frame.x as i32, frame.y as i32, frame.width as u32, frame.height as u32);
@@ -811,15 +885,52 @@ impl PageView {
         self.forget_old();
     }
 
+    /// Paint the background where no page is. Pages one under another
+    /// cover most of the view, and a view is millions of pixels: painting
+    /// all of it first and the pages over it would write every pixel
+    /// twice, for every picture of a strip that is being moved. Pages
+    /// side by side are few to a view; there all of it is painted.
+    fn paint_around(&self, canvas: &mut Canvas<'_>, frames: &[Frame], theme: &Theme) {
+        let (width, height) = (canvas.width(), canvas.height() as i32);
+        let rows = |frame: &Frame| (frame.y as i32, frame.y as i32 + frame.height as i32);
+        let stacked = frames.windows(2).all(|pair| rows(&pair[0]).1 <= rows(&pair[1]).0);
+        if frames.is_empty() || !stacked {
+            canvas.clear(theme.background);
+            return;
+        }
+        let paper = theme.background;
+        let band = |canvas: &mut Canvas<'_>, from: i32, to: i32| {
+            canvas.fill_rect(0, from, width, (to - from).max(0) as u32, paper);
+        };
+        let mut done = 0;
+        for frame in frames {
+            let (top, bottom) = rows(frame);
+            let (top, bottom) = (top.clamp(done, height), bottom.clamp(done, height));
+            band(canvas, done, top);
+            let (left, right) = (frame.x as i32, frame.x as i32 + frame.width as i32);
+            let tall = (bottom - top).max(0) as u32;
+            canvas.fill_rect(0, top, left.max(0) as u32, tall, paper);
+            canvas.fill_rect(right, top, (width as i32 - right).max(0) as u32, tall, paper);
+            // (The last pixels of the page's own edges too: a page drawn a pixel smaller than
+            // its place, by rounding, would leave there what the picture before had.)
+            canvas.fill_rect(right - 2, top, 2, tall, paper);
+            canvas.fill_rect(left, bottom - 2, (right - left).max(0) as u32, 2, paper);
+            done = bottom;
+        }
+        band(canvas, done, height);
+    }
+
     /// Draw one page that will be wanted next and is not drawn yet - a
-    /// page of the row after those in view - so that turning to it
+    /// page of the row after those in view, or of the row before them
+    /// if the reader is going back - so that turning or moving to it
     /// takes no time. `false`: there was nothing to do.
     pub fn draw_ahead(&mut self, source: &dyn PageSource, theme: &Theme) -> bool {
-        let last = self.row_at(self.top + self.view.1 - 1.0);
-        let Some(next) = self.rows.get(last + 1).copied() else {
+        let (first, last) = (self.row_at(self.top), self.row_at(self.top + self.view.1 - 1.0));
+        let wanted = if self.back { first.checked_sub(1) } else { Some(last + 1) };
+        let Some(next) = wanted.and_then(|row| self.rows.get(row)).copied() else {
             return false;
         };
-        let colours = (theme.background.to_pixel(), theme.text.to_pixel());
+        let colours = (self.order.of(theme.background), self.order.of(theme.text));
         for frame in self.frames(&next) {
             let size = self.drawn_size(&frame);
             let kept = self.drawn.iter().any(|drawn| {
@@ -846,7 +957,7 @@ impl PageView {
         theme: &Theme,
     ) -> Option<Rc<Vec<u32>>> {
         let paints = self.paints;
-        let colours = (theme.background.to_pixel(), theme.text.to_pixel());
+        let colours = (self.order.of(theme.background), self.order.of(theme.text));
         let kept = self.drawn.iter_mut().find(|drawn| {
             (drawn.page, drawn.width, drawn.height, drawn.colours) == (page, width, height, colours)
         });
@@ -873,20 +984,26 @@ impl PageView {
                 self.cut.push(page);
             }
         }
-        let pixels =
-            Rc::new(rgb.as_chunks::<3>().0.iter().map(|&pixel| themed(pixel, theme)).collect::<Vec<u32>>());
+        let order = self.order;
+        let themed = |pixel: &[u8; 3]| {
+            let [r, g, b] = theme.printed(*pixel);
+            order.of(Color(r, g, b))
+        };
+        let pixels = Rc::new(rgb.as_chunks::<3>().0.iter().map(themed).collect::<Vec<u32>>());
         self.drawn.push(Drawn { page, width, height, colours, pixels: Rc::clone(&pixels), used: paints });
         Some(pixels)
     }
 
     /// Drop the pages shown longest ago, down to what memory is given.
     fn forget_old(&mut self) {
-        // The pages of the rows in view, and of a row each side.
+        // The pages of the rows in view; of the row the reader is going towards, which is what
+        // is drawn ahead; and of the row left behind, if there is memory for that.
         let (first, last) = (self.row_at(self.top), self.row_at(self.top + self.view.1 - 1.0));
         let near = |row: usize| self.rows.get(row).map(|row| row.first..row.first + row.count);
-        let behind = if self.limits.keep_behind { first.saturating_sub(1) } else { first };
-        let from = near(behind).map_or(0, |pages| pages.start);
-        let to = near(last + 1).or_else(|| near(last)).map_or(0, |pages| pages.end);
+        let (before, after) = (self.back || self.limits.keep_behind, !self.back || self.limits.keep_behind);
+        let from = near(if before { first.saturating_sub(1) } else { first }).map_or(0, |pages| pages.start);
+        let to =
+            near(if after { last + 1 } else { last }).or_else(|| near(last)).map_or(0, |pages| pages.end);
         let paints = self.paints;
         // What is in view stays, whatever its size; what is far goes, and
         // so does a page drawn before at another size or in other
@@ -957,11 +1074,6 @@ fn reduced(rgb: &[u8], width: usize, by: usize) -> (Vec<u8>, usize) {
 fn paper(theme: &Theme) -> Color {
     let [r, g, b] = theme.printed([255, 255, 255]);
     Color(r, g, b)
-}
-
-fn themed(pixel: [u8; 3], theme: &Theme) -> u32 {
-    let [r, g, b] = theme.printed(pixel);
-    u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
 }
 
 #[cfg(test)]
@@ -1236,6 +1348,175 @@ mod tests {
         // Trimming switched off: nothing more is measured.
         pages.set_trim(false, &Uneven);
         assert!(!pages.measure_more(&Uneven) && !pages.measuring());
+    }
+
+    #[test]
+    fn whole_pages_lie_one_after_another_on_a_strip_when_they_are_scrolled() {
+        // Pages of 600 x 800 points whole in a view of 600 x 1000: turned at first.
+        let (_, mut pages) = view(Zoom::FitPage, PageMode::One, (600, 1000));
+        assert!(pages.turns_pages());
+        assert_eq!(pages.step_distance(), 0.0);
+        assert!(!pages.scroll_by(0.0, 100.0), "a page that is turned is not moved");
+        assert!(pages.step(true, true));
+        assert_eq!((pages.current_page(), pages.pages_in_view()), (1, (1, 1)));
+
+        // Scrolled: as large as before, one under another, and the page in view stays in view.
+        pages.set_continuous(true);
+        assert!(!pages.turns_pages());
+        let frames = pages.visible();
+        assert_eq!((frames[0].page, frames[0].y, frames[0].width, frames[0].height), (1, 0.0, 600.0, 800.0));
+        assert_eq!(frames[1].page, 2, "the next page begins below it, in the same view");
+        let step = pages.step_distance();
+        assert!(step > 800.0 && step < 820.0, "a page and the gap after it: {step}");
+        // It moves by pixels, and stays where it is put.
+        assert!(pages.scroll_by(0.0, 300.0));
+        assert_eq!(pages.visible()[0].y, -300.0);
+        assert_eq!(pages.pages_in_view(), (1, 2));
+        // A large step: the next page begins at the top; a small one moves it a little.
+        assert!(pages.step(true, true));
+        assert_eq!((pages.visible()[0].page, pages.visible()[0].y), (2, 0.0));
+        assert!(pages.step(false, false));
+        assert_eq!(pages.visible()[0].page, 1, "the foot of the page before is in view again");
+        // To the last page, and no further: its foot is at the foot of the view.
+        pages.go_to_end();
+        let last = *pages.visible().last().unwrap();
+        assert_eq!((last.page, last.y + last.height), (pages.page_count() - 1, 1000.0));
+        assert!(!pages.step(true, true) && !pages.scroll_by(0.0, 50.0));
+        // Turned again: the page that was being read has the view to itself.
+        let reading = pages.current_page();
+        pages.set_continuous(false);
+        assert!(pages.turns_pages());
+        assert_eq!((pages.current_page(), pages.visible().len()), (reading, 1));
+        // Pages as wide as the view were a strip already, and step by most of a view.
+        pages.set_zoom(Zoom::FitWidth);
+        assert!(!pages.turns_pages());
+        assert_eq!(pages.step_distance(), 900.0);
+    }
+
+    #[test]
+    fn the_page_drawn_ahead_is_the_one_the_reader_is_going_towards() {
+        // A strip of whole pages, with memory for the page ahead only (as on a phone).
+        let (book, mut pages) = view(Zoom::FitPage, PageMode::One, (600, 1000));
+        pages.set_limits(Limits { keep_behind: false, ..Limits::default() });
+        pages.set_continuous(true);
+        pages.go_to_page(4);
+        let theme = Theme::LIGHT;
+        let mut pixels = vec![0u32; 600 * 1000];
+        let mut paint = |pages: &mut PageView, book: &Book| {
+            pages.paint(&mut Canvas::new(&mut pixels, 600, 1000).unwrap(), book, &theme);
+        };
+        let kept = |pages: &PageView| {
+            let mut kept: Vec<usize> = pages.drawn.iter().map(|drawn| drawn.page).collect();
+            kept.sort_unstable();
+            kept
+        };
+        // Onwards: pages 4 and 5 are in view, and 6 is drawn in a quiet moment - once.
+        paint(&mut pages, &book);
+        assert!(pages.draw_ahead(&book, &theme) && !pages.draw_ahead(&book, &theme));
+        assert_eq!(kept(&pages), [4, 5, 6]);
+        // The reader goes back a little: now the page before is the one wanted, and it stays
+        // when the page is painted again, while the one left behind is let go.
+        assert!(pages.scroll_by(0.0, -300.0));
+        paint(&mut pages, &book);
+        assert!(pages.draw_ahead(&book, &theme) && !pages.draw_ahead(&book, &theme));
+        paint(&mut pages, &book);
+        assert_eq!(kept(&pages), [2, 3, 4], "3 and 4 in view, 2 ahead of a reader going back");
+        // Moving there takes no drawing.
+        let draws = book.draws.get();
+        assert!(pages.scroll_by(0.0, -700.0));
+        paint(&mut pages, &book);
+        assert_eq!(book.draws.get(), draws);
+        // Onwards again, and after a place is gone to: the page after is the one drawn.
+        assert!(pages.scroll_by(0.0, 10.0));
+        paint(&mut pages, &book);
+        assert_eq!(kept(&pages), [2, 3, 4], "a sliver of 4 is in view again");
+        assert!(pages.draw_ahead(&book, &theme));
+        assert_eq!(kept(&pages), [2, 3, 4, 5]);
+        assert!(pages.scroll_by(0.0, -10.0));
+        pages.go_to_page(7);
+        paint(&mut pages, &book);
+        assert!(pages.draw_ahead(&book, &theme));
+        assert_eq!(kept(&pages), [7, 8, 9]);
+        // At the first page there is nothing before it to draw.
+        pages.go_to_page(1);
+        assert!(pages.scroll_by(0.0, -5000.0));
+        paint(&mut pages, &book);
+        assert!(!pages.draw_ahead(&book, &theme));
+    }
+
+    #[test]
+    fn pages_are_kept_in_the_order_of_the_pixels_they_are_painted_in() {
+        // A page with ink on it, on a canvas of each order: the same picture, each in its order.
+        struct Inked;
+        impl PageSource for Inked {
+            fn page_count(&self) -> usize {
+                3
+            }
+            fn page_size(&self, _: usize) -> Option<(f32, f32)> {
+                Some((60.0, 80.0))
+            }
+            fn draw_page(&self, page: usize, width: u32, height: u32) -> Option<Vec<u8>> {
+                let colour = [200 - 60 * page as u8, 40, 90 + 50 * page as u8];
+                Some(colour.iter().copied().cycle().take((width * height * 3) as usize).collect())
+            }
+            fn locator(&self, page: usize) -> Locator {
+                Locator::chapter_start(page)
+            }
+            fn page_at(&self, locator: &Locator) -> usize {
+                locator.chapter
+            }
+        }
+        let arrangement =
+            Arrangement { zoom: Zoom::FitWidth, mode: PageMode::One, trim: false, cover: false };
+        let picture = |order: PixelOrder| {
+            let mut pages = PageView::new(&Inked, arrangement, (60, 100), 1.0);
+            let mut pixels = vec![0u32; 60 * 100];
+            let theme = Theme::SEPIA;
+            pages.paint(&mut Canvas::new_as(&mut pixels, 60, 100, order).unwrap(), &Inked, &theme);
+            // The page drawn ahead is kept in that order too, and is the one painted next.
+            assert!(pages.draw_ahead(&Inked, &theme));
+            pages.scroll_by(0.0, 60.0);
+            let mut moved = vec![0u32; 60 * 100];
+            pages.paint(&mut Canvas::new_as(&mut moved, 60, 100, order).unwrap(), &Inked, &theme);
+            (pixels, moved)
+        };
+        let (rgb, rgb_moved) = picture(PixelOrder::Rgb);
+        let (other, other_moved) = picture(PixelOrder::Rgba);
+        let put = |pixels: &[u32]| pixels.iter().map(|p| PixelOrder::Rgba.from_rgb(*p)).collect::<Vec<u32>>();
+        assert_eq!((put(&rgb), put(&rgb_moved)), (other, other_moved));
+        assert_ne!(rgb[0], rgb[99 * 60], "ink of two pages");
+    }
+
+    #[test]
+    fn a_painting_leaves_nothing_of_the_picture_before() {
+        // Whatever the canvas held - the pages as they were a moment ago - every pixel is
+        // painted anew: the pages where they are, the paper around them.
+        const STALE: u32 = 0x00FF_00FF;
+        let cases = [
+            (Zoom::FitPage, PageMode::One, false, (600, 1000)),
+            (Zoom::FitPage, PageMode::One, true, (600, 1000)),
+            (Zoom::FitPage, PageMode::Two, false, (1202, 800)),
+            (Zoom::FitPage, PageMode::Two, true, (1202, 700)),
+            (Zoom::FitWidth, PageMode::One, false, (500, 700)),
+            (Zoom::Custom(0.31), PageMode::One, true, (700, 900)),
+            (Zoom::Custom(2.3), PageMode::One, false, (333, 517)),
+        ];
+        for (zoom, mode, continuous, size) in cases {
+            let (book, mut pages) = view(zoom, mode, size);
+            pages.set_continuous(continuous);
+            for moved in [0.0, 137.0, 291.5, 100_000.0] {
+                pages.scroll_by(13.0, moved);
+                let mut pixels = vec![STALE; (size.0 * size.1) as usize];
+                let mut canvas = Canvas::new(&mut pixels, size.0, size.1).unwrap();
+                pages.paint(&mut canvas, &book, &Theme::LIGHT);
+                let left = pixels.iter().filter(|pixel| **pixel == STALE).count();
+                assert_eq!(left, 0, "{zoom:?} {mode:?} scrolled {continuous}, moved {moved}");
+                // And it is the picture a clean canvas gets.
+                let mut clean = vec![Theme::LIGHT.background.to_pixel(); (size.0 * size.1) as usize];
+                pages.paint(&mut Canvas::new(&mut clean, size.0, size.1).unwrap(), &book, &Theme::LIGHT);
+                assert!(pixels == clean, "{zoom:?} {mode:?} scrolled {continuous}, moved {moved}");
+            }
+        }
     }
 
     #[test]

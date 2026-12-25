@@ -19,6 +19,12 @@ pub struct Bitmap {
 }
 
 impl Bitmap {
+    /// A picture from its bytes, for tests of what is done with one.
+    #[cfg(test)]
+    pub(crate) fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Option<Self> {
+        (rgba.len() == width as usize * height as usize * 4).then_some(Self { width, height, rgba })
+    }
+
     pub fn width(&self) -> u32 {
         self.width
     }

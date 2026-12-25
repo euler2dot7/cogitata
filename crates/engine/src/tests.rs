@@ -1048,15 +1048,16 @@ mod fixed_pages {
         };
         // As a window has it: the page behind is kept, and turning back draws nothing.
         assert_eq!(turn_and_back(&mut paged, &mut canvas), 0);
-        // With little memory the page behind is let go: turning back draws it again.
+        // With little memory the page left behind is let go: turning back draws it again.
         let little = Limits { keep_behind: false, ..Limits::default() };
         paged.view.set_limits(little);
         assert_eq!(turn_and_back(&mut paged, &mut canvas), 1);
-        // The page ahead is still kept - it is what a quiet moment draws, and here it was in
-        // view a moment ago: there is nothing to draw, and turning to it draws nothing.
+        // What a quiet moment draws is the page the reader is going towards - the one before,
+        // now, once - and it is kept: turning to it draws nothing.
+        assert_eq!(paged.work_ahead(source, &theme), Ahead::Worked);
         assert_eq!(paged.work_ahead(source, &theme), Ahead::Nothing);
         let before = drawn.get();
-        assert!(paged.view.step(true, true));
+        assert!(paged.view.step(false, true));
         paged.view.paint(&mut canvas, source, &theme);
         assert_eq!(drawn.get(), before);
 
@@ -1069,6 +1070,27 @@ mod fixed_pages {
             "a page of 400 x 600 points at {} pixels to the point",
             frame.scale
         );
+    }
+
+    #[test]
+    fn pages_let_go_are_drawn_again_when_they_are_painted_again() {
+        let (session, mut paged, drawn) = open(None);
+        let source = session.book().pages().unwrap();
+        let theme = Theme::LIGHT;
+        let mut pixels = vec![0u32; 400 * 600];
+        let mut canvas = cogitata_render::Canvas::new(&mut pixels, 400, 600).unwrap();
+        paged.view.paint(&mut canvas, source, &theme);
+        assert_eq!(paged.work_ahead(source, &theme), Ahead::Worked);
+        paged.view.paint(&mut canvas, source, &theme);
+        assert_eq!(drawn.get(), 2, "the page in view and the next, each drawn once");
+        // The book is put aside: nothing is kept. Taken up again, it is as it was.
+        let before = pixels.clone();
+        paged.view.forget_drawn();
+        let mut canvas = cogitata_render::Canvas::new(&mut pixels, 400, 600).unwrap();
+        paged.view.paint(&mut canvas, source, &theme);
+        assert_eq!(drawn.get(), 3);
+        assert!(pixels == before);
+        assert_eq!(paged.work_ahead(source, &theme), Ahead::Worked, "and the next page is drawn ahead anew");
     }
 
     #[test]
@@ -1305,6 +1327,23 @@ mod scrolling {
         assert_eq!(painted(&mut s), picture);
         assert!(s.scroll_by(-10.0));
         assert_eq!(s.locator().position.block, 10);
+    }
+
+    #[test]
+    fn a_book_put_aside_is_as_it_was_when_it_is_taken_up_again() {
+        let mut s = open(None);
+        s.set_scrolling(true);
+        // Where the end of the first chapter and the beginning of the next are both in view.
+        assert!(s.scroll_by(100.0));
+        let before = painted(&mut s);
+        s.rest();
+        assert_eq!(painted(&mut s), before);
+        assert_eq!(s.locator().position, line(10));
+        // And when pages are turned.
+        s.set_scrolling(false);
+        let before = painted(&mut s);
+        s.rest();
+        assert_eq!(painted(&mut s), before);
     }
 
     #[test]
