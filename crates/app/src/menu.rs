@@ -7,7 +7,7 @@ use cogitata_fonts::FontBackend;
 use cogitata_locale::Text;
 use cogitata_render::{draw_text, Canvas, Theme};
 
-use crate::chrome::{border, draw_popup, surface, UI_FONT};
+use crate::chrome::{border, draw_popup, elide, surface, UI_FONT};
 use crate::command::Command;
 
 /// Sizes in logical pixels.
@@ -145,7 +145,12 @@ impl Menu {
             .fold(0.0, f32::max);
         let keys =
             self.items.iter().map(|item| fonts.text_width(UI_FONT, px, &item.keys)).fold(0.0, f32::max);
-        let width = (padding + labels + 4.0 * px + keys + padding).round();
+        // In a window too narrow for both, the keys are left out; in one
+        // narrower still, the labels are cut short.
+        let room = (view_width - 2.0 * edge).max(1.0);
+        let with_keys = padding + labels + 4.0 * px + keys + padding <= room;
+        let wanted = if with_keys { labels + 4.0 * px + keys } else { labels };
+        let width = (padding + wanted + padding).min(room).round();
         let height = self.items.len() as f32 * row_height + groups * rule_space + 2.0 * end;
         // Kept inside the window. At the pointer it opens downwards
         // and to the right, and the other way where there is no room.
@@ -176,9 +181,12 @@ impl Menu {
                 canvas.fill_rect(left as i32, y as i32, width as u32, row_height as u32, shade);
             }
             let baseline = y + (row_height + px * 0.7) / 2.0;
-            draw_text(canvas, fonts, UI_FONT, px, left + padding, baseline, item.label.text(), theme.text);
-            let keys_x = left + width - padding - fonts.text_width(UI_FONT, px, &item.keys);
-            draw_text(canvas, fonts, UI_FONT, px, keys_x, baseline, &item.keys, theme.muted);
+            let label = elide(fonts, UI_FONT, px, item.label.text(), width - 2.0 * padding);
+            draw_text(canvas, fonts, UI_FONT, px, left + padding, baseline, &label, theme.text);
+            if with_keys {
+                let keys_x = left + width - padding - fonts.text_width(UI_FONT, px, &item.keys);
+                draw_text(canvas, fonts, UI_FONT, px, keys_x, baseline, &item.keys, theme.muted);
+            }
             y += row_height;
         }
     }
@@ -253,8 +261,16 @@ mod tests {
         let mut pixels = vec![0u32; 120 * 100];
         let mut canvas = Canvas::new(&mut pixels, 120, 100).unwrap();
         menu.draw(&mut canvas, &BlockFont, &Theme::LIGHT, 1.0);
-        let (left, top, _, height) = menu.frame;
+        let (left, top, width, height) = menu.frame;
         assert!(left >= 4.0 && top >= 4.0 && top + height <= 100.0, "{:?}", menu.frame);
         assert_eq!(menu.hit(left + 20.0, top + 10.0), MenuHit::Item(0));
+        // Too narrow for labels and keys side by side (in a language of
+        // long words, say): the keys are left out, and it is inside still.
+        assert!(left + width <= 116.0 && width > 80.0, "{:?}", menu.frame);
+        // Narrower than the labels alone: as wide as the window lets it be.
+        let mut pixels = vec![0u32; 60 * 100];
+        let mut canvas = Canvas::new(&mut pixels, 60, 100).unwrap();
+        menu.draw(&mut canvas, &BlockFont, &Theme::LIGHT, 1.0);
+        assert_eq!((menu.frame.0, menu.frame.2), (4.0, 52.0));
     }
 }
