@@ -15,6 +15,7 @@ mod bitmap;
 mod canvas;
 mod page;
 mod png;
+mod printed;
 mod text;
 mod theme;
 
@@ -24,5 +25,6 @@ pub use bitmap::{encode_png, Bitmap};
 pub use canvas::Canvas;
 pub use page::{paint_page, ImageProvider};
 pub use png::encode_png_plain;
+pub use printed::empty_margins;
 pub use text::draw_text;
 pub use theme::{Color, Theme};

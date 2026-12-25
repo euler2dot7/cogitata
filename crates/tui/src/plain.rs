@@ -76,6 +76,10 @@ impl BookSource for Plain {
         self.inner.chapter_kind(index)
     }
 
+    fn cover(&self) -> Option<Vec<u8>> {
+        self.inner.cover()
+    }
+
     /// A picture is told to be as wide as what stands for it, and one row
     /// high.
     fn image_size(&self, _: &str) -> Option<(u32, u32)> {

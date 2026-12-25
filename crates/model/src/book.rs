@@ -99,6 +99,14 @@ pub trait BookSource {
         None
     }
 
+    /// The picture the book has for its cover, as the bytes of an image
+    /// file (JPEG, PNG...), if it names one that is there. It is read when
+    /// asked for, not kept. The default is `None`: a reader may then show
+    /// the first page instead.
+    fn cover(&self) -> Option<Vec<u8>> {
+        None
+    }
+
     /// What chapter `index` is. The default is a section like any other.
     fn chapter_kind(&self, index: usize) -> ChapterKind {
         let _ = index;

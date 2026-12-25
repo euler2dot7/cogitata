@@ -41,6 +41,8 @@ pub struct Fb2Book {
     weights: Vec<u64>,
     /// The chapter of every element id: where links by id lead.
     ids: HashMap<String, usize>,
+    /// The id of the cover picture, if the book names one.
+    cover: Option<String>,
     pictures: RefCell<Pictures>,
 }
 
@@ -165,6 +167,8 @@ struct Assembly {
     /// Whether the file's head was seen, and was that of an FB2 file.
     recognised: bool,
     metadata: Metadata,
+    /// The id of the cover picture.
+    cover: Option<String>,
     builder: Builder,
     chapters: Vec<Box<[u8]>>,
     weights: Vec<u64>,
@@ -181,9 +185,8 @@ impl Assembly {
                 self.recognised = true;
                 let info = root.child("description").and_then(|d| d.child("title-info"));
                 self.metadata = info.map(metadata).unwrap_or_default();
-                let cover =
-                    info.and_then(|info| info.child("coverpage")).and_then(|cover| cover.find("image"));
-                if let Some(image) = cover {
+                if let Some(image) = info.and_then(cover_image) {
+                    self.cover = picture_id(image);
                     self.builder.cover(image);
                 }
             }
@@ -200,12 +203,16 @@ impl Assembly {
             }
             Piece::BodyEnd => self.builder.end_body(),
             // Out of its place, after the text: it can still name the
-            // book, but its cover can no longer be the first page.
+            // book and its cover picture, but the cover can no longer be
+            // the first page.
             Piece::Description(xml) => {
                 let document = parse(xml, Syntax::Xml);
                 let info = document.root().find("description").and_then(|d| d.child("title-info"));
                 if let (true, Some(info)) = (self.metadata.title.is_empty(), info) {
                     self.metadata = metadata(info);
+                }
+                if self.cover.is_none() {
+                    self.cover = info.and_then(cover_image).and_then(picture_id);
                 }
             }
         }
@@ -240,6 +247,7 @@ impl Assembly {
             chapters: self.chapters,
             weights: self.weights,
             ids: built.ids,
+            cover: self.cover,
             pictures: RefCell::new(pictures),
         })
     }
@@ -247,6 +255,16 @@ impl Assembly {
 
 fn not_fb2() -> BookError {
     BookError::Format("not an FB2 file: no <FictionBook> element".into())
+}
+
+/// The `<image>` of the cover, in the book's `<title-info>`.
+fn cover_image(info: NodeRef<'_>) -> Option<NodeRef<'_>> {
+    info.child("coverpage")?.find("image")
+}
+
+/// The id of the picture an `<image>` shows.
+fn picture_id(image: NodeRef<'_>) -> Option<String> {
+    image.attr("href").map(|href| href.trim_start_matches('#').to_owned())
 }
 
 fn metadata(info: NodeRef<'_>) -> Metadata {
@@ -314,6 +332,10 @@ impl BookSource for Fb2Book {
         let mut pictures = self.pictures.borrow_mut();
         let Pictures { source, binaries } = &mut *pictures;
         binaries.read(&mut **source, path)
+    }
+
+    fn cover(&self) -> Option<Vec<u8>> {
+        self.resource(self.cover.as_deref()?).ok()
     }
 }
 
@@ -387,6 +409,23 @@ mod tests {
         assert_eq!(book.resource("cover.png").unwrap(), b"hello");
         assert_eq!(book.resource("second").unwrap(), b"!");
         assert!(book.resource("missing").is_err());
+    }
+
+    #[test]
+    fn the_cover_picture_is_the_one_the_description_names() {
+        let cover = |file: &str| Fb2Book::from_bytes(file.as_bytes()).unwrap().cover();
+        let hello = Some(b"hello".to_vec());
+        assert_eq!(cover(BOOK), hello);
+        // Whatever the prefix of the attribute, or without one.
+        let named = r##"<image l:href="#cover.png"/>"##;
+        for other in [r##"<image xlink:href="#cover.png"/>"##, r##"<image href="#cover.png"/>"##] {
+            assert_eq!(cover(&BOOK.replace(named, other)), hello, "{other}");
+        }
+        // None named, one without a name, and one that is not there.
+        for other in ["", "<image/>", r##"<image l:href="#"/>"##, r##"<image l:href="#gone.png"/>"##] {
+            assert_eq!(cover(&BOOK.replace(named, other)), None, "{other}");
+        }
+        assert_eq!(cover(&BOOK.replace(&format!("<coverpage>{named}</coverpage>"), "")), None);
     }
 
     #[test]
@@ -725,7 +764,8 @@ mod tests {
         let book = Fb2Book::from_bytes(
             b"<FictionBook><body><section><p>x</p></section></body><description><title-info>\
               <author><first-name>A</first-name><last-name>B</last-name></author>\
-              <book-title>Late Title</book-title><lang>ru</lang></title-info></description>\
+              <book-title>Late Title</book-title><lang>ru</lang>\
+              <coverpage><image l:href=\"#p\"/></coverpage></title-info></description>\
               <binary id=\"p\">IQ==</binary></FictionBook>",
         )
         .unwrap();
@@ -734,6 +774,7 @@ mod tests {
         assert_eq!(meta.authors, ["A B"]);
         assert_eq!(book.chapter_count(), 1);
         assert_eq!(book.resource("p").unwrap(), b"!");
+        assert_eq!(book.cover().as_deref(), Some(&b"!"[..]));
     }
 
     #[test]

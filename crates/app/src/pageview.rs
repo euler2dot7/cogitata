@@ -17,7 +17,7 @@ use std::rc::Rc;
 use cogitata_engine::PageMode;
 use cogitata_locale::{say, Text};
 use cogitata_model::PageSource;
-use cogitata_render::{Canvas, Color, Theme};
+use cogitata_render::{empty_margins, Canvas, Color, Theme};
 
 /// How large the pages are shown.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -931,37 +931,6 @@ fn paper(theme: &Theme) -> Color {
 fn themed(pixel: [u8; 3], theme: &Theme) -> u32 {
     let [r, g, b] = theme.printed(pixel);
     u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
-}
-
-/// How much of a drawn page (RGB, `width` pixels to a row) is empty at
-/// its left, top, right and bottom, as shares of its width and height;
-/// `None` for a blank page.
-fn empty_margins(rgb: &[u8], width: usize) -> Option<[f32; 4]> {
-    let rows = rgb.len() / (width * 3).max(1);
-    let dark = |column: usize, row: usize| {
-        let at = (row * width + column) * 3;
-        u32::from(rgb[at]) + u32::from(rgb[at + 1]) + u32::from(rgb[at + 2]) < 3 * 200
-    };
-    // A column or row counts as printed when more than a speck of it
-    // is dark (scans have specks).
-    let printed_column = |column: usize| {
-        let specks = (rows / 200).max(1);
-        (0..rows).filter(|&row| dark(column, row)).take(specks + 1).count() > specks
-    };
-    let printed_row = |row: usize| {
-        let specks = (width / 200).max(1);
-        (0..width).filter(|&column| dark(column, row)).take(specks + 1).count() > specks
-    };
-    let left = (0..width).find(|&column| printed_column(column))?;
-    let right = (0..width).rev().find(|&column| printed_column(column))?;
-    let top = (0..rows).find(|&row| printed_row(row))?;
-    let bottom = (0..rows).rev().find(|&row| printed_row(row))?;
-    Some([
-        left as f32 / width as f32,
-        top as f32 / rows as f32,
-        (width - 1 - right) as f32 / width as f32,
-        (rows - 1 - bottom) as f32 / rows as f32,
-    ])
 }
 
 #[cfg(test)]

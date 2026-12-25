@@ -227,9 +227,15 @@ impl Session {
     /// Hyphenate words with the given rules (none by default). Choose
     /// them to match the book's language.
     pub fn with_hyphenator(mut self, hyphenator: Box<dyn Hyphenator>) -> Self {
+        self.set_hyphenator(hyphenator);
+        self
+    }
+
+    /// Hyphenate by other rules from now on, or by none. The reader stays
+    /// at the same text.
+    pub fn set_hyphenator(&mut self, hyphenator: Box<dyn Hyphenator>) {
         self.hyphenator = hyphenator;
         self.reflow();
-        self
     }
 
     // ----- Queries ---------------------------------------------------------
