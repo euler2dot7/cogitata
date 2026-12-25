@@ -1089,3 +1089,202 @@ mod fixed_pages {
         assert_eq!((found[0].1, found[0].2), (Stretch { page: 2, from: 0, to: 5 }, theme.highlights[1]));
     }
 }
+
+/// The text scrolled instead of turned: the chapter's pages end to end,
+/// and the chapters one after another.
+mod scrolling {
+    use cogitata_model::{Locator, Position};
+    use cogitata_render::Canvas;
+
+    use super::{open, settings, BlockFont, FakeBook};
+    use crate::{PageMode, Session, ViewSettings};
+    use std::rc::Rc;
+
+    const WIDTH: usize = 200;
+    const HEIGHT: usize = 50;
+
+    fn painted(session: &mut Session) -> Vec<u32> {
+        let mut pixels = vec![0u32; WIDTH * HEIGHT];
+        session.paint(&mut Canvas::new(&mut pixels, WIDTH as u32, HEIGHT as u32).unwrap());
+        pixels
+    }
+
+    fn line(block: u32) -> Position {
+        Position { block, inline: 1, byte: 0 }
+    }
+
+    /// The picture after a move is the picture before it, moved: no line
+    /// jumps where a page ends or a chapter does.
+    fn moved_as_one(before: &[u32], after: &[u32], dy: usize) {
+        let row = |pixels: &[u32], row: usize| pixels[row * WIDTH..(row + 1) * WIDTH].to_vec();
+        let odd = (0..HEIGHT - dy).find(|&at| row(after, at) != row(before, at + dy));
+        assert_eq!(odd, None, "a row is not the one that was {dy} below it");
+    }
+
+    #[test]
+    fn the_text_moves_as_one_piece_through_pages_and_chapters() {
+        let mut s = open(None);
+        s.set_scrolling(true);
+        assert!(s.is_scrolling());
+        assert_eq!((s.locator().chapter, s.locator().position.block, s.book_pages().first), (0, 0, 0));
+        // By three pixels at a time through the first chapter (twelve lines on three pages), the
+        // one that cannot be read (a notice in its place) and into the last: every picture is the
+        // one before it, three pixels up.
+        let mut before = painted(&mut s);
+        let mut pages = vec![0];
+        let mut chapters = vec![0];
+        let mut steps = 0;
+        // (Up to the middle of the last chapter: the end of the book is another test's.)
+        while s.locator() != (Locator { chapter: 2, position: line(5) }) {
+            steps += 1;
+            assert!(steps < 500 && s.scroll_by(3.0), "step {steps}");
+            let after = painted(&mut s);
+            moved_as_one(&before, &after, 3);
+            before = after;
+            if pages.last() != Some(&s.book_pages().first) {
+                pages.push(s.book_pages().first);
+            }
+            if chapters.last() != Some(&s.locator().chapter) {
+                chapters.push(s.locator().chapter);
+            }
+        }
+        // A page is a page still: the reader passed them in order, chapter after chapter.
+        assert!(pages.windows(2).all(|pair| pair[1] == pair[0] + 1), "{pages:?}");
+        assert_eq!((&pages[..3], &chapters[..]), (&[0, 1, 2][..], &[0, 1, 2][..]));
+        // And back up the same way.
+        assert!(steps > 80, "{steps} steps");
+        for step in 0..steps {
+            assert!(s.scroll_by(-3.0), "step {step} back");
+            let after = painted(&mut s);
+            moved_as_one(&after, &before, 3);
+            before = after;
+        }
+        assert_eq!((s.locator().chapter, s.locator().position.block), (0, 0));
+        assert!(!s.scroll_by(-3.0), "the book begins here");
+        assert!(!s.can_go_back(), "scrolling is no jump to come back from");
+    }
+
+    #[test]
+    fn the_place_is_a_line_and_stays_one() {
+        let mut s = open(None);
+        s.set_scrolling(true);
+        // Twenty-five pixels down: the third line is at the top, half of it out of view.
+        assert!(s.scroll_by(25.0));
+        assert_eq!(s.locator(), Locator { chapter: 0, position: line(2) });
+        assert_eq!(s.book_pages().first, 0);
+        // A point of the view is the text that is there now: the line 2 at the top, 3 below it.
+        assert!(s.select_word(5.0, 2.0));
+        assert_eq!(s.selected_text().as_deref(), Some("c0p2"));
+        assert!(s.select_word(5.0, 8.0));
+        assert_eq!(s.selected_text().as_deref(), Some("c0p3"));
+        s.clear_selection();
+        // Seven lines down the reader is on the second page (lines 5 to 9).
+        assert!(s.scroll_by(45.0));
+        assert_eq!((s.locator().position, s.book_pages().first), (line(7), 1));
+        assert!(s.select_word(5.0, 42.0));
+        assert_eq!(s.selected_text().as_deref(), Some("c0p11"), "a line of the third page, in view below");
+        s.clear_selection();
+        // Another size of the view or of the text: the same line is at the top.
+        s.resize(200, 80);
+        assert_eq!(s.locator().position, line(7));
+        s.set_font_px(12.0);
+        assert_eq!(s.locator().position, line(7));
+        s.set_font_px(10.0);
+        s.resize(200, 50);
+        // Pages turned again: the page that holds the line. And scrolled again: the line.
+        s.set_scrolling(false);
+        assert!(!s.is_scrolling());
+        assert_eq!((s.page_info().page, s.locator().position), (1, line(7)));
+        assert!(!s.scroll_by(10.0), "pages are turned, not moved");
+        s.set_scrolling(true);
+        assert_eq!(s.locator().position, line(7));
+        // A place gone to is at the top of the view, whole.
+        s.restore(Locator { chapter: 2, position: line(4) });
+        assert_eq!(s.locator(), Locator { chapter: 2, position: line(4) });
+        assert!(s.select_word(5.0, 2.0));
+        assert_eq!(s.selected_text().as_deref(), Some("c2p4"));
+        assert!(s.go_to_locator(Locator { chapter: 0, position: line(9) }));
+        assert!(s.select_word(5.0, 2.0));
+        assert_eq!(s.selected_text().as_deref(), Some("c0p9"));
+        assert!(s.back());
+        assert_eq!(s.locator(), Locator { chapter: 2, position: line(4) });
+    }
+
+    #[test]
+    fn a_step_is_a_view_less_a_line_and_the_book_ends_at_its_last_line() {
+        let mut s = open(None);
+        s.set_scrolling(true);
+        assert_eq!(s.scroll_step(), 40.0);
+        // What a tap or a key does: on by a view, the last line read staying in sight.
+        assert!(s.next_page());
+        assert_eq!(s.locator().position, line(4));
+        assert!(s.prev_page());
+        assert_eq!(s.locator().position, line(0));
+        assert!(!s.prev_page(), "the first line of the book");
+        assert!(s.scroll_lines(2));
+        assert_eq!(s.locator().position, line(2));
+        // To the end, however far that is asked for: the last line is at the foot of the view.
+        assert!(s.scroll_by(1.0e9));
+        assert_eq!(s.locator(), Locator { chapter: 2, position: line(7) });
+        assert!(s.select_word(5.0, 45.0));
+        assert_eq!(s.selected_text().as_deref(), Some("c2p11"));
+        assert!(!s.scroll_by(1.0) && !s.next_page(), "the book ends here");
+        assert!(s.scroll_by(-1.0e9));
+        assert_eq!(s.locator(), Locator { chapter: 0, position: line(0) });
+        // What is no distance moves nothing.
+        for nothing in [0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(!s.scroll_by(nothing), "{nothing}");
+        }
+        assert_eq!(s.locator(), Locator { chapter: 0, position: line(0) });
+    }
+
+    #[test]
+    fn a_bookmark_and_a_highlight_are_where_the_reader_scrolled_to() {
+        let mut s = open(None);
+        s.set_scrolling(true);
+        assert!(s.scroll_by(70.0));
+        assert_eq!(s.bookmark_in_view(), None);
+        assert!(s.toggle_bookmark().unwrap());
+        assert!(s.bookmark_in_view().is_some());
+        // It is on the page at the top, and in view while any of that page is.
+        assert!(s.scroll_by(25.0));
+        assert!(s.bookmark_in_view().is_some());
+        assert!(s.scroll_by(-80.0));
+        assert!(s.bookmark_in_view().is_some(), "its first lines are at the foot of the view");
+        assert!(s.scroll_by(-15.0));
+        assert_eq!(s.bookmark_in_view(), None, "the page before it fills the view");
+        // A highlight made on scrolled text is painted where the text is.
+        assert!(s.select_word(5.0, 22.0));
+        let made = s.highlight_selection(cogitata_annotations::HighlightColor::ALL[0]).unwrap();
+        assert!(made.is_some());
+        let colour = s.settings().theme.highlights[0].to_pixel();
+        let before = painted(&mut s);
+        let rows_with = |pixels: &[u32]| -> Vec<usize> {
+            (0..HEIGHT).filter(|row| pixels[row * WIDTH..(row + 1) * WIDTH].contains(&colour)).collect()
+        };
+        assert_eq!((rows_with(&before).first(), rows_with(&before).len()), (Some(&20), 10));
+        assert!(s.scroll_by(7.0));
+        let after = painted(&mut s);
+        assert_eq!(rows_with(&after).first(), Some(&13), "it moved with its line");
+    }
+
+    #[test]
+    fn scrolled_text_is_one_column_between_its_margins() {
+        // A view wide enough for two pages side by side, with room kept above and below.
+        let wide = ViewSettings { pages: PageMode::Two, margin_top: 10.0, margin_bottom: 10.0, ..settings() };
+        let mut s = Session::open(Box::new(FakeBook::new()), Rc::new(BlockFont), wide, (400, 70), None);
+        assert_eq!(s.pages_shown(), 2);
+        s.set_scrolling(true);
+        assert_eq!(s.pages_shown(), 1, "a strip is one column");
+        assert!(s.scroll_by(5.0));
+        let mut pixels = vec![0u32; 400 * 70];
+        s.paint(&mut Canvas::new(&mut pixels, 400, 70).unwrap());
+        let paper = s.settings().theme.background.to_pixel();
+        // The line half moved out at the top is not painted into the margin, nor the one at the foot.
+        assert!(pixels[..10 * 400].iter().all(|pixel| *pixel == paper), "above the text");
+        assert!(pixels[60 * 400..].iter().all(|pixel| *pixel == paper), "below it");
+        assert!(pixels[10 * 400..60 * 400].iter().any(|pixel| *pixel != paper), "the text between");
+        s.set_scrolling(false);
+        assert_eq!(s.pages_shown(), 2);
+    }
+}

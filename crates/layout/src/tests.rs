@@ -635,3 +635,91 @@ mod tables {
         assert_eq!(across(page), [0.0, 32.0]);
     }
 }
+
+/// Where every line of a chapter is when its pages are laid end to end,
+/// each page beginning where the one before is filled to, plus the gap
+/// that was left out at its top.
+fn strip(layout: &ChapterLayout) -> Vec<(Position, f32)> {
+    let mut lines = Vec::new();
+    let mut top = 0.0;
+    for (number, page) in layout.pages.iter().enumerate() {
+        if number > 0 {
+            top += page.gap_above;
+        }
+        assert_eq!(page.line_starts.len(), page.line_tops.len(), "every line has its top");
+        lines.extend(page.line_starts.iter().zip(&page.line_tops).map(|(start, y)| (*start, top + y)));
+        top += page.height;
+    }
+    lines
+}
+
+#[test]
+fn pages_laid_end_to_end_are_the_chapter_in_one_piece() {
+    // Paragraphs of several lines with space between them, a rule, a picture and a heading that
+    // keeps with what follows: whatever makes a page end early.
+    let spaced = BlockStyle { margin_top: 0.7, margin_bottom: 0.4, ..BlockStyle::default() };
+    let heading = BlockStyle { keep_with_next: true, margin_top: 1.5, ..BlockStyle::default() };
+    let mut blocks = Vec::new();
+    for number in 0..14 {
+        let words = "some words that fill more than one line of the page ".repeat(1 + number % 3);
+        blocks.push(paragraph(vec![text(&words)], spaced));
+        if number % 5 == 2 {
+            blocks.push(Block::Rule);
+        }
+        if number % 4 == 3 {
+            blocks.push(paragraph(vec![text("A heading")], heading));
+        }
+        if number == 6 {
+            let picture = Inline::Image(cogitata_model::ImageRef { src: "wide.png".into(), link: None });
+            blocks.push(paragraph(vec![picture], BlockStyle::default()));
+        }
+    }
+    let book = chapter(blocks);
+    let whole = LayoutConfig { height: 1.0e6, ..CONFIG };
+    let one = layout_chapter(&book, &whole, &Fixed, &Images, &NoHyphenation);
+    assert_eq!(one.pages.len(), 1, "a page tall enough holds the chapter");
+    let wanted = strip(&one);
+    assert!(wanted.len() > 40, "{} lines", wanted.len());
+    // Pages of several heights, of a few lines each and of many.
+    for height in [50.0, 73.0, 120.0, 333.0] {
+        let config = LayoutConfig { height, ..CONFIG };
+        let pages = layout_chapter(&book, &config, &Fixed, &Images, &NoHyphenation);
+        assert!(pages.pages.len() > 2, "{} pages at {height}", pages.pages.len());
+        let got = strip(&pages);
+        assert_eq!(got.len(), wanted.len());
+        for ((line, y), (same, expected)) in got.iter().zip(&wanted) {
+            assert_eq!(line, same);
+            // (A picture is as large as its page allows: after one that was made smaller to fit
+            // a small page, what follows is higher up by so much. Text alone is exact.)
+            assert!(
+                y <= &(expected + 0.01),
+                "{line:?} at {y}, in one piece at {expected} (pages of {height})"
+            );
+        }
+    }
+    // Without the picture, to the pixel.
+    let plain: Vec<Block> = book
+        .blocks
+        .iter()
+        .filter(|block| !matches!(block, Block::Paragraph(p) if matches!(p.inlines[0], Inline::Image(_))))
+        .cloned()
+        .collect();
+    let text_only = chapter(plain);
+    let wanted = strip(&layout_chapter(&text_only, &whole, &Fixed, &Images, &NoHyphenation));
+    for height in [50.0, 73.0, 120.0, 333.0] {
+        let config = LayoutConfig { height, ..CONFIG };
+        let got = strip(&layout_chapter(&text_only, &config, &Fixed, &Images, &NoHyphenation));
+        assert_eq!(got.len(), wanted.len());
+        for ((line, y), (_, expected)) in got.iter().zip(&wanted) {
+            assert!((y - expected).abs() < 0.01, "{line:?} at {y}, in one piece at {expected} ({height})");
+        }
+    }
+    // A page says how full it is, and an empty chapter's page is empty.
+    let short = layout(&chapter(vec![paragraph(vec![text("one line")], BlockStyle::default())]));
+    assert_eq!(
+        (short.pages[0].height, short.pages[0].gap_above, &short.pages[0].line_tops[..]),
+        (10.0, 0.0, &[0.0][..])
+    );
+    let empty = layout(&chapter(Vec::new()));
+    assert_eq!((empty.pages[0].height, empty.pages[0].line_tops.len()), (0.0, 0));
+}

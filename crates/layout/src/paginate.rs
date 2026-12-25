@@ -34,6 +34,7 @@ pub(crate) fn run(
         break_at: config.break_at,
         y: 0.0,
         margin_below: 0.0,
+        gap: 0.0,
         anchors: HashMap::new(),
         pending_anchors: Vec::new(),
     };
@@ -69,6 +70,10 @@ pub(crate) struct Paginator<'a> {
     pub(crate) y: f32,
     /// Bottom margin of the previous block, in pixels.
     pub(crate) margin_below: f32,
+    /// The gap that belongs above the next line: that between the blocks
+    /// it stands between, or nothing within a block. A page that begins
+    /// with that line has no such gap, and remembers it.
+    gap: f32,
     anchors: HashMap<Box<str>, u32>,
     /// Anchors waiting for the next line to learn their page.
     pub(crate) pending_anchors: Vec<Box<str>>,
@@ -87,8 +92,9 @@ impl Paginator<'_> {
     /// Vertical gap before a block: margins of adjacent blocks collapse to
     /// the larger one, and there is no gap at the top of a page.
     pub(crate) fn block_gap(&mut self, margin_top_px: f32) {
+        self.gap = self.margin_below.max(margin_top_px);
         if self.page_used {
-            self.y += self.margin_below.max(margin_top_px);
+            self.y += self.gap;
         }
         self.margin_below = 0.0;
     }
@@ -106,15 +112,20 @@ impl Paginator<'_> {
         }
         if !self.page_used {
             self.page.start = start;
+            self.page.gap_above = self.gap;
             self.page_used = true;
         }
+        self.gap = 0.0;
         let page = self.pages.len() as u32;
         for id in self.pending_anchors.drain(..) {
             self.anchors.entry(id).or_insert(page);
         }
         self.page.line_starts.push(start);
         let top = self.y;
+        self.page.line_tops.push(top);
         self.y += height;
+        // (Not the gap after it: that belongs to what follows, if it follows on this page.)
+        self.page.height = self.y;
         top
     }
 

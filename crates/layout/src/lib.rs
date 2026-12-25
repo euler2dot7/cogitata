@@ -139,6 +139,15 @@ pub struct Page {
     pub start: Position,
     /// Where each line of the page starts, top to bottom.
     pub line_starts: Vec<Position>,
+    /// The top of each of those lines, from the top of the page.
+    pub line_tops: Vec<f32>,
+    /// Where the last line ends: how much of the page is filled.
+    pub height: f32,
+    /// The space that would lie above the first line if the page did not
+    /// begin there (the gap between two paragraphs; none within one).
+    /// With [`Page::height`] it lets pages be laid end to end as one
+    /// strip, every line as far from the one before as in a single page.
+    pub gap_above: f32,
     pub texts: Vec<TextItem>,
     pub images: Vec<ImageItem>,
     pub rules: Vec<Rect>,

@@ -116,6 +116,8 @@ fn content_bottom(page: &Page) -> f32 {
     texts.chain(images).chain(rules).fold(0.0, f32::max)
 }
 
+mod scroll;
+
 /// An open book being read.
 pub struct Session {
     book: Box<dyn BookSource>,
@@ -157,6 +159,13 @@ pub struct Session {
     /// chapter is.
     selection: Option<(Position, Position)>,
     selected_in: usize,
+    /// While the text is scrolled instead of turned (`scroll.rs`): how
+    /// far the top of the view is below the top of the line the reader
+    /// is at.
+    scrolled: Option<f32>,
+    /// While scrolling, the chapter after this one, where it is in view
+    /// below this one's end or about to be.
+    after: Option<Box<scroll::After>>,
 }
 
 impl std::fmt::Debug for Session {
@@ -212,6 +221,8 @@ impl Session {
             hyphenator: Box::new(NoHyphenation),
             selection: None,
             selected_in: 0,
+            scrolled: None,
+            after: None,
         };
         session.restore(start.unwrap_or_default());
         session
@@ -274,9 +285,18 @@ impl Session {
     /// The laid-out pages on screen, left to right, each with the
     /// rectangle of the view that holds its text.
     pub fn pages_in_view(&self) -> impl Iterator<Item = (Rect, &Page)> + '_ {
+        self.placed().into_iter().filter_map(|(page, rect)| Some((rect, self.layout.pages.get(page)?)))
+    }
+
+    /// Which pages of the chapter are in view, and where: side by side
+    /// when pages are turned, one under another when the text is scrolled.
+    fn placed(&self) -> Vec<(usize, Rect)> {
+        if self.scrolled.is_some() {
+            return self.placed_strip();
+        }
         let spread = self.spread();
-        let rects = [Some(spread.first), spread.second].into_iter().flatten();
-        rects.zip(self.layout.pages.iter().skip(self.page))
+        let pages = self.page..self.layout.pages.len();
+        pages.zip(spread.rects()).collect()
     }
 
     pub fn locator(&self) -> Locator {
@@ -393,7 +413,9 @@ impl Session {
 
         let gutter = GUTTER_EM * s.font_px;
         let half = (available - gutter) / 2.0;
-        let min_half_em = match s.pages {
+        // Scrolled text is one column: two strips side by side would move as one.
+        let pages = if self.scrolled.is_some() { PageMode::One } else { s.pages };
+        let min_half_em = match pages {
             PageMode::Auto => AUTO_SPREAD_PAGE_EM,
             PageMode::Two => MIN_SPREAD_PAGE_EM,
             PageMode::One => f32::INFINITY,
@@ -405,7 +427,7 @@ impl Session {
         }
         // One page fills the view too, unless that was asked for by name:
         // then it is a column of comfortable width.
-        let w = if s.pages == PageMode::One { available.min(longest) } else { available };
+        let w = if pages == PageMode::One { available.min(longest) } else { available };
         let w = w.max(smallest);
         Spread { first: rect((width - w) / 2.0, w), second: None }
     }
@@ -413,6 +435,10 @@ impl Session {
     /// The page under a point of the view, and the point in that page's
     /// own coordinates.
     fn page_under(&self, x: f32, y: f32) -> Option<(&Page, f32, f32)> {
+        if self.scrolled.is_some() {
+            let (page, rect) = self.strip_page_at(y)?;
+            return Some((self.layout.pages.get(page)?, x - rect.x, y - rect.y));
+        }
         let spread = self.spread();
         let (slot, rect) = match spread.second {
             // The gutter is split down the middle between the two pages.
@@ -573,6 +599,9 @@ impl Session {
     /// Turn one page forward, moving into the next chapter at a chapter's
     /// end. Returns `false` at the end of the book.
     pub fn next_page(&mut self) -> bool {
+        if self.scrolled.is_some() {
+            return self.scroll_by(self.scroll_step());
+        }
         let step = self.pages_shown();
         if self.page + step < self.layout.pages.len() {
             self.show_page(self.page + step);
@@ -585,6 +614,9 @@ impl Session {
     /// Turn one page back, moving to the previous chapter's last page at a
     /// chapter's start. Returns `false` at the beginning of the book.
     pub fn prev_page(&mut self) -> bool {
+        if self.scrolled.is_some() {
+            return self.scroll_by(-self.scroll_step());
+        }
         // After scrolling by lines, the page above the current one is
         // whatever was left over. Go back to the chapter's own pages
         // first: if that puts the current line in the middle of a page,
@@ -630,6 +662,9 @@ impl Session {
     pub fn scroll_lines(&mut self, lines: i32) -> bool {
         if lines == 0 {
             return false;
+        }
+        if self.scrolled.is_some() {
+            return self.scroll_by(lines as f32 * self.settings.font_px * self.settings.line_height);
         }
         let count = lines.unsigned_abs() as usize;
         if lines > 0 {
@@ -989,6 +1024,7 @@ impl Session {
         if chapter == locator.chapter {
             self.page = self.spread_start(self.layout.page_at(locator.position));
             self.anchor = locator.position;
+            self.settle_at_the_line();
             self.selection = None;
             if as_it_was {
                 self.start_page_at(locator.position);
@@ -1003,6 +1039,10 @@ impl Session {
     /// another page than the one shown. Two pages in view show enough
     /// around the position as they are.
     fn start_page_at(&mut self, position: Position) {
+        if self.scrolled.is_some() {
+            // Scrolled text has that line at the top of the view as it is.
+            return;
+        }
         let Some(page) = self.layout.pages.get(self.page) else {
             return;
         };
@@ -1058,11 +1098,12 @@ impl Session {
     /// Paint the current page (or spread), background included.
     pub fn paint(&mut self, canvas: &mut Canvas<'_>) {
         canvas.clear(self.settings.theme.background);
+        self.tend_what_follows();
         let selection = self.selection();
         let theme = &self.settings.theme;
 
-        for (slot, rect) in self.spread().rects().enumerate() {
-            let Some(page) = self.layout.pages.get(self.page + slot) else {
+        for (index, rect) in self.placed() {
+            let Some(page) = self.layout.pages.get(index) else {
                 break;
             };
             // Highlights first, then the selection on top of them.
@@ -1098,6 +1139,26 @@ impl Session {
                 &mut image,
             );
         }
+        if self.scrolled.is_none() {
+            return;
+        }
+        // Scrolled: below the end of this chapter, the beginning of the next.
+        let placed = self.placed_after();
+        if let Some(after) = &self.after {
+            for (number, rect) in placed {
+                let Some(page) = after.layout.pages.get(number) else { break };
+                let (images, book) = (&mut self.images, &*self.book);
+                let mut image = |src: &str, width: u32, height: u32| images.bitmap(book, src, width, height);
+                let corner = (rect.x, rect.y);
+                paint_page(canvas, page, &after.chapter, corner, &[], theme, &*self.fonts, &mut image);
+            }
+        }
+        // The text moves through its part of the view only: what the margins have of it is covered.
+        let area = self.spread().first;
+        let (width, height) = (canvas.width(), canvas.height());
+        let below = (area.y + area.h).ceil() as i32;
+        canvas.fill_rect(0, 0, width, area.y.max(0.0) as u32, theme.background);
+        canvas.fill_rect(0, below, width, height.saturating_sub(below.max(0) as u32), theme.background);
     }
 
     // ----- Selection, highlights and notes ---------------------------------
@@ -1346,7 +1407,11 @@ impl Session {
 
     /// The bookmark on the page (or spread) in view, if there is one.
     pub fn bookmark_in_view(&self) -> Option<AnnotationId> {
-        let shown = self.page..self.page + self.pages_shown();
+        let placed = self.placed();
+        let shown = match (placed.first(), placed.last()) {
+            (Some((first, _)), Some((last, _))) => *first..last + 1,
+            _ => self.page..self.page + 1,
+        };
         self.annotations
             .in_chapter(self.chapter_index)
             .find(|a| a.is_bookmark() && shown.contains(&self.layout.page_at(a.start)))
@@ -1451,6 +1516,7 @@ impl Session {
     fn show_page(&mut self, page: usize) {
         self.page = self.spread_start(page.min(self.layout.pages.len().saturating_sub(1)));
         self.anchor = self.layout.pages.get(self.page).map(|page| page.start).unwrap_or_default();
+        self.settle_at_the_line();
     }
 
     /// Lay the chapter out again and show the page holding the reading
@@ -1460,6 +1526,8 @@ impl Session {
         // position is found among the chapter's own pages again.
         self.break_at = None;
         self.page_map.clear();
+        // (What is laid out of the chapter after this one was laid out for another look.)
+        self.after = None;
         self.layout();
         self.page = self.spread_start(self.layout.page_at(self.anchor));
     }
