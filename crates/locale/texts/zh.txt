@@ -273,6 +273,7 @@ places_first = “{query}”：前 {count} 处
 places_so_far = “{query}”：已找到 {count} 处…
 
 # --- 侧边栏
+remove_from_list = 从列表中移除
 no_bookmarks = 还没有书签。\n按 B 为正在阅读的页面添加书签。
 no_highlights = 还没有高亮。\n在文字上拖动以选择，然后按 H 高亮，或按 M 写笔记。
 looking = 正在搜索…

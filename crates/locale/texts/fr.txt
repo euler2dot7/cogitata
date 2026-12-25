@@ -273,6 +273,7 @@ places_first = « {query} » : {count} premier résultat | « {query} » :
 places_so_far = « {query} » : {count} résultat pour l’instant… | « {query} » : {count} résultats pour l’instant…
 
 # --- Panneau latéral.
+remove_from_list = Retirer de la liste
 no_bookmarks = Aucun signet pour l’instant.\nAppuyez sur B pour en ajouter un à la page que vous lisez.
 no_highlights = Aucun surlignage pour l’instant.\nGlissez sur le texte pour le sélectionner, puis appuyez sur H pour le surligner ou sur M pour ajouter une note.
 looking = Recherche en cours…

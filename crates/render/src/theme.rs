@@ -37,6 +37,33 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// The colour of a point of a printed page (a page of a PDF, a scan)
+    /// as this theme shows it. On a light theme the page is printed on
+    /// the theme's paper: white becomes the background colour. On a dark
+    /// one, light and dark change places - white paper becomes the dark
+    /// background, black ink the light text - while colours keep their
+    /// hue, so that a red stays red.
+    pub fn printed(&self, pixel: [u8; 3]) -> [u8; 3] {
+        let (paper, ink) = (
+            [self.background.0, self.background.1, self.background.2],
+            [self.text.0, self.text.1, self.text.2],
+        );
+        let dark = u32::from(paper[0]) + u32::from(paper[1]) + u32::from(paper[2]) < 3 * 128;
+        if !dark {
+            return [0, 1, 2].map(|c| (u16::from(pixel[c]) * u16::from(paper[c]) / 255) as u8);
+        }
+        // Brightness as the eye weighs it: a yellow highlighter is nearly
+        // as bright as paper and has to become nearly as dark, or the text
+        // under it - now light - could not be read.
+        let brightness =
+            (299 * i32::from(pixel[0]) + 587 * i32::from(pixel[1]) + 114 * i32::from(pixel[2])) / 1000;
+        let shift = 255 - 2 * brightness;
+        [0, 1, 2].map(|c| {
+            let turned = (i32::from(pixel[c]) + shift).clamp(0, 255);
+            (i32::from(paper[c]) + turned * (i32::from(ink[c]) - i32::from(paper[c])) / 255) as u8
+        })
+    }
+
     pub const LIGHT: Theme = Theme {
         background: Color(0xFB, 0xFA, 0xF7),
         text: Color(0x1E, 0x1E, 0x1E),

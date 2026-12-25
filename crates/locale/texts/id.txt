@@ -273,6 +273,7 @@ places_first = “{query}”: {count} hasil pertama
 places_so_far = “{query}”: {count} hasil sejauh ini…
 
 # --- Panel samping
+remove_from_list = Hapus dari daftar
 no_bookmarks = Belum ada markah.\nTekan B untuk menambahkan markah di halaman yang sedang dibaca.
 no_highlights = Belum ada sorotan.\nSeret pada teks untuk memilihnya, lalu tekan H untuk menyorot atau M untuk menambahkan catatan.
 looking = Sedang mencari…

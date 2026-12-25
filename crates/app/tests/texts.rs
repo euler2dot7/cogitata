@@ -23,6 +23,8 @@ fn every_text_is_said_somewhere() {
     for front in ["annotations", "engine", "app", "tui", "locale"] {
         sources(&crates.join(front).join("src"), &mut code);
     }
+    // The Android app has a text or two of its own.
+    sources(&crates.join("../android/core/src"), &mut code);
     let said: std::collections::HashSet<String> = code
         .split("say::")
         .skip(1)

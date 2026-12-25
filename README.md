@@ -19,6 +19,8 @@ This is the book reader cogitata with backends for PDF (`crates/pdf`) and DjVu
 * Speaks ten languages, that of the system or the one asked for with `--language ru`:
   English, German, Spanish, French, Indonesian, Italian, Portuguese (Brazil), Russian,
   Turkish and Chinese (simplified). English where the system's is another.
+* On Android too: the same core as an app of 1.7 MB for phones and tablets
+  ([android/README.md](android/README.md)).
 * Reads EPUB and FB2 in a terminal as well ([In a terminal](#in-a-terminal)): the same
   place, bookmarks and notes as in the window, in 3 MB of memory. Built with the window,
   or alone as a 0.9 MB program.

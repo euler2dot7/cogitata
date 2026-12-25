@@ -273,6 +273,7 @@ places_first = “{query}”: ilk {count} sonuç
 places_so_far = “{query}”: şimdiye kadar {count} sonuç…
 
 # --- The side panel.
+remove_from_list = Listeden kaldır
 no_bookmarks = Henüz yer imi yok.\nOkuduğunuz sayfaya yer imi eklemek için B tuşuna basın.
 no_highlights = Henüz vurgu yok.\nMetni fareyle seçin, ardından vurgulamak için H, not eklemek için M tuşuna basın.
 looking = Aranıyor…

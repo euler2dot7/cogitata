@@ -273,6 +273,7 @@ places_first = „{query}“: die erste {count} Fundstelle | „{query}“: die 
 places_so_far = „{query}“: bisher {count} Fundstelle… | „{query}“: bisher {count} Fundstellen…
 
 # --- The side panel.
+remove_from_list = Aus der Liste entfernen
 no_bookmarks = Noch keine Lesezeichen.\nB drücken, um für die aktuelle Seite ein Lesezeichen zu setzen.
 no_highlights = Noch keine Markierungen.\nText mit der Maus auswählen, dann H drücken, um ihn zu markieren, oder M, um eine Notiz hinzuzufügen.
 looking = Suche läuft…

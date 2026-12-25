@@ -273,6 +273,7 @@ places_first = “{query}”: exibindo {count} resultado | “{query}”: os pri
 places_so_far = “{query}”: {count} resultado até agora… | “{query}”: {count} resultados até agora…
 
 # --- Painel lateral.
+remove_from_list = Remover da lista
 no_bookmarks = Ainda não há marcadores.\nPressione B para adicionar um na página que você está lendo.
 no_highlights = Ainda não há destaques.\nArraste sobre o texto para selecioná-lo e pressione H para destacá-lo ou M para adicionar uma nota.
 looking = Pesquisando…

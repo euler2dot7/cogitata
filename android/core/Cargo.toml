@@ -1,0 +1,49 @@
+# The part of cogitata that runs inside the Android app: the composition
+# root for Android (which fonts, which formats) and the bridge that the
+# Java side calls. It is a workspace of its own: the bridge needs `unsafe`,
+# which the main workspace forbids, and nothing here is built for the
+# desktop.
+[package]
+name = "cogitata-android"
+description = "cogitata's core as a native library for the Android app"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "cogitata"
+# The library the app loads, and a plain one for the tests on the build
+# machine.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cogitata-model = { path = "../../crates/model" }
+cogitata-epub = { path = "../../crates/epub" }
+cogitata-fb2 = { path = "../../crates/fb2" }
+cogitata-pdf = { path = "../../crates/pdf" }
+cogitata-djvu = { path = "../../crates/djvu" }
+cogitata-fonts = { path = "../../crates/fonts", features = ["truetype"] }
+cogitata-render = { path = "../../crates/render", features = ["images"] }
+cogitata-annotations = { path = "../../crates/annotations" }
+cogitata-hyphen = { path = "../../crates/hyphen" }
+cogitata-locale = { path = "../../crates/locale", features = ["window"] }
+cogitata-engine = { path = "../../crates/engine", features = ["images"] }
+ab_glyph = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+# A fault in the core must not take the app down with it: it is caught at
+# the bridge and told to the reader.
+panic = "unwind"
+
+[profile.dev]
+opt-level = 1
+
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace]

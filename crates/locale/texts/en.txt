@@ -323,6 +323,9 @@ places_found = “{query}”: {count} place | “{query}”: {count} places
 places_first = “{query}”: the first {count} place | “{query}”: the first {count} places
 places_so_far = “{query}”: {count} place so far… | “{query}”: {count} places so far…
 
+# --- Where a list of books has a way to take one out of it (the phone's).
+remove_from_list <=30 = Remove from the list
+
 # --- The side panel.
 no_bookmarks = No bookmarks yet.\nPress B to bookmark the page you are reading.
 no_highlights = No highlights yet.\nDrag over text to select it, then press H to highlight it or M to add a note.

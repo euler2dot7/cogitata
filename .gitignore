@@ -1,2 +1,4 @@
 /target
 packaging/build/
+android/build/
+android/core/target/

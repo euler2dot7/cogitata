@@ -273,6 +273,7 @@ places_first = «{query}»: se muestra {count} resultado | «{query}»: los prim
 places_so_far = «{query}»: {count} resultado por ahora… | «{query}»: {count} resultados por ahora…
 
 # --- Panel lateral.
+remove_from_list = Quitar de la lista
 no_bookmarks = Aún no hay marcadores.\nPulse B para añadir uno en la página que está leyendo.
 no_highlights = Aún no hay resaltados.\nArrastre sobre el texto para seleccionarlo y pulse H para resaltarlo o M para añadir una nota.
 looking = Buscando…

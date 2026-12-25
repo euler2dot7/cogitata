@@ -924,39 +924,13 @@ fn reduced(rgb: &[u8], width: usize, by: usize) -> (Vec<u8>, usize) {
 
 /// The colour of an empty page in a theme.
 fn paper(theme: &Theme) -> Color {
-    let [r, g, b] = themed_rgb([255, 255, 255], theme);
+    let [r, g, b] = theme.printed([255, 255, 255]);
     Color(r, g, b)
 }
 
 fn themed(pixel: [u8; 3], theme: &Theme) -> u32 {
-    let [r, g, b] = themed_rgb(pixel, theme);
+    let [r, g, b] = theme.printed(pixel);
     u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
-}
-
-/// A page's colour as a theme shows it. On a light theme the page is
-/// printed on the theme's paper: white becomes the background colour.
-/// On a dark one, light and dark change places - white paper becomes
-/// the dark background, black ink the light text - while colours keep
-/// their hue, so that a red stays red.
-fn themed_rgb(pixel: [u8; 3], theme: &Theme) -> [u8; 3] {
-    let (paper, ink) = (
-        [theme.background.0, theme.background.1, theme.background.2],
-        [theme.text.0, theme.text.1, theme.text.2],
-    );
-    let dark = u32::from(paper[0]) + u32::from(paper[1]) + u32::from(paper[2]) < 3 * 128;
-    if !dark {
-        return [0, 1, 2].map(|c| (u16::from(pixel[c]) * u16::from(paper[c]) / 255) as u8);
-    }
-    // Brightness as the eye weighs it: a yellow highlighter is nearly
-    // as bright as paper and has to become nearly as dark, or the text
-    // under it - now light - could not be read.
-    let brightness =
-        (299 * i32::from(pixel[0]) + 587 * i32::from(pixel[1]) + 114 * i32::from(pixel[2])) / 1000;
-    let shift = 255 - 2 * brightness;
-    [0, 1, 2].map(|c| {
-        let turned = (i32::from(pixel[c]) + shift).clamp(0, 255);
-        (i32::from(paper[c]) + turned * (i32::from(ink[c]) - i32::from(paper[c])) / 255) as u8
-    })
 }
 
 /// How much of a drawn page (RGB, `width` pixels to a row) is empty at
@@ -1336,12 +1310,12 @@ mod tests {
             (Theme::DARK.background.to_pixel(), Theme::DARK.text.to_pixel())
         );
         // Colours keep their hue when light and dark change places.
-        let [r, g, b] = themed_rgb([200, 0, 0], &Theme::DARK);
+        let [r, g, b] = Theme::DARK.printed([200, 0, 0]);
         assert!(r > g + 50 && r > b + 50 && g.abs_diff(b) < 6, "{r} {g} {b}");
-        let [r, g, b] = themed_rgb([255, 255, 0], &Theme::DARK);
+        let [r, g, b] = Theme::DARK.printed([255, 255, 0]);
         assert!(r < 110 && g < 110 && b < r, "a highlighter turns dark: {r} {g} {b}");
         let sepia = Theme::SEPIA.background;
-        assert_eq!(themed_rgb([255, 255, 255], &Theme::SEPIA), [sepia.0, sepia.1, sepia.2]);
+        assert_eq!(Theme::SEPIA.printed([255, 255, 255]), [sepia.0, sepia.1, sepia.2]);
     }
 
     #[test]

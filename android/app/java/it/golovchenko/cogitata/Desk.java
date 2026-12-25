@@ -1,0 +1,419 @@
+package it.golovchenko.cogitata;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.system.Os;
+import android.system.OsConstants;
+import android.util.Log;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayDeque;
+
+/**
+ * The desk the open book lies on. All work on the book is done here, by
+ * one worker, in the order it was asked for; the screen's own thread
+ * only asks, and is told when something is ready. So the screen never
+ * waits for a page, and the core is used by one thread, as it must be.
+ */
+final class Desk {
+    /** Told, on the screen's thread, what the worker has made. */
+    interface Watcher {
+        /** A page was painted; `state` says where the reader is. */
+        void shown(Bitmap page, State state);
+
+        /** The book cannot be used any more. */
+        void broken();
+    }
+
+    interface Opened {
+        /** `uri`: where the book is from now on (it changes if it had to be copied). */
+        void opened(String uri);
+
+        void refused(int kind, String words);
+    }
+
+    interface Came {
+        void of(int outcome, long mark);
+    }
+
+    interface Rows {
+        void are(String[][] rows);
+    }
+
+    interface Words {
+        void are(String words);
+    }
+
+    interface Picture {
+        void is(Bitmap picture, int page);
+    }
+
+    static final String TAG = "cogitata";
+
+    private final Context context;
+    private final Handler work;
+    private final Handler screen = new Handler(Looper.getMainLooper());
+    private final HandlerThread thread = new HandlerThread("cogitata-desk");
+    /** Bitmaps of the size of the view that are not shown now. */
+    private final ArrayDeque<Bitmap> spare = new ArrayDeque<>();
+    private Watcher watcher;
+
+    // The worker's own; nothing else reads or writes these.
+    private long book;
+    private ParcelFileDescriptor file;
+    private String path = "", name = "";
+    private int width, height;
+    private boolean counting;
+
+    Desk(Context context) {
+        this.context = context.getApplicationContext();
+        thread.start();
+        work = new Handler(thread.getLooper());
+    }
+
+    void watch(Watcher watcher) {
+        this.watcher = watcher;
+    }
+
+    /** Open a book for a view. `lent`: it was handed over for now only, and is copied to be kept. */
+    void open(Shelf.Book entry, File notes, boolean lent, String view, int w, int h, String password,
+            Opened then) {
+        work.post(() -> {
+            shut();
+            width = w;
+            height = h;
+            String uri = entry.uri;
+            String refused = "";
+            int kind = 0;
+            try {
+                uri = find(entry, lent);
+                book = Core.open(Core.bytes(path), Core.bytes(entry.name), Core.bytes(notes.getPath()),
+                        Core.bytes(view), Core.bytes(entry.place), Core.bytes(password));
+                if (book == 0) {
+                    String error = Core.text(Core.error());
+                    kind = error.isEmpty() ? 0 : error.charAt(0) - '0';
+                    refused = error.isEmpty() ? "" : error.substring(1);
+                }
+            } catch (Exception e) {
+                // The file is gone, or may not be read any more.
+                refused = T.of(T.MISSING);
+            }
+            if (book == 0) {
+                shut();
+                int why = kind;
+                String words = refused;
+                screen.post(() -> then.refused(why, words));
+                return;
+            }
+            name = entry.name;
+            String where = uri;
+            screen.post(() -> then.opened(where));
+            paint();
+        });
+    }
+
+    /**
+     * Find the file of a book and say where the book is from now on.
+     * Android gives a descriptor, not a path; the core opens it by its
+     * number. Where that is not a plain file, or it was only lent, the
+     * book is copied first.
+     */
+    private String find(Shelf.Book entry, boolean lent) throws Exception {
+        Uri uri = Uri.parse(entry.uri);
+        if ("file".equals(uri.getScheme())) {
+            path = uri.getPath();
+            return entry.uri;
+        }
+        file = context.getContentResolver().openFileDescriptor(uri, "r");
+        String direct = "/proc/self/fd/" + file.getFd();
+        boolean plain = OsConstants.S_ISREG(Os.fstat(file.getFileDescriptor()).st_mode) && readable(direct);
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(TAG, plain && !lent ? "the book is read where it is" : "the book is copied first");
+        }
+        if (plain && !lent) {
+            path = direct;
+            return entry.uri;
+        }
+        // Kept with the app's own files if it was lent; else only for as long as there is room.
+        File folder = new File(lent ? context.getFilesDir() : context.getCacheDir(), "books");
+        folder.mkdirs();
+        File copy = new File(folder, entry.id);
+        if (!lent) {
+            File[] others = folder.listFiles();
+            for (File other : others == null ? new File[0] : others) {
+                if (!other.equals(copy)) {
+                    other.delete();
+                }
+            }
+        }
+        try (InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(file);
+                OutputStream out = new FileOutputStream(copy)) {
+            byte[] buffer = new byte[1 << 16];
+            for (int read = in.read(buffer); read > 0; read = in.read(buffer)) {
+                out.write(buffer, 0, read);
+            }
+        }
+        file = null;
+        path = copy.getPath();
+        return lent ? Uri.fromFile(copy).toString() : entry.uri;
+    }
+
+    private static boolean readable(String path) {
+        try (FileInputStream in = new FileInputStream(path)) {
+            return in.read() >= 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** The view has another size, or the reader chose another look. */
+    void view(String view, int w, int h) {
+        work.post(() -> {
+            if (book == 0) {
+                return;
+            }
+            width = w;
+            height = h;
+            Core.view(book, Core.bytes(view));
+            paint();
+        });
+    }
+
+    /** Ask something of the book. A page that changed is painted before `then` is told. */
+    void act(int what, float x, float y, long id, Came then) {
+        work.post(() -> {
+            if (book == 0) {
+                return;
+            }
+            long came = Core.act(book, what, x, y, id);
+            if (came < 0) {
+                broke();
+                return;
+            }
+            int outcome = (int) (came & 0xFF);
+            // A new highlight comes back as a mark, and shows on the page.
+            if (outcome == Core.CHANGED || (outcome == Core.MARK && what == Core.HIGHLIGHT)) {
+                paint();
+            }
+            if (then != null) {
+                screen.post(() -> then.of(outcome, came >> 8));
+            }
+        });
+    }
+
+    void find(String words, boolean forward, Runnable then) {
+        work.post(() -> {
+            if (book == 0) {
+                return;
+            }
+            if (Core.find(book, Core.bytes(words), forward) < 0) {
+                broke();
+                return;
+            }
+            // Found or not, there is something to show: the place, or a notice.
+            paint();
+            if (then != null) {
+                screen.post(then);
+            }
+        });
+    }
+
+    void list(int which, Rows then) {
+        work.post(() -> {
+            String[][] rows = book == 0 ? new String[0][] : Core.rows(Core.list(book, which));
+            screen.post(() -> then.are(rows));
+        });
+    }
+
+    void text(int which, long id, Words then) {
+        work.post(() -> {
+            String words = book == 0 ? "" : Core.text(Core.text(book, which, id));
+            screen.post(() -> then.are(words));
+        });
+    }
+
+    void note(long id, String note, Runnable then) {
+        work.post(() -> {
+            if (book != 0) {
+                Core.note(book, id, Core.bytes(note));
+                paint();
+            }
+            screen.post(then);
+        });
+    }
+
+    /** One fixed page, larger than the view shows it. */
+    void picture(int page, int w, int h, Picture then) {
+        work.post(() -> {
+            if (book == 0 || w <= 0 || h <= 0) {
+                return;
+            }
+            Bitmap picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            if (Core.paintPage(book, page, picture) == 1) {
+                screen.post(() -> then.is(picture, page));
+            } else {
+                picture.recycle();
+            }
+        });
+    }
+
+    /** Make the small picture of the book on the desk, if it has none yet. */
+    void cover(File to, int w, int h, Runnable then) {
+        work.post(() -> {
+            if (book == 0 || to.exists()) {
+                return;
+            }
+            Bitmap picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            if (Core.cover(Core.bytes(path), Core.bytes(name), picture) == 1) {
+                File part = new File(to.getPath() + ".part");
+                try (OutputStream out = new FileOutputStream(part)) {
+                    picture.compress(Bitmap.CompressFormat.WEBP, 80, out);
+                } catch (Exception e) {
+                    part.delete();
+                }
+                part.renameTo(to);
+            }
+            picture.recycle();
+            if (then != null) {
+                screen.post(then);
+            }
+        });
+    }
+
+    /** Paint the page as it is now (a look that changes nothing of the text, say). */
+    void show() {
+        work.post(this::paint);
+    }
+
+    private void paint() {
+        if (book == 0 || width <= 0 || height <= 0) {
+            return;
+        }
+        Bitmap page = take(width, height);
+        long began = System.nanoTime();
+        int painted = Core.paint(book, page);
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            // For measuring: adb shell setprop log.tag.cogitata DEBUG
+            Log.d(TAG, "page painted in " + (System.nanoTime() - began) / 1000 + " us");
+        }
+        if (painted < 0) {
+            give(page);
+            broke();
+            return;
+        }
+        State state = new State(Core.text(Core.state(book)));
+        if (painted == 0) {
+            give(page);
+            return;
+        }
+        screen.post(() -> {
+            if (watcher != null) {
+                watcher.shown(page, state);
+            } else {
+                give(page);
+            }
+        });
+        if (state.counting && !counting) {
+            counting = true;
+            work.postDelayed(this::count, 60);
+        }
+    }
+
+    /**
+     * Count the pages of the book a chapter at a time, between what the
+     * reader asks for: what is asked waits for one chapter at most.
+     */
+    private void count() {
+        if (book == 0) {
+            counting = false;
+            return;
+        }
+        long came = Core.act(book, Core.COUNT, 0, 0, 0);
+        if ((came & 0xFF) == Core.MORE) {
+            work.postDelayed(this::count, 4);
+            return;
+        }
+        counting = false;
+        if (came >= 0) {
+            // The page numbers are exact now: show them.
+            paint();
+        }
+    }
+
+    private void broke() {
+        shut();
+        screen.post(() -> {
+            if (watcher != null) {
+                watcher.broken();
+            }
+        });
+    }
+
+    private void shut() {
+        if (book != 0) {
+            Core.close(book);
+            book = 0;
+        }
+        counting = false;
+        if (file != null) {
+            try {
+                file.close();
+            } catch (Exception e) {
+                // Nothing to do about a file that does not close.
+            }
+            file = null;
+        }
+    }
+
+    /** Close the book and end the worker. */
+    void quit() {
+        watcher = null;
+        work.post(() -> {
+            shut();
+            synchronized (spare) {
+                for (Bitmap bitmap : spare) {
+                    bitmap.recycle();
+                }
+                spare.clear();
+            }
+            thread.quitSafely();
+        });
+    }
+
+    private Bitmap take(int w, int h) {
+        synchronized (spare) {
+            while (!spare.isEmpty()) {
+                Bitmap bitmap = spare.poll();
+                if (bitmap.getWidth() == w && bitmap.getHeight() == h && !bitmap.isRecycled()) {
+                    return bitmap;
+                }
+                bitmap.recycle();
+            }
+        }
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+    }
+
+    /** A page that is no longer shown: it can be painted on again. */
+    void give(Bitmap page) {
+        if (page == null || page.isRecycled()) {
+            return;
+        }
+        synchronized (spare) {
+            // One is enough: with the page on the screen that is two, and a third is never needed at once.
+            if (spare.isEmpty()) {
+                spare.add(page);
+            } else {
+                page.recycle();
+            }
+        }
+    }
+}

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The book of packaging/it.golovchenko.Cogitata.svg, in its own coordinates, inside the safe circle. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.32"
+        android:scaleY="0.32"
+        android:translateX="13.04"
+        android:translateY="13.68">
+        <path
+            android:fillColor="#FFFBFAF7"
+            android:strokeColor="#FF3A3530"
+            android:strokeWidth="8"
+            android:strokeLineJoin="round"
+            android:pathData="M128,76C104,60 76,58 52,64V188C76,182 104,184 128,200ZM128,76C152,60 180,58 204,64V188C180,182 152,184 128,200Z" />
+        <path
+            android:strokeColor="#FF8A8884"
+            android:strokeWidth="6"
+            android:strokeLineCap="round"
+            android:pathData="M70,96C84,94 98,96 110,102M70,120C84,118 98,120 110,126M70,144C84,142 98,144 110,150M146,126C158,120 172,118 186,120M146,150C158,144 172,142 186,144" />
+        <path
+            android:fillColor="#FF1A5FB4"
+            android:pathData="M164,60V112L176,100L188,112V60Z" />
+    </group>
+</vector>
