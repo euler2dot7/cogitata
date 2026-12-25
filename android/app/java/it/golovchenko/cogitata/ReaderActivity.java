@@ -2,9 +2,14 @@ package it.golovchenko.cogitata;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.ActivityInfo;
+import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.PorterDuff;
@@ -20,6 +25,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -27,10 +33,16 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.List;
 
 /**
  * The reading screen: the page, and around it what the reader calls up.
@@ -43,7 +55,9 @@ import java.io.OutputStream;
 public final class ReaderActivity extends Activity implements Desk.Watcher, PageView.Hand {
     /** The id of a book of the shelf to open, when it is not handed over as a file. */
     static final String BOOK = "book";
-    private static final int SAVE_NOTES = 1;
+    private static final int SAVE_NOTES = 1, FONT = 2;
+    /** The screen stays lit this long after the reader last touched it: longer than a page takes. */
+    private static final long AWAKE = 10 * 60 * 1000;
 
     private Shelf shelf;
     private Desk desk;
@@ -65,8 +79,10 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
     // What the screen keeps for itself: bars at the top and bottom, and a camera's cut-out.
     private int barTop, barBottom;
     private final int[] cut = new int[4];
-    private boolean dragging;
+    private boolean dragging, sheetOpen;
     private long started;
+    /** Where to go once the book is open again, shown the other way (a PDF as text, or as pages). */
+    private float goTo = -1f;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -90,6 +106,9 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
         root = new FrameLayout(this);
         page = new PageView(this);
         page.setHand(this);
+        page.setWide(look.fitWidth);
+        brightness();
+        rotation();
         root.addView(page, match());
         setContentView(root);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -164,7 +183,7 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
             other |= now[i] != cut[i];
             cut[i] = now[i];
         }
-        page.setBelow(cut[3]);
+        page.setKept(cut[0], cut[2], cut[3]);
         if (top != null) {
             top.setPadding(0, barTop, 0, 0);
             search.setPadding(0, barTop, 0, 0);
@@ -176,9 +195,63 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
     }
 
     private String line() {
-        float density = getResources().getDisplayMetrics().density;
-        float scale = getResources().getConfiguration().fontScale;
-        return look.line(page.getWidth(), page.getHeight(), density, scale, cut);
+        return look.line(this, page.getWidth(), page.getHeight(), cut);
+    }
+
+    /** The screen is as bright as the reader chose for reading, or as the system has it. */
+    private void brightness() {
+        WindowManager.LayoutParams window = getWindow().getAttributes();
+        window.screenBrightness = look.brightness < 0 ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                : Math.max(0.01f, Math.min(1f, look.brightness));
+        getWindow().setAttributes(window);
+    }
+
+    private void rotation() {
+        setRequestedOrientation(look.locked ? ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+    }
+
+    /** The screen stays lit while the book is being read, and goes dark when it is left lying. */
+    private void awake() {
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        page.removeCallbacks(sleep);
+        page.postDelayed(sleep, AWAKE);
+    }
+
+    private final Runnable sleep = () -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+    /** The time and the battery, for the line under the page: the system's own bar is hidden there. */
+    private void clock() {
+        String time = android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date());
+        Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        int level = battery == null ? -1 : battery.getIntExtra("level", -1);
+        int scale = battery == null ? 0 : battery.getIntExtra("scale", 0);
+        page.setClock(level < 0 || scale <= 0 ? time : time + "   " + level * 100 / scale + "%");
+    }
+
+    private final BroadcastReceiver minute = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            clock();
+        }
+    };
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        IntentFilter ticks = new IntentFilter(Intent.ACTION_TIME_TICK);
+        ticks.addAction(Intent.ACTION_BATTERY_CHANGED);
+        registerReceiver(minute, ticks);
+        if (page != null) {
+            clock();
+            awake();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        unregisterReceiver(minute);
     }
 
     /** The page has a size, or another one: open the book for it, or lay it out anew. */
@@ -206,6 +279,11 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
                         book.opened = System.currentTimeMillis();
                         // Kept at once: an app that is stopped is not asked first.
                         shelf.keep(book);
+                        shelf.reading(book.id);
+                        if (goTo >= 0) {
+                            desk.act(Core.SLIDE, goTo, 0, 0, null);
+                            goTo = -1f;
+                        }
                         int width = Ui.dp(ReaderActivity.this, 96);
                         desk.cover(shelf.cover(book), width, width * 3 / 2, null);
                     }
@@ -277,13 +355,19 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
         if (recoloured) {
             palette = new Ui.Palette(now.paper, now.ink, now.muted, now.link, now.selection);
             boolean bars = top != null && top.getVisibility() == View.VISIBLE;
+            boolean sheet = sheetOpen && over != null;
             build();
             if (bars) {
                 bars(true);
             } else {
                 alone();
             }
+            if (sheet) {
+                // The reader is choosing a theme: the sheet they choose on stays, in the new colours.
+                sheet();
+            }
         }
+        awake();
         told();
         if (!now.notice.isEmpty()) {
             notice(now.notice);
@@ -330,34 +414,33 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
         Ui.Palette p = palette;
         getWindow().getDecorView().setBackgroundColor(p.paper);
 
+        // At the top, what is read and the way out; at the bottom, in reach of a thumb, what is done.
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(p.surface);
         bar.setPadding(0, barTop, 0, 0);
         bar.setClickable(true);
-        bar.addView(Ui.icon(this, R.drawable.ic_back, p.ink, T.of(T.BACK), v -> finish()));
+        bar.addView(Ui.icon(this, R.drawable.ic_back, p.ink, T.of(T.BACK), v -> leave()));
         LinearLayout names = new LinearLayout(this);
         names.setOrientation(LinearLayout.VERTICAL);
+        names.setPadding(0, 0, Ui.dp(this, 16), 0);
         title = Ui.line(this, "", 15f, p.ink);
         Ui.bold(title);
         section = Ui.line(this, "", 12f, p.muted);
         names.addView(title);
         names.addView(section);
         bar.addView(names, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        bar.addView(Ui.icon(this, R.drawable.ic_search, p.ink, T.of(T.SEARCH), v -> searching("")));
-        bookmark = Ui.icon(this, R.drawable.ic_bookmark, p.ink, "", v -> desk.act(Core.BOOKMARK, 0, 0, 0, null));
-        bar.addView(bookmark);
-        bar.addView(Ui.icon(this, R.drawable.ic_contents, p.ink, T.of(T.CONTENTS), v -> panel(Core.LIST_CONTENTS)));
-        bar.addView(Ui.icon(this, R.drawable.ic_look, p.ink, T.of(T.APPEARANCE), v -> sheet()));
         top = bar;
         root.addView(top, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
         LinearLayout foot = new LinearLayout(this);
-        foot.setGravity(Gravity.CENTER_VERTICAL);
+        foot.setOrientation(LinearLayout.VERTICAL);
         foot.setBackgroundColor(p.surface);
         foot.setPadding(0, 0, 0, barBottom);
         foot.setClickable(true);
+        LinearLayout through = new LinearLayout(this);
+        through.setGravity(Gravity.CENTER_VERTICAL);
         slider = new SeekBar(this);
         slider.setMax(1000);
         slider.getProgressDrawable().setColorFilter(p.link, PorterDuff.Mode.SRC_IN);
@@ -383,18 +466,30 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
                 desk.act(Core.SLIDE, bar.getProgress() / (float) bar.getMax(), 0, 0, null);
             }
         });
-        LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f);
+        LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f);
         wide.leftMargin = Ui.dp(this, 4);
-        foot.addView(slider, wide);
+        through.addView(slider, wide);
         label = Ui.line(this, "", 13f, p.ink);
         label.setGravity(Gravity.CENTER);
         label.setMinWidth(Ui.dp(this, 84));
         label.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 14), 0);
-        label.setMinHeight(Ui.dp(this, 48));
+        label.setMinHeight(Ui.dp(this, 44));
         label.setContentDescription(T.of(T.GO_TO_PAGE));
         label.setBackground(Ui.ripple(p.ink, false));
         label.setOnClickListener(v -> toPage());
-        foot.addView(label);
+        through.addView(label);
+        foot.addView(through);
+        LinearLayout actions = new LinearLayout(this);
+        bookmark = Ui.icon(this, R.drawable.ic_bookmark, p.ink, "", v -> desk.act(Core.BOOKMARK, 0, 0, 0, null));
+        View[] buttons = {
+                Ui.icon(this, R.drawable.ic_contents, p.ink, T.of(T.CONTENTS), v -> panel(Core.LIST_CONTENTS)),
+                Ui.icon(this, R.drawable.ic_search, p.ink, T.of(T.SEARCH), v -> searching("")), bookmark,
+                Ui.icon(this, R.drawable.ic_look, p.ink, T.of(T.APPEARANCE), v -> sheet())};
+        for (View button : buttons) {
+            ((ImageView) button).setScaleType(ImageView.ScaleType.CENTER);
+            actions.addView(button, new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1f));
+        }
+        foot.addView(actions);
         bottom = foot;
         root.addView(bottom, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
@@ -409,7 +504,7 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
         notice.setPadding(Ui.dp(this, 16), Ui.dp(this, 9), Ui.dp(this, 16), Ui.dp(this, 9));
         FrameLayout.LayoutParams low = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        low.bottomMargin = Ui.dp(this, 96);
+        low.bottomMargin = Ui.dp(this, 148);
         low.leftMargin = low.rightMargin = Ui.dp(this, 24);
         root.addView(notice, low);
         notice.setVisibility(View.GONE);
@@ -445,13 +540,39 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
     }
 
     /** Show the bars, or the page alone. The system's own bars come and go with ours. */
-    @SuppressWarnings("deprecation")
     private void bars(boolean shown) {
+        system(shown);
         if (top == null) {
             return;
         }
         top.setVisibility(shown ? View.VISIBLE : View.GONE);
         bottom.setVisibility(shown ? View.VISIBLE : View.GONE);
+        if (shown) {
+            told();
+        }
+    }
+
+    /** Show or hide the system's own bars. The page lies under them either way, so it never jumps. */
+    @SuppressWarnings("deprecation")
+    private void system(boolean shown) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowInsetsController bars = getWindow().getInsetsController();
+            if (bars == null) {
+                return;
+            }
+            // Hidden, they come for a moment when a finger is drawn in from the edge.
+            bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            bars.setSystemBarsAppearance(palette.dark ? 0 : light, light);
+            if (shown) {
+                bars.show(WindowInsets.Type.systemBars());
+            } else {
+                bars.hide(WindowInsets.Type.systemBars());
+            }
+            return;
+        }
         int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
         if (!shown) {
@@ -461,9 +582,6 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
             flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
         }
         getWindow().getDecorView().setSystemUiVisibility(flags);
-        if (shown) {
-            told();
-        }
     }
 
     private void alone() {
@@ -509,6 +627,7 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
         }
         root.removeView(over);
         over = null;
+        sheetOpen = false;
         return true;
     }
 
@@ -539,11 +658,121 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
 
     private void sheet() {
         bars(false);
-        LookSheet sheet = new LookSheet(this, palette, look, barBottom, () -> {
+        boolean fixed = state != null && state.fixedPages;
+        int most = Math.round(root.getHeight() * 0.6f);
+        LookSheet sheet = new LookSheet(this, palette, look, book, fixed, barBottom, most, what -> {
             shelf.keep(look);
-            desk.view(line(), page.getWidth(), page.getHeight());
+            switch (what) {
+                case LookSheet.Chosen.PAGE:
+                    desk.view(line(), page.getWidth(), page.getHeight());
+                    break;
+                case LookSheet.Chosen.BRIGHTNESS:
+                    brightness();
+                    break;
+                case LookSheet.Chosen.ROTATION:
+                    rotation();
+                    break;
+                case LookSheet.Chosen.FIT:
+                    page.setWide(look.fitWidth);
+                    break;
+                case LookSheet.Chosen.OWN_FONT:
+                    font();
+                    break;
+                case LookSheet.Chosen.SHOW_AS:
+                    again();
+                    break;
+                default:
+                    break;
+            }
         });
         int width = Math.min(root.getWidth(), Ui.dp(this, 520));
+        over(sheet, new FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL), false);
+        sheetOpen = true;
+    }
+
+    /** Open the book again, shown the other way (a PDF as text, or as its pages), about where it was. */
+    private void again() {
+        close();
+        goTo = state == null ? 0f : state.share;
+        book.place = "";
+        shelf.keep(book);
+        opened = false;
+        open("");
+    }
+
+    /** Let the reader choose font files of their own: one, or the four faces of a family. */
+    private void font() {
+        Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(choose, FONT);
+        } catch (Exception e) {
+            // No file chooser on this device: the font stays what it was.
+        }
+    }
+
+    /** Take the files chosen as the reader's own font, each as the face its name says it is. */
+    private void fonts(Intent chosen) {
+        List<Uri> files = new java.util.ArrayList<>();
+        if (chosen.getClipData() != null) {
+            for (int i = 0; i < chosen.getClipData().getItemCount(); i++) {
+                files.add(chosen.getClipData().getItemAt(i).getUri());
+            }
+        } else if (chosen.getData() != null) {
+            files.add(chosen.getData());
+        }
+        File folder = Shelf.fonts(this);
+        File[] old = folder.listFiles();
+        for (File file : old == null ? new File[0] : old) {
+            file.delete();
+        }
+        for (Uri file : files) {
+            String name = nameOf(file).toLowerCase();
+            boolean bold = name.contains("bold"), slanted = name.contains("italic") || name.contains("oblique");
+            String face = bold && slanted ? "BoldItalic" : bold ? "Bold" : slanted ? "Italic" : "Regular";
+            // A single file is the regular face, whatever it is called.
+            File to = new File(folder, files.size() == 1 ? "Regular" : face);
+            try (InputStream in = getContentResolver().openInputStream(file);
+                    OutputStream out = new FileOutputStream(to)) {
+                byte[] buffer = new byte[1 << 16];
+                for (int read = in.read(buffer); read > 0; read = in.read(buffer)) {
+                    out.write(buffer, 0, read);
+                }
+            } catch (Exception e) {
+                to.delete();
+            }
+        }
+        desk.act(Core.NEW_FONT, 0, 0, 0, null);
+    }
+
+    /** A note of the book, shown over the foot of the page it belongs to. */
+    private void note(Bitmap paper) {
+        Ui.Palette p = palette;
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setBackground(Ui.box(p.paper, Ui.dp(this, 16)));
+        sheet.setElevation(Ui.dp(this, 12));
+        int side = Ui.dp(this, 22);
+        ImageView words = new ImageView(this);
+        words.setImageBitmap(paper);
+        words.setAdjustViewBounds(true);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setPadding(side, Ui.dp(this, 16), side, Ui.dp(this, 4));
+        scroll.addView(words, new FrameLayout.LayoutParams(paper.getWidth(), paper.getHeight()));
+        int most = Math.round(root.getHeight() * 0.5f);
+        int high = Math.min(most, paper.getHeight() + Ui.dp(this, 20));
+        sheet.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, high));
+        // On to where the note stands in the book; "back" returns from there.
+        ImageView there = Ui.icon(this, R.drawable.ic_forward, p.muted, T.of(T.GO_TO_PAGE), v -> {
+            close();
+            desk.act(Core.TO_NOTE, 0, 0, 0, null);
+        });
+        LinearLayout.LayoutParams end = new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 44));
+        end.gravity = Gravity.END;
+        end.bottomMargin = barBottom;
+        sheet.addView(there, end);
+        int width = Math.min(root.getWidth(), paper.getWidth() + 2 * side);
         over(sheet, new FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL), false);
     }
@@ -554,11 +783,54 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
      */
     private void tools(long mark, float y) {
         Ui.Palette p = palette;
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Ui.box(p.surface, Ui.dp(this, 22)));
+        card.setElevation(Ui.dp(this, 6));
+        card.setPadding(Ui.dp(this, 6), Ui.dp(this, 2), Ui.dp(this, 6), Ui.dp(this, 2));
+        if (mark == 0) {
+            // What is done with the words: here, and in other apps.
+            LinearLayout uses = new LinearLayout(this);
+            uses.setGravity(Gravity.CENTER);
+            uses.addView(Ui.icon(this, R.drawable.ic_copy, p.ink, T.of(T.COPY), v -> selected(words -> {
+                ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+                clipboard.setPrimaryClip(ClipData.newPlainText(book.title, words));
+            })));
+            uses.addView(Ui.icon(this, R.drawable.ic_search, p.ink, T.of(T.SEARCH_FOR_THIS),
+                    v -> selected(this::searching)));
+            uses.addView(Ui.icon(this, R.drawable.ic_share, p.ink, T.of(T.SHARE), v -> selected(words -> {
+                Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, words);
+                startActivity(Intent.createChooser(send, null));
+            })));
+            // Apps that take words: a dictionary, a translator.
+            Intent take = new Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain");
+            List<ResolveInfo> others = getPackageManager().queryIntentActivities(take, 0);
+            if (!others.isEmpty()) {
+                uses.addView(Ui.icon(this, R.drawable.ic_more, p.ink, T.of(T.OTHER_APPS), v -> {
+                    PopupMenu menu = new PopupMenu(this, v);
+                    for (ResolveInfo other : others) {
+                        menu.getMenu().add(other.loadLabel(getPackageManager())).setOnMenuItemClickListener(item -> {
+                            selected(words -> {
+                                Intent hand = new Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
+                                        .putExtra(Intent.EXTRA_PROCESS_TEXT, words)
+                                        .putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+                                        .setClassName(other.activityInfo.packageName, other.activityInfo.name);
+                                try {
+                                    startActivity(hand);
+                                } catch (Exception e) {
+                                    notice(other.loadLabel(getPackageManager()).toString());
+                                }
+                            });
+                            return true;
+                        });
+                    }
+                    menu.show();
+                }));
+            }
+            card.addView(uses);
+        }
         LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(Ui.box(p.surface, Ui.dp(this, 26)));
-        row.setElevation(Ui.dp(this, 6));
-        row.setPadding(Ui.dp(this, 6), 0, Ui.dp(this, 6), 0);
+        row.setGravity(Gravity.CENTER);
         for (int colour = 0; colour < Ui.MARKERS.length; colour++) {
             int chosen = colour;
             ImageView dot = new ImageView(this);
@@ -590,38 +862,43 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
                 note(mark);
             }
         }));
-        if (mark == 0) {
-            row.addView(Ui.icon(this, R.drawable.ic_copy, p.ink, T.of(T.COPY), v -> {
-                close();
-                desk.text(Core.TEXT_SELECTED, 0, words -> {
-                    ClipboardManager clipboard = getSystemService(ClipboardManager.class);
-                    clipboard.setPrimaryClip(ClipData.newPlainText(book.title, words));
-                    desk.act(Core.DESELECT, 0, 0, 0, null);
-                });
-            }));
-            row.addView(Ui.icon(this, R.drawable.ic_search, p.ink, T.of(T.SEARCH_FOR_THIS), v -> {
-                close();
-                desk.text(Core.TEXT_SELECTED, 0, this::searching);
-            }));
-        } else {
+        if (mark != 0) {
             row.addView(Ui.icon(this, R.drawable.ic_delete, p.ink, T.of(T.REMOVE_HIGHLIGHT), v -> {
                 close();
                 desk.act(Core.REMOVE_MARK, 0, 0, mark, null);
             }));
         }
+        card.addView(row);
         FrameLayout.LayoutParams where = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        // Above the finger, or below it near the top of the page.
-        int above = Math.round(y) - Ui.dp(this, 96);
-        where.topMargin = above > Ui.dp(this, 40) ? above : Math.round(y) + Ui.dp(this, 40);
-        over(row, where, false);
+        // Clear of the words it is for: under them where there is room, else over them.
+        int high = Ui.dp(this, mark == 0 ? 104 : 52), line = Ui.dp(this, 44);
+        boolean chosen = mark == 0 && state != null && state.selecting;
+        int first = chosen && state.fromY >= 0 ? state.fromY - line : Math.round(y) - line;
+        int last = chosen && state.toY >= 0 ? state.toY : Math.round(y);
+        int under = last + line, above = first - high - Ui.dp(this, 12);
+        boolean room = under + high < root.getHeight() - Ui.dp(this, 56);
+        where.topMargin = room ? under : above > Ui.dp(this, 24) ? above : root.getHeight() - high - Ui.dp(this, 72);
+        over(card, where, false);
         if (mark == 0) {
-            // Taking the tools away takes the selection away with them.
-            over.setOnClickListener(v -> {
-                close();
-                desk.act(Core.DESELECT, 0, 0, 0, null);
+            // The tools do not take the touch: the selection behind them can still be drawn out
+            // by its handles, and a tap beside both puts tools and selection away.
+            over.setOnTouchListener((layer, event) -> {
+                boolean began = page.dispatchTouchEvent(event);
+                return began;
             });
         }
+    }
+
+    /** Do something with the selected words, and put the selection away. */
+    private void selected(Desk.Words then) {
+        close();
+        desk.text(Core.TEXT_SELECTED, 0, words -> {
+            if (!words.isEmpty()) {
+                then.are(words);
+            }
+            desk.act(Core.DESELECT, 0, 0, 0, null);
+        });
     }
 
     private void note(long mark) {
@@ -724,6 +1001,10 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
+        if (request == FONT && result == RESULT_OK && data != null) {
+            fonts(data);
+            return;
+        }
         if (request != SAVE_NOTES || result != RESULT_OK || data == null || data.getData() == null) {
             return;
         }
@@ -740,6 +1021,9 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
     @Override
     public void tap(float x, float y) {
         if (close()) {
+            if (state != null && state.selecting) {
+                desk.act(Core.DESELECT, 0, 0, 0, null);
+            }
             return;
         }
         if (barsShown()) {
@@ -749,18 +1033,33 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
         desk.act(Core.TAP, x, y, 0, (outcome, mark) -> {
             if (outcome == Core.MARK) {
                 tools(mark, y);
+            } else if (outcome == Core.NOTE) {
+                desk.notePaper((paper, none) -> note(paper));
             } else if (outcome == Core.OUTSIDE) {
                 desk.text(Core.TEXT_ADDRESS, 0, this::outside);
             } else if (outcome == Core.NOTHING) {
-                // The sides of the page turn it; its middle calls the bars.
-                float third = page.getWidth() * 0.3f;
-                if (page.zoomed() || (x >= third && x <= page.getWidth() - third)) {
-                    bars(true);
-                } else {
-                    desk.act(x < third ? Core.PREVIOUS : Core.NEXT, 0, 0, 0, null);
-                }
+                zone(x);
             }
         });
+    }
+
+    /**
+     * A tap on nothing in particular: the sides of the page turn it, its
+     * middle calls the bars. Which side turns forward is the reader's
+     * choice: the right one, both (for one hand), or the left one.
+     */
+    private void zone(float x) {
+        float third = page.getWidth() * 0.3f;
+        boolean left = x < third, right = x > page.getWidth() - third;
+        if (page.enlarged() || !(left || right)) {
+            bars(true);
+            return;
+        }
+        boolean forward = look.taps == 1 || (look.taps == 0 ? right : left);
+        // A page taller than the screen is moved first, and turned at its end.
+        if (!page.step(forward)) {
+            desk.act(forward ? Core.NEXT : Core.PREVIOUS, 0, 0, 0, null);
+        }
     }
 
     private void outside(String address) {
@@ -784,6 +1083,22 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
         if (over == null) {
             desk.act(Core.SELECT_WORD, x, y, 0, null);
         }
+    }
+
+    @Override
+    public void from(float x, float y) {
+        close();
+        desk.act(Core.SELECT_FROM, x, y, 0, null);
+    }
+
+    @Override
+    public void brighter(float by) {
+        // From what the system has it at, the first time: about the middle.
+        float now = look.brightness < 0 ? 0.5f : look.brightness;
+        look.brightness = Math.max(0.01f, Math.min(1f, now + by));
+        brightness();
+        shelf.keep(look);
+        notice(T.of(T.BRIGHTNESS) + "  " + Math.round(look.brightness * 100) + "%");
     }
 
     @Override
@@ -857,14 +1172,20 @@ public final class ReaderActivity extends Activity implements Desk.Watcher, Page
             searched();
         } else if (barsShown()) {
             bars(false);
-        } else if (page.zoomed()) {
+        } else if (page.enlarged()) {
             page.unzoom();
         } else if (state != null && state.canGoBack) {
             // Back from a link that was followed, as in a browser.
             desk.act(Core.BACK, 0, 0, 0, null);
         } else {
-            super.onBackPressed();
+            leave();
         }
+    }
+
+    /** The reader puts the book away: the app starts with the list of books next time, not with this one. */
+    private void leave() {
+        shelf.reading("");
+        finish();
     }
 
     @Override

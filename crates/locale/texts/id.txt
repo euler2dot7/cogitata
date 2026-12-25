@@ -274,6 +274,25 @@ places_so_far = “{query}”: {count} hasil sejauh ini…
 
 # --- Panel samping
 remove_from_list = Hapus dari daftar
+theme_black = Hitam
+font_own = Font sendiri
+look_alignment = Perataan
+align_justified = Rata kiri-kanan
+align_left = Rata kiri
+look_hyphenation = Pemenggalan kata
+switch_on = Aktif
+switch_off = Nonaktif
+look_taps = Ketukan
+look_rotation = Rotasi
+rotation_locked = Terkunci
+look_show_as = Tampilkan sebagai
+show_text = Teks
+look_brightness = Kecerahan
+add_a_folder = Tambah folder
+sort_by_name = Urutkan menurut nama
+share = Bagikan
+other_apps = Aplikasi lain
+books = Buku
 no_bookmarks = Belum ada markah.\nTekan B untuk menambahkan markah di halaman yang sedang dibaca.
 no_highlights = Belum ada sorotan.\nSeret pada teks untuk memilihnya, lalu tekan H untuk menyorot atau M untuk menambahkan catatan.
 looking = Sedang mencari…

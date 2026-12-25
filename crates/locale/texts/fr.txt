@@ -274,6 +274,25 @@ places_so_far = « {query} » : {count} résultat pour l’instant… | « {
 
 # --- Panneau latéral.
 remove_from_list = Retirer de la liste
+theme_black = Noir
+font_own = Personnelle
+look_alignment = Alignement
+align_justified = Justifié
+align_left = À gauche
+look_hyphenation = Césure
+switch_on = Oui
+switch_off = Non
+look_taps = Zones tactiles
+look_rotation = Rotation
+rotation_locked = Verrouillée
+look_show_as = Afficher comme
+show_text = Texte
+look_brightness = Luminosité
+add_a_folder = Ajouter un dossier
+sort_by_name = Trier par nom
+share = Partager
+other_apps = Autres applications
+books = Livres
 no_bookmarks = Aucun signet pour l’instant.\nAppuyez sur B pour en ajouter un à la page que vous lisez.
 no_highlights = Aucun surlignage pour l’instant.\nGlissez sur le texte pour le sélectionner, puis appuyez sur H pour le surligner ou sur M pour ajouter une note.
 looking = Recherche en cours…

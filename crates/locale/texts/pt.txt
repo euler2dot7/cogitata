@@ -274,6 +274,25 @@ places_so_far = “{query}”: {count} resultado até agora… | “{query}”: 
 
 # --- Painel lateral.
 remove_from_list = Remover da lista
+theme_black = Preto
+font_own = Própria
+look_alignment = Alinhamento
+align_justified = Justificado
+align_left = À esquerda
+look_hyphenation = Hifenização
+switch_on = Sim
+switch_off = Não
+look_taps = Toques
+look_rotation = Rotação
+rotation_locked = Bloqueada
+look_show_as = Mostrar como
+show_text = Texto
+look_brightness = Brilho
+add_a_folder = Adicionar uma pasta
+sort_by_name = Ordenar por nome
+share = Compartilhar
+other_apps = Outros apps
+books = Livros
 no_bookmarks = Ainda não há marcadores.\nPressione B para adicionar um na página que você está lendo.
 no_highlights = Ainda não há destaques.\nArraste sobre o texto para selecioná-lo e pressione H para destacá-lo ou M para adicionar uma nota.
 looking = Pesquisando…

@@ -19,6 +19,10 @@ final class State {
     final int pages, firstPage;
     /** A fixed page alone in view: its number, and where it is painted. */
     final int page, pageLeft, pageTop, pageWidth, pageHeight;
+    /** Pages of the part of the book still to read, this one counted; 0 where that is not known. */
+    final int left;
+    /** Where the selection begins and ends on the screen; -1 for an end that is not in view. */
+    final int fromX, fromY, toX, toY;
 
     State(String record) {
         String[] f = record.split(Core.FIELD, -1);
@@ -52,6 +56,13 @@ final class State {
         pageTop = (int) shape[2];
         pageWidth = (int) shape[3];
         pageHeight = (int) shape[4];
+        left = (int) number(at(f, 12), 0f);
+        long[] ends = numbers(at(f, 13), 4);
+        boolean chosen = !at(f, 13).isEmpty();
+        fromX = chosen ? (int) ends[0] : -1;
+        fromY = chosen ? (int) ends[1] : -1;
+        toX = chosen ? (int) ends[2] : -1;
+        toY = chosen ? (int) ends[3] : -1;
     }
 
     private static String at(String[] fields, int index) {

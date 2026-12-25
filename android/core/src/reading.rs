@@ -6,22 +6,24 @@
 //! numbers, what goes out are pixels and facts as text. The rules are the
 //! session's (`cogitata_engine::Session`), so they are the desktop's.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::OnceLock;
 use std::thread::ThreadId;
 
 use cogitata_annotations::{AnnotationId, Annotations, Exporter, FileStore, HighlightColor, MemoryStore};
-use cogitata_engine::{explain, Activation, Session};
+use cogitata_engine::{explain, Activation, Excerpt, NoHyphenation, Session};
 use cogitata_fonts::{Family, FontBackend, FontNames, FontSet, Recast};
 use cogitata_locale::{say, Text};
 use cogitata_model::paged::page_of_key;
-use cogitata_model::{BookError, Locator, PageSource, Position, Target, TocEntry};
-use cogitata_render::{Canvas, Color, Theme};
+use cogitata_model::{BookError, LinkId, Locator, PageSource, Position, Target, TocEntry};
+use cogitata_render::{decode_scaled, decode_size, empty_margins, Canvas, Color, Theme};
 
 use crate::book;
-use crate::fonts::DeviceFonts;
+use crate::fonts::{DeviceFonts, OWN_FAMILY};
 use crate::view::View;
 use crate::wire::{record, records};
 
@@ -38,6 +40,8 @@ pub enum Outcome {
     More,
     /// A highlight is at the point: this one.
     Mark(u64),
+    /// A note of the book is ready to be shown where the reader is.
+    Note,
 }
 
 impl Outcome {
@@ -49,6 +53,7 @@ impl Outcome {
             Outcome::Outside => 2,
             Outcome::More => 3,
             Outcome::Mark(id) => 4 | ((id as i64) << 8),
+            Outcome::Note => 5,
         }
     }
 }
@@ -78,6 +83,12 @@ pub mod ask {
     pub const HIGHLIGHT: i32 = 15;
     /// Another colour for a highlight: `x` is the colour.
     pub const RECOLOUR: i32 = 16;
+    /// To the place in the book of the note that is shown.
+    pub const TO_NOTE: i32 = 17;
+    /// The reader's own font files have changed.
+    pub const NEW_FONT: i32 = 18;
+    /// Start a selection at a point: it is drawn out from there.
+    pub const SELECT_FROM: i32 = 19;
 }
 
 /// Which list or text is asked for.
@@ -90,6 +101,8 @@ pub mod which {
     pub const ADDRESS: i32 = 1;
     pub const NOTES_FILE: i32 = 2;
     pub const NOTE: i32 = 3;
+    /// The width and height of the note that is shown, in pixels.
+    pub const NOTE_SIZE: i32 = 4;
 }
 
 /// Why a book was not opened.
@@ -120,12 +133,27 @@ impl Refusal {
 
 pub struct Reading {
     session: Session,
-    /// The fonts as they are; the session has them dressed for the
-    /// typeface chosen.
+    /// The fonts of the device, and the reader's own once they are asked
+    /// for; the session has them dressed for the typeface chosen.
     fonts: Rc<dyn FontBackend>,
+    own_fonts: Option<Rc<dyn FontBackend>>,
+    /// The fonts the text is set in now.
+    dressed: Rc<dyn FontBackend>,
     view: View,
+    /// The language of the book, for its hyphenation.
+    language: String,
+    /// Shared with the book ([`book::Set`]): its text is set ragged.
+    ragged: Rc<Cell<bool>>,
+    /// A note of the book, laid out to be shown over the page, and the
+    /// link that leads to it.
+    note: Option<(Excerpt, LinkId)>,
+    /// How much of fixed pages is empty at their edges, as far as that
+    /// was looked at.
+    margins: RefCell<HashMap<usize, [f32; 4]>>,
     /// The file's name, for a book that has no title.
     name: String,
+    /// What the file is called where it was opened, without its ending.
+    stem: String,
     /// Something to tell the reader once.
     notice: Option<String>,
     /// Where the link tapped last leads, outside the book.
@@ -145,7 +173,7 @@ impl std::fmt::Debug for Reading {
 impl Reading {
     /// Open the book in `path`, which the reader knows as `name`, for a
     /// view; at `place` if it was read before. Its marks are kept in
-    /// `notes`.
+    /// `notes`. `as_text`: a PDF is read as text, not as its pages.
     pub fn open(
         path: &Path,
         name: &str,
@@ -153,24 +181,36 @@ impl Reading {
         view: View,
         place: Option<Locator>,
         password: &str,
+        as_text: bool,
     ) -> Result<Self, Refusal> {
-        let book = book::open(path, name, password).map_err(|error| Refusal::of(&error))?;
+        let book = book::open(path, name, password, as_text).map_err(|error| Refusal::of(&error))?;
         let fixed = book.pages().is_some();
+        let ragged = Rc::new(Cell::new(view.ragged));
+        let book: Box<dyn cogitata_model::BookSource> = Box::new(book::Set::new(book, Rc::clone(&ragged)));
         let fonts: Rc<dyn FontBackend> = Rc::new(FontSet::new(DeviceFonts::system(), FontNames::default()));
         // Marks that cannot be read are not a reason to refuse the book.
         let kept = notes.and_then(|file| Annotations::load(Box::new(FileStore::new(file, name))).ok());
         let annotations = kept.unwrap_or_else(|| Annotations::empty(Box::new(MemoryStore::default())));
         let language = book.metadata().language.clone().unwrap_or_default();
         let size = (view.width, view.height);
-        let mut session = Session::open(book, dressed(&fonts, &view), view.settings(fixed), size, place)
+        let mut own_fonts = None;
+        let dressed = dress(&fonts, &mut own_fonts, &view);
+        let mut session = Session::open(book, Rc::clone(&dressed), view.settings(fixed), size, place)
             .with_annotations(annotations);
-        if let Some(hyphenator) = cogitata_hyphen::for_language(&language) {
+        if let Some(hyphenator) = cogitata_hyphen::for_language(&language).filter(|_| view.hyphens) {
             session = session.with_hyphenator(hyphenator);
         }
         Ok(Self {
+            stem: path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default(),
             session,
             fonts,
+            own_fonts,
+            dressed,
             view,
+            language,
+            ragged,
+            note: None,
+            margins: RefCell::default(),
             name: name.to_owned(),
             notice: None,
             address: None,
@@ -207,12 +247,24 @@ impl Reading {
     pub fn set_view(&mut self, view: View) {
         let fixed = self.pages().is_some();
         if view.typeface != self.view.typeface {
-            self.session.set_fonts(dressed(&self.fonts, &view));
+            self.dressed = dress(&self.fonts, &mut self.own_fonts, &view);
+            self.session.set_fonts(Rc::clone(&self.dressed));
         }
         if (view.width, view.height) != (self.view.width, self.view.height) {
             self.session.resize(view.width, view.height);
         }
+        if view.hyphens != self.view.hyphens {
+            let rules = cogitata_hyphen::for_language(&self.language).filter(|_| view.hyphens);
+            self.session.set_hyphenator(rules.unwrap_or_else(|| Box::new(NoHyphenation)));
+        }
         self.session.set_settings(view.settings(fixed));
+        if view.ragged != self.view.ragged {
+            // The book hands its chapters out set the other way from now
+            // on: the one in view is read again, at the same place.
+            self.ragged.set(view.ragged);
+            self.session.restore(self.session.locator());
+        }
+        self.note = None;
         self.view = view;
     }
 
@@ -232,6 +284,39 @@ impl Reading {
         true
     }
 
+    /// How much of a fixed page is empty at its left, top, right and
+    /// bottom, as shares of its width and height: found on a small
+    /// drawing of it, once. A little of the margin is left around the
+    /// print, and never more than a third is cut from one side.
+    fn empty(&self, page: usize) -> [f32; 4] {
+        if let Some(&known) = self.margins.borrow().get(&page) {
+            return known;
+        }
+        const SAMPLE: u32 = 200;
+        const KEPT: f32 = 0.012;
+        let found = self.pages().and_then(|pages| {
+            let (width, height) = pages.page_size(page)?;
+            let rows = ((SAMPLE as f32 * height / width).round() as u32).clamp(1, 4 * SAMPLE);
+            empty_margins(&pages.draw_page(page, SAMPLE, rows)?, SAMPLE as usize)
+        });
+        let empty = found.unwrap_or_default().map(|share| (share - KEPT).clamp(0.0, 0.33));
+        let mut margins = self.margins.borrow_mut();
+        if margins.len() >= 256 {
+            margins.clear();
+        }
+        margins.insert(page, empty);
+        empty
+    }
+
+    /// What is cut from a fixed page before it is shown.
+    fn cut(&self, page: usize) -> [f32; 4] {
+        if self.view.trim {
+            self.empty(page)
+        } else {
+            [0.0; 4]
+        }
+    }
+
     /// Where the fixed pages in view are painted, each as large as its
     /// part of the view lets it be; two meet in the middle like the pages
     /// of an open book. For each: its number, left, top, width, height.
@@ -243,8 +328,11 @@ impl Reading {
         for number in 0..shown {
             let page = first + number;
             let Some((page_width, page_height)) = pages.page_size(page) else { continue };
-            let scale = (slot / page_width).min(height / page_height);
-            let (w, h) = ((page_width * scale).floor().max(1.0), (page_height * scale).floor().max(1.0));
+            let [cut_left, cut_top, cut_right, cut_bottom] = self.cut(page);
+            let (print_width, print_height) =
+                (page_width * (1.0 - cut_left - cut_right), page_height * (1.0 - cut_top - cut_bottom));
+            let scale = (slot / print_width).min(height / print_height);
+            let (w, h) = ((print_width * scale).floor().max(1.0), (print_height * scale).floor().max(1.0));
             let x = match (shown, number) {
                 (1, _) => left + (slot - w) / 2.0,
                 (_, 0) => left + slot - w,
@@ -255,13 +343,45 @@ impl Reading {
         places
     }
 
+    /// A fixed page (what is left of it when its margins are cut) drawn
+    /// `width` x `height`, in the colours of the theme.
+    fn printed(&self, page: usize, width: u32, height: u32) -> Option<Vec<u32>> {
+        let theme = self.view.theme();
+        let coloured = |point: [u8; 3]| {
+            let [r, g, b] = theme.printed(point);
+            Color(r, g, b).to_pixel()
+        };
+        // Most of a page is its paper: that colour is worked out once.
+        let paper = coloured([255; 3]);
+        let themed = |point: &[u8; 3]| if *point == [255; 3] { paper } else { coloured(*point) };
+        let pages = self.pages()?;
+        let [cut_left, cut_top, cut_right, cut_bottom] = self.cut(page);
+        // The whole page, so large that the part wanted has this size.
+        let whole_width = (width as f32 / (1.0 - cut_left - cut_right)).round() as u32;
+        let whole_height = (height as f32 / (1.0 - cut_top - cut_bottom)).round() as u32;
+        let rgb = pages.draw_page(page, whole_width, whole_height)?;
+        if rgb.len() != whole_width as usize * whole_height as usize * 3 {
+            return None;
+        }
+        let from_left =
+            ((cut_left * whole_width as f32).round() as u32).min(whole_width.saturating_sub(width));
+        let from_top =
+            ((cut_top * whole_height as f32).round() as u32).min(whole_height.saturating_sub(height));
+        let mut pixels = Vec::with_capacity(width as usize * height as usize);
+        for row in from_top..(from_top + height).min(whole_height) {
+            let start = (row as usize * whole_width as usize + from_left as usize) * 3;
+            let line = &rgb[start..start + (width.min(whole_width) as usize) * 3];
+            pixels.extend(line.as_chunks::<3>().0.iter().map(themed));
+        }
+        (pixels.len() == width as usize * height as usize).then_some(pixels)
+    }
+
     fn paint_fixed(&self, canvas: &mut Canvas<'_>, first: usize, shown: usize) {
         let theme = self.view.theme();
         canvas.clear(theme.background);
-        let Some(pages) = self.pages() else { return };
         for (page, x, y, w, h) in self.fitted(first, shown) {
-            match pages.draw_page(page, w, h) {
-                Some(rgb) => draw_printed(canvas, &rgb, (x, y), (w, h), &theme),
+            match self.printed(page, w, h) {
+                Some(pixels) => canvas.blit(&pixels, w, x, y),
                 None => canvas.fill_rect(x, y, w, h, paper(&theme)),
             }
         }
@@ -270,12 +390,23 @@ impl Reading {
     /// One fixed page alone, as large as `width` x `height`: for a
     /// reader who wants it larger than the view.
     pub fn paint_page(&self, page: usize, pixels: &mut [u32], width: u32, height: u32) -> bool {
-        let theme = self.view.theme();
         let Some(mut canvas) = Canvas::new(pixels, width, height) else { return false };
-        let Some(rgb) = self.pages().and_then(|pages| pages.draw_page(page, width, height)) else {
-            return false;
-        };
-        draw_printed(&mut canvas, &rgb, (0, 0), (width, height), &theme);
+        match self.printed(page, width, height) {
+            Some(printed) => canvas.blit(&printed, width, 0, 0),
+            None => return false,
+        }
+        true
+    }
+
+    /// Paint the note that is shown ([`Outcome::Note`]) on paper of its
+    /// own: `pixels` are of the size [`which::NOTE_SIZE`] gives.
+    pub fn paint_note(&mut self, pixels: &mut [u32], width: u32, height: u32) -> bool {
+        let Some(mut canvas) = Canvas::new(pixels, width, height) else { return false };
+        canvas.clear(self.view.theme().background);
+        match &self.note {
+            Some((note, _)) => self.session.paint_excerpt(note, &mut canvas, (0.0, 0.0)),
+            None => return false,
+        }
         true
     }
 
@@ -321,6 +452,20 @@ impl Reading {
                 let set = self.session.set_highlight_color(mark, colour(x as i64));
                 changed(self.kept(set).unwrap_or(false))
             }
+            ask::TO_NOTE => match self.note.take() {
+                Some((_, link)) => changed(self.session.follow_link(link)),
+                None => Outcome::Nothing,
+            },
+            ask::NEW_FONT => {
+                self.own_fonts = None;
+                self.dressed = dress(&self.fonts, &mut self.own_fonts, &self.view);
+                self.session.set_fonts(Rc::clone(&self.dressed));
+                Outcome::Changed
+            }
+            ask::SELECT_FROM => {
+                self.session.begin_selection(x, y);
+                Outcome::Nothing
+            }
             _ => Outcome::Nothing,
         }
     }
@@ -336,6 +481,16 @@ impl Reading {
             self.session.annotation_at(x, y).filter(|mark| !mark.is_bookmark()).map(|mark| mark.id)
         {
             return Outcome::Mark(id.0);
+        }
+        // A note is read where its number stands, not by leaving the page.
+        let link = self.session.reference_at(x, y);
+        if let Some((link, note)) = link.and_then(|link| Some((link, self.session.note(link)?))) {
+            let [left, _, right, _] = self.view.insets;
+            let most = NOTE_WIDTH * self.view.density;
+            let width =
+                (self.view.width as f32 - left - right - 2.0 * NOTE_EDGE * self.view.density).min(most);
+            self.note = Some((self.session.excerpt(note, width.max(1.0)), link));
+            return Outcome::Note;
         }
         match self.session.activate(x, y) {
             Activation::Navigated => Outcome::Changed,
@@ -411,7 +566,10 @@ impl Reading {
 
     /// What the book is called: by itself, or by its file.
     pub fn title(&self) -> String {
-        match self.session.metadata().title.trim() {
+        // A book without a title is called by its file. The formats see only where Android keeps
+        // the file for now (a descriptor, a copy), so a title that is that file's name is none.
+        let own = self.session.metadata().title.trim();
+        match if self.stem == own { "" } else { own } {
             "" => match book::title_of(&self.name) {
                 name if name.is_empty() => say::UNTITLED.into(),
                 name => name,
@@ -478,6 +636,11 @@ impl Reading {
         let colours = [theme.background, theme.text, theme.muted, theme.link, theme.selection]
             .map(|colour| (0xFF00_0000 | colour.to_pixel()).to_string())
             .join(" ");
+        // Pages of the part still to read, this one counted: a book of text.
+        let left = match fixed {
+            true => String::new(),
+            false => info.page_count.saturating_sub(info.page).to_string(),
+        };
         let position = place.position;
         record(&[
             label,
@@ -492,7 +655,33 @@ impl Reading {
             count.to_string(),
             first.to_string(),
             shape,
+            left,
+            self.selection_ends(),
         ])
+    }
+
+    /// Where the selection begins and ends on the screen, for handles to
+    /// stand there: "x y x y", the points at the foot of its first and
+    /// after its last letter; -1 for an end that is on another page.
+    fn selection_ends(&self) -> String {
+        let Some((start, end)) = self.session.selection() else { return String::new() };
+        let (mut first, mut last) = (None, None);
+        for (area, page) in self.session.pages_in_view() {
+            let lines = page.range_rects(start, end, self.session.chapter(), &*self.dressed);
+            let begins = page.position_at(f32::MIN, f32::MIN, self.session.chapter(), &*self.dressed);
+            let Some((top, bottom)) = lines.first().zip(lines.last()) else { continue };
+            // The first line in view is the selection's own only if it
+            // does not begin before this page.
+            if first.is_none() && last.is_none() && begins.is_none_or(|begins| begins <= start) {
+                first = Some((area.x + top.x, area.y + top.y + top.h));
+            }
+            last = Some((area.x + bottom.x + bottom.w, area.y + bottom.y + bottom.h));
+        }
+        let point = |point: Option<(f32, f32)>| match point {
+            Some((x, y)) => format!("{} {}", x.round(), y.round()),
+            None => "-1 -1".to_owned(),
+        };
+        format!("{} {}", point(first), point(last))
     }
 
     /// The contents, the bookmarks or the highlights, a record for each.
@@ -543,6 +732,13 @@ impl Reading {
             which::NOTE => {
                 self.session.annotations().get(AnnotationId(id)).map_or(String::new(), |m| m.note.clone())
             }
+            which::NOTE_SIZE => match &self.note {
+                Some((note, _)) => {
+                    let (width, height) = note.size();
+                    format!("{} {}", width.ceil(), height.ceil().min(NOTE_MOST))
+                }
+                None => String::new(),
+            },
             _ => String::new(),
         }
     }
@@ -565,21 +761,41 @@ impl Reading {
     }
 }
 
-/// Paint the first page of a book small, as a picture to know it by in a
-/// list. `false` if the file is no book that can be read.
-pub fn cover(path: &Path, name: &str, pixels: &mut [u32], width: u32, height: u32) -> bool {
+/// Paint a small picture to know a book by in a list: its cover, if it
+/// names one, or else its first page. What the book is called and by
+/// whom comes back; `None` if the file is no book that can be read.
+pub fn cover(path: &Path, name: &str, pixels: &mut [u32], width: u32, height: u32) -> Option<String> {
     // A page as a phone shows it, made small: 360 points across.
-    let line = format!("{width} {height} {} 0 18 0 0 0 0 0 0 0", width as f32 / 360.0);
-    let Some(view) = View::parse(&line) else { return false };
-    let Ok(mut reading) = Reading::open(path, name, None, view, None, "") else { return false };
-    reading.paint(pixels, width, height)
+    let line = format!("{width} {height} {} 0 18 0 0 0 0 0 0 0 0 1 0", width as f32 / 360.0);
+    let mut reading = Reading::open(path, name, None, View::parse(&line)?, None, "", false).ok()?;
+    let told = record(&[reading.title(), reading.session.metadata().authors.join(", ")]);
+    let own = reading.session.book().cover().and_then(|picture| {
+        let (natural_width, natural_height) = decode_size(&picture)?;
+        // As large as fits, in its own proportions.
+        let scale = (width as f32 / natural_width as f32).min(height as f32 / natural_height as f32);
+        let (w, h) =
+            ((natural_width as f32 * scale).round() as u32, (natural_height as f32 * scale).round() as u32);
+        decode_scaled(&picture, w.clamp(1, width), h.clamp(1, height))
+    });
+    match own {
+        Some(picture) => {
+            let mut canvas = Canvas::new(pixels, width, height)?;
+            canvas.clear(Theme::LIGHT.background);
+            let (x, y) = ((width - picture.width()) / 2, (height - picture.height()) / 2);
+            canvas.draw_bitmap(&picture, x as i32, y as i32);
+        }
+        None => {
+            reading.paint(pixels, width, height).then_some(())?;
+        }
+    }
+    Some(told)
 }
 
 /// The texts of the interface, in the language spoken, in the order the
 /// app numbers them (`T.java`). A text that goes on in a second line for
 /// the desktop's keys is cut at its first: a phone has no such keys.
 pub fn texts() -> String {
-    const ALL: [Text; 39] = [
+    const ALL: [Text; 65] = [
         say::OPEN_A_BOOK,
         say::RECENTLY_READ,
         say::NO_RECENT_BOOKS,
@@ -619,6 +835,32 @@ pub fn texts() -> String {
         say::BOOK_WRONG_PASSWORD,
         say::MISSING,
         say::REMOVE_FROM_LIST,
+        say::THEME_BLACK,
+        say::PAGES_AUTO,
+        say::FONT_OWN,
+        say::LOOK_ALIGNMENT,
+        say::ALIGN_JUSTIFIED,
+        say::ALIGN_LEFT,
+        say::LOOK_HYPHENATION,
+        say::SWITCH_ON,
+        say::SWITCH_OFF,
+        say::LOOK_TAPS,
+        say::LOOK_ROTATION,
+        say::ROTATION_LOCKED,
+        say::LOOK_FIT,
+        say::FIT_PAGE,
+        say::FIT_WIDTH,
+        say::MARGINS_WHOLE,
+        say::MARGINS_TRIMMED,
+        say::LOOK_SHOW_AS,
+        say::LOOK_PAGES,
+        say::SHOW_TEXT,
+        say::ADD_A_FOLDER,
+        say::SORT_BY_NAME,
+        say::SHARE,
+        say::LOOK_BRIGHTNESS,
+        say::OTHER_APPS,
+        say::BOOKS,
     ];
     records(ALL.iter().map(|text| text.text().lines().next().unwrap_or_default().to_owned()))
 }
@@ -638,10 +880,34 @@ pub fn ago(seconds: u64) -> String {
     }
 }
 
-/// The fonts as the typeface chosen has them.
-fn dressed(fonts: &Rc<dyn FontBackend>, view: &View) -> Rc<dyn FontBackend> {
-    match view.typeface {
-        0 => Rc::clone(fonts),
+/// The widest a note is shown, and what is left free at its sides, in
+/// density-independent pixels; and the highest it is painted, in pixels.
+const NOTE_WIDTH: f32 = 520.0;
+const NOTE_EDGE: f32 = 22.0;
+const NOTE_MOST: f32 = 6000.0;
+
+/// Where the reader's own font files are kept, once the app has said.
+static OWN_FONTS: OnceLock<PathBuf> = OnceLock::new();
+
+/// Say where the reader's own font files are kept.
+pub fn keep_fonts_in(folder: &Path) {
+    let _ = OWN_FONTS.set(folder.to_owned());
+}
+
+/// The fonts as the typeface chosen has them: the device's serif, its
+/// sans serif in the serif's place, or the reader's own files there
+/// (made when first asked for; the device's stand in for what they lack).
+fn dress(
+    fonts: &Rc<dyn FontBackend>,
+    own: &mut Option<Rc<dyn FontBackend>>,
+    view: &View,
+) -> Rc<dyn FontBackend> {
+    match (view.typeface, OWN_FONTS.get()) {
+        (0, _) | (2, None) => Rc::clone(fonts),
+        (2, Some(folder)) => Rc::clone(own.get_or_insert_with(|| {
+            let names = FontNames { serif: OWN_FAMILY.into(), ..FontNames::default() };
+            Rc::new(FontSet::new(DeviceFonts::system().with_own(folder), names))
+        })),
         _ => Rc::new(Recast::new(Rc::clone(fonts), Family::Serif, Family::Sans)),
     }
 }
@@ -663,26 +929,6 @@ fn paper(theme: &Theme) -> Color {
     Color(r, g, b)
 }
 
-/// Put a drawn page (three bytes a point) on the canvas in the colours of
-/// a theme.
-fn draw_printed(
-    canvas: &mut Canvas<'_>,
-    rgb: &[u8],
-    (x, y): (i32, i32),
-    (width, height): (u32, u32),
-    theme: &Theme,
-) {
-    if rgb.len() != width as usize * height as usize * 3 {
-        return canvas.fill_rect(x, y, width, height, paper(theme));
-    }
-    let themed = |point: &[u8; 3]| {
-        let [r, g, b] = theme.printed(*point);
-        Color(r, g, b).to_pixel()
-    };
-    let pixels: Vec<u32> = rgb.as_chunks::<3>().0.iter().map(themed).collect();
-    canvas.blit(&pixels, width, x, y);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -702,6 +948,9 @@ mod tests {
         );
         for part in ["One", "Two"] {
             text.push_str(&format!("<section><title><p>Part {part}</p></title>"));
+            if part == "One" {
+                text.push_str("<p>It opens with a note<a l:href=\"#n1\" type=\"note\">1</a> to read.</p>");
+            }
             for paragraph in 0..60 {
                 text.push_str(&format!(
                     "<p>Paragraph {paragraph} of part {part} has a remarkable word in it, and goes on for \
@@ -718,7 +967,7 @@ mod tests {
     }
 
     fn view() -> View {
-        View::parse("360 640 1 0 18 0 1 0 0 0 0 0").unwrap()
+        View::parse("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0").unwrap()
     }
 
     fn fields(record: &str) -> Vec<String> {
@@ -730,11 +979,12 @@ mod tests {
         let folder = book("read");
         let notes = folder.join("marks.tsv");
         let mut reading =
-            Reading::open(&folder.join("book.fb2"), "book.fb2", Some(&notes), view(), None, "").unwrap();
+            Reading::open(&folder.join("book.fb2"), "book.fb2", Some(&notes), view(), None, "", false)
+                .unwrap();
         assert!(reading.is_usable());
         // What the app shows around the page.
         let state = fields(&reading.state());
-        assert_eq!(state.len(), 12, "{state:?}");
+        assert_eq!(state.len(), 14, "{state:?}");
         assert!(state[0].ends_with("1 / ") || state[0].contains("1 / "), "{:?}", state[0]);
         assert_eq!(
             (state[2].as_str(), state[7].as_str(), state[8].as_str()),
@@ -808,7 +1058,7 @@ mod tests {
         // They are kept: the book opened again has them, at the place given.
         let place = Locator { chapter: 1, position: Position::default() };
         let mut again =
-            Reading::open(&folder.join("book.fb2"), "book.fb2", Some(&notes), view(), Some(place), "")
+            Reading::open(&folder.join("book.fb2"), "book.fb2", Some(&notes), view(), Some(place), "", false)
                 .unwrap();
         assert_eq!(fields(&again.state())[2], "Part Two");
         assert_eq!(again.list(which::HIGHLIGHTS).split(RECORD).count(), 1);
@@ -816,7 +1066,7 @@ mod tests {
         assert_eq!(again.list(which::HIGHLIGHTS), "");
 
         // Another look: the same place, another theme and size.
-        again.set_view(View::parse("720 400 2 2 22 2 2 1 0 0 0 0").unwrap());
+        again.set_view(View::parse("720 400 2 2 22 2 2 1 0 0 0 0 1 0 0").unwrap());
         let state = fields(&again.state());
         assert_eq!(state[2], "Part Two");
         assert_eq!(
@@ -828,25 +1078,82 @@ mod tests {
 
         // The first page, small, for the list of books.
         let mut small = vec![0u32; 120 * 180];
-        assert!(cover(&folder.join("book.fb2"), "book.fb2", &mut small, 120, 180));
+        let told = cover(&folder.join("book.fb2"), "book.fb2", &mut small, 120, 180);
+        assert_eq!(told.as_deref(), Some("A Small Book\u{1f}Ann Author"));
         assert_eq!(small[0], Theme::LIGHT.background.to_pixel());
+    }
+
+    #[test]
+    fn a_note_is_read_where_its_number_stands() {
+        let folder = book("note");
+        let mut reading =
+            Reading::open(&folder.join("book.fb2"), "book.fb2", None, view(), None, "", false).unwrap();
+        // Somewhere on the first page is the number of the note.
+        let points =
+            (60..200).step_by(4).flat_map(|y| (0..360).step_by(3).map(move |x| (x as f32, y as f32)));
+        let mut points = points.skip_while(|&(x, y)| reading.act(ask::TAP, x, y, 0) != Outcome::Note);
+        assert!(points.next().is_some(), "no note was found by tapping");
+        let size: Vec<u32> =
+            reading.text(which::NOTE_SIZE, 0).split(' ').map(|n| n.parse().unwrap()).collect();
+        assert!(size[0] <= 360 - 44 && size[1] > 10, "{size:?}");
+        let mut paper = vec![0u32; (size[0] * size[1]) as usize];
+        assert!(reading.paint_note(&mut paper, size[0], size[1]));
+        assert_eq!(paper[0], Theme::LIGHT.background.to_pixel());
+        assert_eq!(fields(&reading.state())[2], "Part One", "the reader has not left the page");
+        // From the note, on to its place in the book; and back.
+        assert_eq!(reading.act(ask::TO_NOTE, 0.0, 0.0, 0), Outcome::Changed);
+        assert_eq!(fields(&reading.state())[2], "Notes");
+        assert_eq!(reading.text(which::NOTE_SIZE, 0), "", "the note is put away");
+        assert_eq!(reading.act(ask::BACK, 0.0, 0.0, 0), Outcome::Changed);
+    }
+
+    #[test]
+    fn the_text_is_set_as_the_reader_wants_at_the_same_place() {
+        let folder = book("set");
+        let place = Locator { chapter: 1, position: Position { block: 20, ..Position::default() } };
+        let mut reading =
+            Reading::open(&folder.join("book.fb2"), "book.fb2", None, view(), Some(place), "", false)
+                .unwrap();
+        let before = fields(&reading.state());
+        assert!(
+            before[12].parse::<usize>().unwrap() >= 1,
+            "pages of the part still to read: {:?}",
+            before[12]
+        );
+        // Ragged, unhyphenated, in the reader's own font (there is none: the device's stands in).
+        reading.set_view(View::parse("360 640 1 3 18 0 1 2 0 0 0 0 1 0 0").unwrap());
+        let after = fields(&reading.state());
+        assert_eq!((after[2].as_str(), after[4].as_str()), ("Part Two", before[4].as_str()));
+        assert_eq!(reading.act(ask::NEW_FONT, 0.0, 0.0, 0), Outcome::Changed);
+        let mut pixels = vec![0u32; 360 * 640];
+        assert!(reading.paint(&mut pixels, 360, 640));
+        assert_eq!(pixels[0], 0, "the black theme");
+        // A selection says where it begins and ends on the screen, for its handles.
+        assert_eq!(after[13], "");
+        assert!(reading.find("remarkable", true));
+        let ends: Vec<f32> = fields(&reading.state())[13].split(' ').map(|n| n.parse().unwrap()).collect();
+        assert!(ends.len() == 4 && ends[0] >= 0.0 && ends[2] > ends[0] && ends[3] >= ends[1], "{ends:?}");
+        // It can be drawn out again from its other end.
+        assert_eq!(reading.act(ask::SELECT_FROM, ends[2] - 1.0, ends[3] - 2.0, 0), Outcome::Nothing);
+        assert_eq!(reading.act(ask::SELECT_TO, 2.0, ends[3] - 2.0, 0), Outcome::Changed);
+        assert!(reading.text(which::SELECTED, 0).ends_with("remarkable"));
     }
 
     #[test]
     fn what_is_no_book_is_refused_in_words() {
         let folder = book("refused");
         std::fs::write(folder.join("empty.epub"), b"not a book").unwrap();
-        let refused =
-            Reading::open(&folder.join("empty.epub"), "empty.epub", None, view(), None, "").unwrap_err();
+        let refused = Reading::open(&folder.join("empty.epub"), "empty.epub", None, view(), None, "", false)
+            .unwrap_err();
         assert_eq!(refused.kind, 0);
         assert!(refused.words.contains("damaged"), "{}", refused.words);
         let missing =
-            Reading::open(&folder.join("none.pdf"), "none.pdf", None, view(), None, "").unwrap_err();
+            Reading::open(&folder.join("none.pdf"), "none.pdf", None, view(), None, "", false).unwrap_err();
         assert!(missing.words.contains("no such file"), "{}", missing.words);
         let mut pixels = vec![0u32; 4];
-        assert!(!cover(&folder.join("empty.epub"), "empty.epub", &mut pixels, 2, 2));
+        assert_eq!(cover(&folder.join("empty.epub"), "empty.epub", &mut pixels, 2, 2), None);
         // The texts of the interface are whole, one for each number the app has.
-        assert_eq!(texts().split(RECORD).count(), 39);
+        assert_eq!(texts().split(RECORD).count(), 65);
         assert!(texts().starts_with("Open a book") && texts().contains("No bookmarks yet.\u{1e}"));
         assert_eq!((ago(30), ago(3 * 86_400)), ("just now".to_owned(), "3 days ago".to_owned()));
         assert_eq!(Outcome::Mark(7).code(), 4 | (7 << 8));

@@ -15,8 +15,11 @@ final class T {
             BACK = 24, GO_TO_PAGE = 25, BOOKMARK_THIS_PAGE = 26, REMOVE_BOOKMARK = 27, COPY = 28,
             HIGHLIGHT = 29, WRITE_NOTE = 30, EDIT_NOTE = 31, REMOVE_HIGHLIGHT = 32, SEARCH_FOR_THIS = 33,
             EXPORT_NOTES = 34, NOTHING_TO_EXPORT = 35, WRONG_PASSWORD = 36, MISSING = 37,
-            REMOVE_FROM_LIST = 38;
-    private static final int COUNT = 39;
+            REMOVE_FROM_LIST = 38, BLACK = 39, AUTO = 40, FONT_OWN = 41, ALIGNMENT = 42, JUSTIFIED = 43,
+            LEFT = 44, HYPHENATION = 45, ON = 46, OFF = 47, TAPS = 48, ROTATION = 49, LOCKED = 50, FIT = 51,
+            FIT_PAGE = 52, FIT_WIDTH = 53, WHOLE = 54, TRIMMED = 55, SHOW_AS = 56, PAGES = 57, TEXT = 58,
+            ADD_A_FOLDER = 59, SORT_BY_NAME = 60, SHARE = 61, BRIGHTNESS = 62, OTHER_APPS = 63, BOOKS = 64;
+    private static final int COUNT = 65;
 
     private static String[] texts;
 
@@ -28,7 +31,8 @@ final class T {
             return;
         }
         String locale = context.getResources().getConfiguration().getLocales().get(0).toLanguageTag();
-        String[] given = Core.text(Core.init(Core.bytes(locale))).split(Core.RECORD, -1);
+        String fonts = Shelf.fonts(context).getPath();
+        String[] given = Core.text(Core.init(Core.bytes(locale), Core.bytes(fonts))).split(Core.RECORD, -1);
         String[] all = new String[COUNT];
         for (int i = 0; i < COUNT; i++) {
             all[i] = i < given.length ? given[i] : "";

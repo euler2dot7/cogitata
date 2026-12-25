@@ -1,10 +1,20 @@
 //! How the page looks on this screen: its size, and the reader's choices.
 
 use cogitata_engine::{PageMode, ViewSettings};
-use cogitata_render::Theme;
+use cogitata_render::{Color, Theme};
+
+/// Black as an unlit screen: a screen that lights each point by itself
+/// uses no power for it, and a dark room stays dark.
+const BLACK: Theme = Theme {
+    background: Color(0x00, 0x00, 0x00),
+    text: Color(0xB4, 0xB1, 0xAB),
+    muted: Color(0x6E, 0x6C, 0x68),
+    selection: Color(0x26, 0x3A, 0x55),
+    ..Theme::DARK
+};
 
 /// The themes, in the order the app numbers them.
-pub const THEMES: [Theme; 3] = [Theme::LIGHT, Theme::SEPIA, Theme::DARK];
+pub const THEMES: [Theme; 4] = [Theme::LIGHT, Theme::SEPIA, Theme::DARK, BLACK];
 /// Line heights to choose from, as multiples of the text size.
 const SPACINGS: [f32; 3] = [1.4, 1.5, 1.6];
 /// Space at the sides of the text, in density-independent pixels: on a
@@ -21,7 +31,7 @@ const TWO_PAGES_FROM: f32 = 520.0;
 pub const TEXT_SIZES: (f32, f32) = (10.0, 40.0);
 
 /// The size of the view and the look the reader chose, as the app sends
-/// them: twelve numbers in one line.
+/// them: fifteen numbers in one line.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct View {
     /// In pixels.
@@ -34,19 +44,25 @@ pub struct View {
     pub text_size: f32,
     pub spacing: usize,
     pub margins: usize,
-    /// 0: with serifs; 1: without.
+    /// 0: with serifs; 1: without; 2: the reader's own font files.
     pub typeface: usize,
     /// What the screen keeps for itself at the left, top, right and
     /// bottom (a camera's cut-out, rounded corners), in pixels.
     pub insets: [f32; 4],
+    /// The right edge of the text is left uneven, not made straight.
+    pub ragged: bool,
+    /// Words are broken at the ends of lines.
+    pub hyphens: bool,
+    /// Pages that are pictures are shown without their empty margins.
+    pub trim: bool,
 }
 
 impl View {
     /// "width height density theme size spacing margins typeface left top
-    /// right bottom". `None` for anything else.
+    /// right bottom ragged hyphens trim". `None` for anything else.
     pub fn parse(line: &str) -> Option<Self> {
         let numbers: Vec<f32> = line.split_whitespace().map(str::parse).collect::<Result<_, _>>().ok()?;
-        let &[width, height, density, theme, size, spacing, margins, typeface, left, top, right, bottom] =
+        let &[width, height, density, theme, size, spacing, margins, typeface, left, top, right, bottom, ragged, hyphens, trim] =
             &numbers[..]
         else {
             return None;
@@ -64,8 +80,11 @@ impl View {
             text_size: if size.is_finite() { size.clamp(TEXT_SIZES.0, TEXT_SIZES.1) } else { 18.0 },
             spacing: (spacing.max(0.0) as usize).min(SPACINGS.len() - 1),
             margins: (margins.max(0.0) as usize).min(MARGINS.len() - 1),
-            typeface: usize::from(typeface >= 1.0),
+            typeface: (typeface.max(0.0) as usize).min(2),
             insets: [inset(left), inset(top), inset(right), inset(bottom)],
+            ragged: ragged >= 1.0,
+            hyphens: hyphens >= 1.0,
+            trim: trim >= 1.0,
         })
     }
 
@@ -119,7 +138,7 @@ mod tests {
 
     #[test]
     fn a_view_is_twelve_numbers_and_nothing_else() {
-        let view = View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48").unwrap();
+        let view = View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48 0 1 0").unwrap();
         assert_eq!((view.width, view.height, view.theme, view.typeface), (1080, 2400, 2, 1));
         let settings = view.settings(false);
         assert_eq!((settings.font_px, settings.line_height), (47.25, 1.5));
@@ -131,16 +150,18 @@ mod tests {
         assert_eq!(view.page_area(), (0.0, 96.0, 1080.0, 2400.0 - 96.0 - 34.0 * 2.625 - 48.0));
         // Pictures of pages: two on a tablet on its side, else one.
         let pages = |line: &str| View::parse(line).unwrap().settings(true).pages;
-        assert_eq!(pages("2560 1600 2 0 18 0 0 0 0 0 0 0"), PageMode::Two);
-        assert_eq!(pages("1600 2560 2 0 18 0 0 0 0 0 0 0"), PageMode::One);
-        assert_eq!(pages("2400 1080 2.625 0 18 0 0 0 0 0 0 0"), PageMode::One, "a phone on its side");
+        assert_eq!(pages("2560 1600 2 0 18 0 0 0 0 0 0 0 0 1 0"), PageMode::Two);
+        assert_eq!(pages("1600 2560 2 0 18 0 0 0 0 0 0 0 0 1 0"), PageMode::One);
+        assert_eq!(pages("2400 1080 2.625 0 18 0 0 0 0 0 0 0 0 1 0"), PageMode::One, "a phone on its side");
         assert_eq!(view.settings(false).pages, PageMode::Auto);
-        for bad in ["", "1080 2400", "a b c d e f g h i j k l", "0 0 1 0 18 0 0 0 0 0 0 0"] {
+        for bad in ["", "1080 2400", "a b c d e f g h i j k l m n o", "0 0 1 0 18 0 0 0 0 0 0 0 0 1 0"] {
             assert_eq!(View::parse(bad), None, "{bad}");
         }
         // What is out of range is brought into it, not refused.
-        let odd = View::parse("100 100 99 9 900 9 9 9 -5 NaN 0 0").unwrap();
-        assert_eq!((odd.theme, odd.text_size, odd.spacing, odd.margins, odd.density), (2, 40.0, 2, 2, 8.0));
+        let odd = View::parse("100 100 99 9 900 9 9 9 -5 NaN 0 0 7 0 1").unwrap();
+        assert_eq!((odd.theme, odd.text_size, odd.spacing, odd.margins, odd.density), (3, 40.0, 2, 2, 8.0));
+        assert_eq!((odd.typeface, odd.ragged, odd.hyphens, odd.trim), (2, true, false, true));
+        assert_eq!(THEMES[3].background, Color(0, 0, 0));
         assert_eq!(odd.insets, [0.0; 4]);
     }
 }

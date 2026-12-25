@@ -5,12 +5,17 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.util.LruCache;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -18,37 +23,89 @@ import android.widget.ListView;
 import android.widget.PopupMenu;
 import android.widget.TextView;
 
+import java.io.File;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
- * The first screen: the books read, the last one first, and the way to
- * open another. Nothing of a book is read here but its small picture.
+ * The first screen: the reader's books, and the ways to more of them -
+ * one file, or a whole folder. The book that was being read when the
+ * app was left is opened again at once.
+ *
+ * Nothing of a book is read here but its small picture, and that on the
+ * worker, a book at a time, for the rows in view.
  */
 public final class LibraryActivity extends Activity {
-    private static final int CHOOSE = 1;
+    private static final int CHOOSE = 1, FOLDER = 2;
+    /** A line to look for books by is offered from this many books on. */
+    private static final int MANY = 8;
 
     private Shelf shelf;
+    private Desk desk;
     private Ui.Palette p;
+    /** All the books, and those of them that are listed now. */
+    private List<Shelf.Book> all = new ArrayList<>();
     private List<Shelf.Book> books = new ArrayList<>();
     private ListView list;
     private TextView empty;
-    private int above, below;
+    private EditText wanted;
+    private ImageView sort;
+    private final LruCache<String, Bitmap> pictures = new LruCache<>(48);
+    /** The books whose picture was asked for, so that it is asked for once. */
+    private final Set<String> asked = new HashSet<>();
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         T.load(this);
         shelf = new Shelf(this);
+        desk = new Desk(this);
         p = Ui.Palette.of(this);
 
         FrameLayout root = new FrameLayout(this);
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
-        TextView head = Ui.line(this, T.of(T.RECENTLY_READ), 22f, p.ink);
-        Ui.bold(head);
-        head.setPadding(Ui.dp(this, 20), Ui.dp(this, 22), Ui.dp(this, 20), Ui.dp(this, 10));
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(Ui.dp(this, 20), Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 2));
+        TextView title = Ui.line(this, T.of(T.BOOKS), 22f, p.ink);
+        Ui.bold(title);
+        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        sort = Ui.icon(this, R.drawable.ic_sort, p.ink, T.of(T.SORT_BY_NAME), v -> {
+            shelf.byName(!shelf.byName());
+            fill();
+        });
+        head.addView(sort);
+        head.addView(Ui.icon(this, R.drawable.ic_folder_add, p.ink, T.of(T.ADD_A_FOLDER), v -> folder()));
         column.addView(head);
+
+        wanted = new EditText(this);
+        wanted.setHint(T.of(T.SEARCH));
+        wanted.setHintTextColor(p.muted);
+        wanted.setTextColor(p.ink);
+        wanted.setSingleLine(true);
+        wanted.setTextSize(15f);
+        wanted.setBackground(Ui.box(Ui.mix(p.paper, p.ink, 0.06f), Ui.dp(this, 10)));
+        wanted.setPadding(Ui.dp(this, 14), Ui.dp(this, 9), Ui.dp(this, 14), Ui.dp(this, 9));
+        wanted.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence text, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable text) {
+                show();
+            }
+        });
+        LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        line.setMargins(Ui.dp(this, 20), Ui.dp(this, 6), Ui.dp(this, 20), Ui.dp(this, 6));
+        column.addView(wanted, line);
 
         list = new ListView(this);
         list.setDivider(null);
@@ -98,6 +155,14 @@ public final class LibraryActivity extends Activity {
         corner.bottomMargin = Ui.dp(this, 24);
         root.addView(open, corner);
         setContentView(root);
+
+        // Started from its icon while a book was being read: on with that book.
+        Shelf.Book reading = saved == null && Intent.ACTION_MAIN.equals(getIntent().getAction())
+                ? shelf.byId(shelf.reading()) : null;
+        if (reading != null) {
+            read(reading);
+        }
+        look();
     }
 
     @Override
@@ -106,10 +171,56 @@ public final class LibraryActivity extends Activity {
         fill();
     }
 
+    @Override
+    protected void onPause() {
+        super.onPause();
+        titles();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        desk.quit();
+    }
+
+    /** Look through the reader's folders for books not listed yet, away from the screen's thread. */
+    private void look() {
+        new Thread(() -> {
+            if (shelf.scan()) {
+                runOnUiThread(this::fill);
+            }
+        }, "cogitata-folders").start();
+    }
+
+    /** Read the books from the shelf and list them. */
     private void fill() {
-        books = shelf.books();
+        all = shelf.books();
+        boolean byName = shelf.byName();
+        all.sort((a, b) -> {
+            // The last read first; among those never opened, and when asked, by what they are called.
+            if (!byName && a.opened != b.opened) {
+                return Long.compare(b.opened, a.opened);
+            }
+            return a.shown().compareToIgnoreCase(b.shown());
+        });
+        sort.setColorFilter(byName ? p.link : p.ink);
+        wanted.setVisibility(all.size() >= MANY ? View.VISIBLE : View.GONE);
+        show();
+    }
+
+    /** List the books that have the words the reader typed in what they are called. */
+    private void show() {
+        String words = wanted.getVisibility() == View.VISIBLE
+                ? wanted.getText().toString().trim().toLowerCase(Locale.ROOT) : "";
+        books = new ArrayList<>();
+        for (Shelf.Book book : all) {
+            String called = (book.title + " " + book.author + " " + book.name).toLowerCase(Locale.ROOT);
+            if (words.isEmpty() || called.contains(words)) {
+                books.add(book);
+            }
+        }
         adapter.notifyDataSetChanged();
-        empty.setVisibility(books.isEmpty() ? View.VISIBLE : View.GONE);
+        empty.setVisibility(all.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
     private void read(Shelf.Book book) {
@@ -127,11 +238,78 @@ public final class LibraryActivity extends Activity {
         }
     }
 
+    /** Let the reader choose a folder: all the books in it are listed, now and when more come into it. */
+    private void folder() {
+        Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(choose, FOLDER);
+        } catch (Exception e) {
+            // No chooser of folders on this device.
+        }
+    }
+
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
-        if (request == CHOOSE && result == RESULT_OK && data != null && data.getData() != null) {
+        if (result != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        if (request == CHOOSE) {
             startActivity(new Intent(Intent.ACTION_VIEW, data.getData(), this, ReaderActivity.class)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+        } else if (request == FOLDER) {
+            try {
+                getContentResolver().takePersistableUriPermission(data.getData(),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception e) {
+                // Without it the folder is ours until the app ends: its books are listed all the same.
+            }
+            shelf.addFolder(data.getData());
+            look();
+        }
+    }
+
+    /**
+     * The small picture of a book: from memory, from its file, or asked
+     * of the worker, which also says what a book never opened is called.
+     */
+    private Bitmap picture(Shelf.Book book) {
+        Bitmap known = pictures.get(book.id);
+        if (known != null) {
+            return known;
+        }
+        File file = shelf.cover(book);
+        Bitmap kept = file.exists() ? BitmapFactory.decodeFile(file.getPath()) : null;
+        if (kept != null) {
+            pictures.put(book.id, kept);
+            return kept;
+        }
+        if (asked.add(book.id)) {
+            int width = Ui.dp(this, 96);
+            desk.portrait(book, file, width, width * 3 / 2, told -> {
+                String[] names = told.split(Core.FIELD, -1);
+                if (names.length == 2 && book.title.isEmpty()) {
+                    book.title = names[0];
+                    book.author = names[1];
+                    renamed = true;
+                }
+                adapter.notifyDataSetChanged();
+            });
+        }
+        return null;
+    }
+
+    private boolean renamed;
+
+    /** Keep what was found out about books never opened: once, not a book at a time. */
+    private void titles() {
+        if (renamed) {
+            renamed = false;
+            for (Shelf.Book book : all) {
+                if (!book.title.isEmpty()) {
+                    shelf.keep(book);
+                }
+            }
         }
     }
 
@@ -159,17 +337,16 @@ public final class LibraryActivity extends Activity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(Ui.dp(c, 20), Ui.dp(c, 10), Ui.dp(c, 20), Ui.dp(c, 10));
 
-            // The first page of the book, small; a sheet of paper until it is made.
+            // The cover of the book, or its first page, small; a sheet of paper until it is made.
             ImageView cover = new ImageView(c);
             cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            android.graphics.drawable.GradientDrawable sheet = Ui.box(Ui.mix(p.paper, p.ink, 0.07f), Ui.dp(c, 3));
-            cover.setBackground(sheet);
+            cover.setBackground(Ui.box(Ui.mix(p.paper, p.ink, 0.07f), Ui.dp(c, 3)));
             cover.setClipToOutline(true);
             // A fine line around it: a page of the paper's own colour would not be seen.
-            android.graphics.drawable.GradientDrawable edge = Ui.box(0, Ui.dp(c, 3));
+            GradientDrawable edge = Ui.box(0, Ui.dp(c, 3));
             edge.setStroke(Math.max(1, Ui.dp(c, 1) / 2), Ui.mix(p.paper, p.ink, 0.22f));
             cover.setForeground(edge);
-            Bitmap picture = BitmapFactory.decodeFile(shelf.cover(book).getPath());
+            Bitmap picture = picture(book);
             if (picture != null) {
                 cover.setImageBitmap(picture);
             } else {
@@ -183,7 +360,7 @@ public final class LibraryActivity extends Activity {
             LinearLayout words = new LinearLayout(c);
             words.setOrientation(LinearLayout.VERTICAL);
             words.setPadding(Ui.dp(c, 16), 0, 0, 0);
-            TextView title = Ui.text(c, book.title.isEmpty() ? book.name : book.title, 16f, p.ink);
+            TextView title = Ui.text(c, book.shown(), 16f, p.ink);
             title.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.END);
@@ -191,23 +368,28 @@ public final class LibraryActivity extends Activity {
             if (!book.author.isEmpty()) {
                 words.addView(Ui.line(c, book.author, 13.5f, p.muted));
             }
-            long ago = Math.max(0, (System.currentTimeMillis() - book.opened) / 1000);
-            String facts = book.format() + "  \u00b7  " + Math.round(book.share * 100) + "%  \u00b7  "
-                    + Core.text(Core.ago(ago));
+            String facts = book.format();
+            if (book.opened > 0) {
+                long ago = Math.max(0, (System.currentTimeMillis() - book.opened) / 1000);
+                facts += "  \u00b7  " + Math.round(book.share * 100) + "%  \u00b7  " + Core.text(Core.ago(ago));
+            }
             TextView meta = Ui.line(c, facts, 12.5f, p.muted);
             meta.setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 6));
             words.addView(meta);
-            // How far the book is read, as a line.
-            FrameLayout track = new FrameLayout(c);
-            track.setBackground(Ui.box(Ui.mix(p.paper, p.ink, 0.1f), Ui.dp(c, 2)));
-            View done = new View(c);
-            done.setBackground(Ui.box(p.link, Ui.dp(c, 2)));
-            track.addView(done, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
-            track.post(() -> {
-                done.getLayoutParams().width = Math.round(track.getWidth() * Math.max(0f, Math.min(1f, book.share)));
-                done.requestLayout();
-            });
-            words.addView(track, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 3)));
+            if (book.opened > 0) {
+                // How far the book is read, as a line.
+                FrameLayout track = new FrameLayout(c);
+                track.setBackground(Ui.box(Ui.mix(p.paper, p.ink, 0.1f), Ui.dp(c, 2)));
+                View done = new View(c);
+                done.setBackground(Ui.box(p.link, Ui.dp(c, 2)));
+                track.addView(done, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+                track.post(() -> {
+                    float share = Math.max(0f, Math.min(1f, book.share));
+                    done.getLayoutParams().width = Math.round(track.getWidth() * share);
+                    done.requestLayout();
+                });
+                words.addView(track, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 3)));
+            }
             row.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             return row;
         }

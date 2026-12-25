@@ -274,6 +274,25 @@ places_so_far = «{query}»: {count} risultato finora… | «{query}»: {count} 
 
 # --- Pannello laterale
 remove_from_list = Rimuovi dall'elenco
+theme_black = Nero
+font_own = Personale
+look_alignment = Allineamento
+align_justified = Giustificato
+align_left = A sinistra
+look_hyphenation = Sillabazione
+switch_on = Sì
+switch_off = No
+look_taps = Tocchi
+look_rotation = Rotazione
+rotation_locked = Bloccata
+look_show_as = Mostra come
+show_text = Testo
+look_brightness = Luminosità
+add_a_folder = Aggiungi una cartella
+sort_by_name = Ordina per nome
+share = Condividi
+other_apps = Altre app
+books = Libri
 no_bookmarks = Ancora nessun segnalibro.\nPremere B per aggiungerne uno alla pagina che si sta leggendo.
 no_highlights = Ancora nessuna evidenziazione.\nTrascinare sul testo per selezionarlo, poi premere H per evidenziarlo o M per aggiungere una nota.
 looking = Ricerca in corso…

@@ -193,15 +193,18 @@ fn place(words: &str) -> Option<Locator> {
 // ----- What Java calls ------------------------------------------------------
 
 /// Speak the language of the device, and give the texts of the interface.
+/// `fonts`: the folder where the reader's own font files are kept.
 #[no_mangle]
 pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_init(
     env: Env,
     _class: Object,
     locale: Object,
+    fonts: Object,
 ) -> Object {
-    let locale = text(env, locale);
+    let (locale, fonts) = (text(env, locale), text(env, fonts));
     let texts = catch_unwind(|| {
         cogitata_locale::speak(Language::named(&locale).unwrap_or(&Language::all()[0]));
+        reading::keep_fonts_in(Path::new(&fonts));
         reading::texts()
     });
     array(env, texts.unwrap_or_default().as_bytes())
@@ -228,13 +231,14 @@ pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_open(
     view: Object,
     at: Object,
     password: Object,
+    as_text: u8,
 ) -> i64 {
     let (path, name, notes) = (text(env, path), text(env, name), text(env, notes));
     let (view, at, password) = (text(env, view), text(env, at), text(env, password));
     let opened = catch_unwind(|| {
         let view = View::parse(&view).ok_or_else(|| reading::Refusal { kind: 0, words: String::new() })?;
         let notes = (!notes.is_empty()).then(|| Path::new(&notes));
-        Reading::open(Path::new(&path), &name, notes, view, place(&at), &password)
+        Reading::open(Path::new(&path), &name, notes, view, place(&at), &password, as_text != 0)
     });
     let refused = match opened {
         Ok(Ok(reading)) => return Box::into_raw(Box::new(reading)) as i64,
@@ -389,7 +393,23 @@ pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_find(
     with_book(number, -1, |reading| i32::from(reading.find(&words, forward != 0)))
 }
 
-/// Paint the first page of a book small, to know it by in a list.
+/// Paint the note that a tap called up, on a bitmap of its size.
+#[no_mangle]
+pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_paintNote(
+    env: Env,
+    _class: Object,
+    number: i64,
+    bitmap: Object,
+) -> i32 {
+    with_book(number, -1, |reading| {
+        // SAFETY: Java gave `env` and `bitmap` to this call.
+        i32::from(unsafe { with_pixels(env, bitmap, |pixels, w, h| reading.paint_note(pixels, w, h)) })
+    })
+}
+
+/// Paint a small picture of a book, to know it by in a list: its cover
+/// or its first page. What it is called and by whom comes back; null if
+/// it is no book that can be read.
 #[no_mangle]
 pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_cover(
     env: Env,
@@ -397,13 +417,20 @@ pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_cover(
     path: Object,
     name: Object,
     bitmap: Object,
-) -> i32 {
+) -> Object {
     let (path, name) = (text(env, path), text(env, name));
+    let mut told = None;
     let painted = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: Java gave `env` and `bitmap` to this call.
         unsafe {
-            with_pixels(env, bitmap, |pixels, w, h| reading::cover(Path::new(&path), &name, pixels, w, h))
+            with_pixels(env, bitmap, |pixels, w, h| {
+                told = reading::cover(Path::new(&path), &name, pixels, w, h);
+                told.is_some()
+            })
         }
     }));
-    i32::from(painted.unwrap_or(false))
+    match (painted, told) {
+        (Ok(true), Some(told)) => array(env, told.as_bytes()),
+        _ => std::ptr::null_mut(),
+    }
 }

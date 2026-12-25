@@ -17,14 +17,18 @@ final class Core {
 
     private Core() {}
 
-    /** Speak the language of a locale ("ru-RU"); the texts of the interface come back. */
-    static native byte[] init(byte[] locale);
+    /**
+     * Speak the language of a locale ("ru-RU"); the texts of the interface come back.
+     * `fonts`: the folder where the reader's own font files are kept.
+     */
+    static native byte[] init(byte[] locale, byte[] fonts);
 
     /** How long ago, in words. */
     static native byte[] ago(long seconds);
 
     /** Open a book; 0 if it cannot be read, and {@link #error} says why. */
-    static native long open(byte[] path, byte[] name, byte[] notes, byte[] view, byte[] at, byte[] password);
+    static native long open(byte[] path, byte[] name, byte[] notes, byte[] view, byte[] at, byte[] password,
+            boolean asText);
 
     /** A digit (0 cannot be read, 1 wants a password, 2 wrong password), then words. */
     static native byte[] error();
@@ -50,18 +54,21 @@ final class Core {
 
     static native int find(long book, byte[] words, boolean forward);
 
-    /** Paint the first page of a book small. */
-    static native int cover(byte[] path, byte[] name, Bitmap picture);
+    /** Paint the note that a tap called up. */
+    static native int paintNote(long book, Bitmap paper);
+
+    /** Paint a small picture of a book: its cover or first page. Its title and author come back; null if it is no book. */
+    static native byte[] cover(byte[] path, byte[] name, Bitmap picture);
 
     // What can be asked of a book (reading.rs, `ask`).
     static final int NEXT = 1, PREVIOUS = 2, TAP = 3, BACK = 4, SLIDE = 5, CONTENTS = 6, BOOKMARK = 7,
             TO_MARK = 8, REMOVE_MARK = 9, COUNT = 10, PAGE = 11, SELECT_WORD = 12, SELECT_TO = 13,
-            DESELECT = 14, HIGHLIGHT = 15, RECOLOUR = 16;
+            DESELECT = 14, HIGHLIGHT = 15, RECOLOUR = 16, TO_NOTE = 17, NEW_FONT = 18, SELECT_FROM = 19;
     // What comes of it (`Outcome`).
-    static final int NOTHING = 0, CHANGED = 1, OUTSIDE = 2, MORE = 3, MARK = 4;
+    static final int NOTHING = 0, CHANGED = 1, OUTSIDE = 2, MORE = 3, MARK = 4, NOTE = 5;
     // Lists and texts (`which`).
     static final int LIST_CONTENTS = 0, LIST_BOOKMARKS = 1, LIST_HIGHLIGHTS = 2;
-    static final int TEXT_SELECTED = 0, TEXT_ADDRESS = 1, TEXT_NOTES_FILE = 2, TEXT_NOTE = 3;
+    static final int TEXT_SELECTED = 0, TEXT_ADDRESS = 1, TEXT_NOTES_FILE = 2, TEXT_NOTE = 3, TEXT_NOTE_SIZE = 4;
 
     /** Between the fields of a record, and between records. */
     static final String FIELD = "\u001f", RECORD = "\u001e";

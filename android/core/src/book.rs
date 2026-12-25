@@ -1,6 +1,6 @@
 //! Opening a book: which format a file is, and what each format borrows.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -9,7 +9,9 @@ use cogitata_djvu::DjvuBook;
 use cogitata_epub::EpubBook;
 use cogitata_fb2::Fb2Book;
 use cogitata_fonts::{FontLocator, FontQuery, FontSource};
-use cogitata_model::{BookSource, Result};
+use cogitata_model::{
+    Align, Block, BookSource, Chapter, ChapterKind, Metadata, PageSource, Result, TocEntry,
+};
 use cogitata_pdf::{FontRequest, JpegDecoder, Native, PdfBook, PdfPages, Pixels, SubstituteFonts};
 
 use crate::fonts::DeviceFonts;
@@ -48,9 +50,11 @@ pub fn title_of(name: &str) -> String {
 }
 
 /// Open the book in a file whose name (as the reader knows it) is `name`.
-pub fn open(path: &Path, name: &str, password: &str) -> Result<Box<dyn BookSource>> {
+/// `as_text`: a PDF is read as text laid out anew, not as its pages.
+pub fn open(path: &Path, name: &str, password: &str, as_text: bool) -> Result<Box<dyn BookSource>> {
     Ok(match format_of(name) {
         Format::Djvu => Box::new(DjvuBook::open(path)?),
+        Format::Pdf if as_text => Box::new(PdfBook::open_with(path, password, false)?),
         Format::Pdf => {
             let book = PdfBook::open_with(path, password, true)?;
             Box::new(PdfPages::new(book, renderer()))
@@ -58,6 +62,83 @@ pub fn open(path: &Path, name: &str, password: &str) -> Result<Box<dyn BookSourc
         Format::Fb2 => Box::new(Fb2Book::open(path)?),
         Format::Epub => Box::new(EpubBook::open(path)?),
     })
+}
+
+/// A book whose text is set as the reader wants it: with the right edge
+/// straight, as the book asks, or `ragged`. Only the alignment changes,
+/// so places in the text mean the same either way.
+pub struct Set {
+    inner: Box<dyn BookSource>,
+    ragged: Rc<Cell<bool>>,
+}
+
+impl std::fmt::Debug for Set {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Set").field("ragged", &self.ragged.get()).finish_non_exhaustive()
+    }
+}
+
+impl Set {
+    /// `ragged` is shared with whoever changes it while the book is read.
+    pub fn new(inner: Box<dyn BookSource>, ragged: Rc<Cell<bool>>) -> Self {
+        Self { inner, ragged }
+    }
+}
+
+impl BookSource for Set {
+    fn metadata(&self) -> &Metadata {
+        self.inner.metadata()
+    }
+
+    fn toc(&self) -> &[TocEntry] {
+        self.inner.toc()
+    }
+
+    fn chapter_count(&self) -> usize {
+        self.inner.chapter_count()
+    }
+
+    fn chapter(&self, index: usize) -> Result<Chapter> {
+        let mut chapter = self.inner.chapter(index)?;
+        if self.ragged.get() {
+            for block in &mut chapter.blocks {
+                if let Block::Paragraph(paragraph) = block {
+                    if paragraph.style.align == Align::Justify {
+                        paragraph.style.align = Align::Left;
+                    }
+                }
+            }
+        }
+        Ok(chapter)
+    }
+
+    fn chapter_weight(&self, index: usize) -> u64 {
+        self.inner.chapter_weight(index)
+    }
+
+    fn resource(&self, path: &str) -> Result<Vec<u8>> {
+        self.inner.resource(path)
+    }
+
+    fn image_size(&self, path: &str) -> Option<(u32, u32)> {
+        self.inner.image_size(path)
+    }
+
+    fn image_scaled(&self, path: &str, width: u32, height: u32) -> Option<Vec<u8>> {
+        self.inner.image_scaled(path, width, height)
+    }
+
+    fn chapter_kind(&self, index: usize) -> ChapterKind {
+        self.inner.chapter_kind(index)
+    }
+
+    fn cover(&self) -> Option<Vec<u8>> {
+        self.inner.cover()
+    }
+
+    fn pages(&self) -> Option<&dyn PageSource> {
+        self.inner.pages()
+    }
 }
 
 /// Decodes photographs with the decoder the reader has for books.

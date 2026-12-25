@@ -326,6 +326,41 @@ places_so_far = “{query}”: {count} place so far… | “{query}”: {count} 
 # --- Where a list of books has a way to take one out of it (the phone's).
 remove_from_list <=30 = Remove from the list
 
+# --- The phone's own settings. Names of settings, then their choices on
+# narrow buttons side by side: one or two words each.
+# A fourth theme: pure black, for screens that light each point by itself.
+theme_black <=12 = Black
+# A choice of "Font": font files of the reader's own.
+font_own <=14 = Your own
+# How lines end at the right: all at one edge, or as the words fall.
+look_alignment <=18 = Alignment
+align_justified <=16 = Justified
+align_left <=16 = Left
+# Breaking words at the ends of lines.
+look_hyphenation <=18 = Hyphenation
+switch_on <=10 = On
+switch_off <=10 = Off
+# Which side of the screen turns the page forward when it is tapped.
+look_taps <=18 = Taps
+# Whether the picture turns when the phone is turned ("Auto"), or stays.
+look_rotation <=18 = Rotation
+rotation_locked <=12 = Locked
+# A PDF is shown as its pages ("Pages") or as text laid out anew.
+look_show_as <=18 = Show as
+show_text <=12 = Text
+look_brightness <=18 = Brightness
+# --- The phone's own commands.
+# Take a whole folder of books into the list.
+add_a_folder <=24 = Add a folder
+sort_by_name <=24 = Sort by name
+# Hand the selected words to another app.
+share <=20 = Share
+# A button beside "Share": a list of the other apps that take the selected
+# words, such as a dictionary or a translator.
+other_apps <=24 = Other apps
+# The title over the list of all the reader's books.
+books <=24 = Books
+
 # --- The side panel.
 no_bookmarks = No bookmarks yet.\nPress B to bookmark the page you are reading.
 no_highlights = No highlights yet.\nDrag over text to select it, then press H to highlight it or M to add a note.

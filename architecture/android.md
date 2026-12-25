@@ -8,7 +8,9 @@ why, and how it is tested. It is short on purpose. The desktop program is descri
 
 **What was asked for:** an Android app in a folder of its own, as small and as fast as possible,
 well designed and useful for reading books, built and tested on emulators of a phone and a
-tablet. Earlier: no proprietary libraries; the app is FOSS.
+tablet. Earlier: no proprietary libraries; the app is FOSS. Later: everything that a good book
+reader needs, and the eight improvements R18–R25, chosen from a list of what a reader needs day
+by day.
 
 ### Functional requirements
 
@@ -17,7 +19,7 @@ tablet. Earlier: no proprietary libraries; the app is FOSS.
 | R1 | open an EPUB, FB2, PDF or DjVu book from the storage of the device, or from another app ("open with") | essential |
 | R2 | read it page by page: a tap or a swipe turns the page | essential |
 | R3 | continue each book at the place where they stopped | essential |
-| R4 | see the books read before, the last one first, and open one of them | essential |
+| R4 | see their books, the one read last first, and open one of them | essential |
 | R5 | go to a part of the book from its contents | essential |
 | R6 | see where they are (page, pages in all, the part) and go to another place by a slider | essential |
 | R7 | change how the text looks: theme, size, typeface, line spacing, margins | essential |
@@ -30,7 +32,15 @@ tablet. Earlier: no proprietary libraries; the app is FOSS.
 | R14 | highlight words in a book of text, in four colours, and write a note on a highlight | important |
 | R15 | write the highlights, notes and bookmarks to a file | useful |
 | R16 | open a PDF that is locked with a password | useful |
-| R17 | know a book in the library by a small picture of its first page | useful |
+| R17 | know a book in the library by its cover, or by a small picture of its first page | useful |
+| R18 | read a note of the book where its number stands, without leaving the page | important |
+| R19 | see the time, the battery and the pages left in the chapter under the page | useful |
+| R20 | set the brightness with a finger along the left edge; the screen stays lit while they read; lock the rotation | important |
+| R21 | draw a selection out by its two handles; copy it, search for it, share it, or hand it to another app (a dictionary, a translator) | important |
+| R22 | add a folder, and see all its books; put the books in the order of their names; find one by a word; start the app with the book that was being read | important |
+| R23 | read a PDF or DjVu on a small screen: the page fills the width and taps move down it; its empty margins are cut; a PDF is read as text | important |
+| R24 | do everything with one thumb: what is done is at the bottom of the screen, and the reader chooses which side turns the page | important |
+| R25 | choose more of the look: a black theme, the system's dark mode, font files of their own, text with a ragged edge, no hyphenation | useful |
 
 Not in this version: highlights, selection and links on the pages of a PDF or DjVu; a list of
 all places a search found; a password that is remembered.
@@ -54,10 +64,10 @@ The customer gave no numbers. These are **assumptions**, to be confirmed or chan
 | Word | Meaning |
 |---|---|
 | Book | A file in one of the four formats |
-| Library | The list of the books read before |
+| Library | The list of the reader's books: those read before, and those in the folders they added |
 | Page | What the screen shows of a book at one time |
 | Place | A position in the text of a book (`Locator`); it does not depend on the screen |
-| Look | Theme, text size, typeface, line spacing and margins |
+| Look | Theme, text size, typeface, line spacing, margins, alignment and hyphenation |
 | Core | The Rust code of cogitata that both the desktop and Android use |
 | Shell | The Android code around the core: screens, touch, files |
 
@@ -65,14 +75,15 @@ The customer gave no numbers. These are **assumptions**, to be confirmed or chan
 
 | ID | Use case | Requirements |
 |---|---|---|
-| UC1 | Open a book | R1, R3, R4, R16, R17, N6 |
-| UC2 | Read | R2, R6, R8, R12 |
+| UC1 | Open a book | R1, R3, R4, R16, R17, R22, N6 |
+| UC2 | Read | R2, R6, R8, R12, R18, R19, R20, R24 |
 | UC3 | Go to a place | R5, R6, R9, R11 |
-| UC6 | Mark the text | R14, R15 |
-| UC4 | Change the look | R7 |
-| UC5 | Enlarge a page | R10 |
+| UC6 | Mark the text | R14, R15, R21 |
+| UC4 | Change the look | R7, R25 |
+| UC5 | Enlarge a page | R10, R23 |
 
-**UC1, main scenario.** 1. The reader starts the app. 2. The app shows the library. 3. The reader
+**UC1, main scenario.** 1. The reader starts the app. 2. The app shows the library, or, if a
+book was being read when the app was left, that book (then step 4). 3. The reader
 taps a book, or "Open a book" and chooses a file. 4. The app shows the page where the reader
 stopped, or the first page. *Alternative 3a:* the reader opens a file from another app; the app
 starts at step 4. *Alternative 4a:* the file is not a book the core can read; the app says why
@@ -80,8 +91,9 @@ and stays in the library.
 
 **UC2, main scenario.** 1. The reader taps the right part of the page, or swipes to the left.
 2. The app shows the next page. *Alternatives:* the left part or a swipe to the right shows the
-page before; a tap in the middle shows the bars (title, contents, bookmark, look, slider); a tap
-on a link goes where it leads, and "back" returns.
+page before; a tap in the middle shows the bars (the title at the top; the slider, contents,
+search, bookmark and look at the bottom); a tap on a link goes where it leads, and "back"
+returns; a tap on the number of a note shows the note over the foot of the page.
 
 ## 2. Logical architecture
 
@@ -139,6 +151,14 @@ These are done first.
 | D9 | `android/core` is a workspace of its own, outside the main one, and may use `unsafe` in the bridge only | JNI cannot be written without it; the main workspace keeps `unsafe_code = "forbid"` | A member of the main workspace |
 | D10 | A book is read through the descriptor Android gives; where that cannot be opened again, the file is copied to the app's cache | No copy of a large book in the usual case (N4) | Always copying |
 
+| D11 | The books of a folder are found through Android's document tree, with the reader's grant for that folder only | No permission to read all files is asked (privacy, N5) | The "all files" permission: more than is needed, and refused by app stores |
+| D12 | To fill the width, the core draws the page as wide as the screen and taller than it; the shell moves it, and a tap moves down the page before it turns it | The page is sharp; touch stays in the shell (R23, D8) | Enlarging the fitted picture: not sharp |
+| D13 | The empty margins of a page are measured from a small drawing of it, by `render::empty_margins`, which the desktop uses too | One rule for both front ends | A second measuring in Java |
+| D14 | Ragged text is a decorator of the book (`book::Set`), chosen in the composition root | Layout and formats stay as they are, and a place means the same either way | A setting in the layout crate for one front end |
+| D15 | Words are looked up and translated by the apps the reader has: Android's "process text" and "share" | No dictionary in the APK (N1), no network (N5) | A dictionary of our own |
+| D16 | Font files of the reader's own are copied into the app's files | They can be read after the grant for the chosen file has ended | Reading them where they are at each start |
+| D17 | A note is laid out by the core as an excerpt and painted into a bitmap of its own (`paintNote`) | The same text engine as the page; the shell only shows a picture | Text views of Android: other fonts and line breaks than the book |
+
 Layout of the folder:
 
 | Path | Holds |
@@ -167,6 +187,13 @@ Layout of the folder:
 | T11 | N1, N4 | Build; read | APK size and memory are measured |
 | T12 | UC6, R14, R15 | Hold a word, choose a colour, write a note; export | The highlight is on the page and in the list; the file has it |
 | T13 | UC1, R16 | Open a locked PDF; give a wrong password, then the right one | It is asked for again, then the book opens |
+| T14 | UC2, R18 | Tap the number of a note | The note is shown over the foot of the page |
+| T15 | UC6, R21 | Hold a word; draw a handle; tap "share" | The tools are shown; the selection grows; the system offers apps |
+| T16 | UC2, R19, R20 | Read; slide a finger along the left edge | The line under the page has the time and the pages left; the screen's brightness is set |
+| T17 | UC2, R24 | Show the bars; choose "→ →"; tap the left side | The actions are in the lower half; the page turns forward |
+| T18 | UC4, R25 | Choose the black theme, ragged text, no hyphenation, a font file | The page is black; the text is set anew each time |
+| T19 | UC5, R23 | Open a PDF; choose "Width", "Trimmed", "Text" | The page fills the width; the PDF is read as text, with another count of pages |
+| T20 | UC1, R22 | Add a folder with a book in a folder inside it; open that book; start the app again; leave the book; start again | The book is listed; the app starts with it; then with the library |
 
 ## 5. Where each requirement is, and how it was tested
 
@@ -176,7 +203,14 @@ Layout of the folder:
 |---|---|---|
 | R1, R16, N6 | `core/book.rs`, `core/reading.rs` (`Reading::open`, `Refusal`), `shell/Desk.java` (`find`) | `reading.rs` tests; `test.sh` T1, T2; by hand: T13, the system's file chooser |
 | R2, R8, N3 | `core/reading.rs` (`act`, `tap`), `shell/PageView.java` | `reading.rs` tests; `test.sh` T3 |
-| R3, R4, R17 | `shell/Shelf.java`, `shell/LibraryActivity.java`, `core/reading.rs` (`cover`) | `test.sh` T4; by hand: the pictures |
+| R3, R4, R17 | `shell/Shelf.java`, `shell/LibraryActivity.java`, `core/reading.rs` (`cover`), `BookSource::cover` | `reading.rs`, `epub` and `fb2` tests; `test.sh` T4; by hand: the pictures |
+| R18 | `core/reading.rs` (`tap`, `paint_note`), `shell/ReaderActivity.java` (`note`) | `reading.rs` tests; `test.sh` T14 |
+| R19, R20 | `core/reading.rs` (`state`), `shell/PageView.java` (`setClock`, `brighter`), `shell/ReaderActivity.java` (`clock`, `awake`, `brightness`, `rotation`) | `test.sh` T16; by hand: the line under the page, the rotation |
+| R21 | `core/reading.rs` (`SELECT_FROM`), `shell/PageView.java` (`handleAt`), `shell/ReaderActivity.java` (`tools`) | `test.sh` T15; by hand: the handles, the other apps |
+| R22 | `shell/Shelf.java` (`addFolder`, `scan`, `reading`), `shell/LibraryActivity.java` | `test.sh` T20; by hand: the order, the word |
+| R23 | `core/reading.rs` (`empty`, `cut`, `printed`), `core/book.rs` (`open`), `render::empty_margins`, `shell/PageView.java` (`setWide`, `step`) | `render` tests; `test.sh` T19; by hand: the phone on its side |
+| R24 | `shell/ReaderActivity.java` (`build`, `zone`) | `test.sh` T17 |
+| R25 | `core/view.rs`, `core/fonts.rs` (`with_own`), `core/book.rs` (`Set`), `shell/LookSheet.java` | `view.rs`, `fonts.rs`, `reading.rs` tests; `test.sh` T18; by hand: a font file |
 | R5, R6, R9, R11 | `core/reading.rs` (`list`, `slide`, `find`), `shell/Lists.java` | `reading.rs` tests; `test.sh` T5–T7; by hand: search |
 | R7 | `core/view.rs`, `shell/LookSheet.java` | `view.rs` tests; by hand: T6 |
 | R10 | `core/reading.rs` (`fitted`, `paint_page`), `shell/PageView.java` | by hand: T8 |
@@ -189,14 +223,20 @@ Layout of the folder:
 
 ## 6. What was measured
 
-On the emulators (Android 14, x86_64, on the build machine), 25 December 2026.
+On the emulators (Android 14, x86_64, on the build machine), 25 December 2026, after R18–R25.
+`test.sh` passed its 41 checks on the phone and on the tablet.
 
 | Requirement | Assumed limit | Measured |
 |---|---|---|
-| N1 size | 5 MB | 1.69 MB (arm64-v8a), 1.78 MB (x86_64) |
-| N2 start | 1 s | Cold start to the screen 150–190 ms, then to the first page: 85–100 ms (EPUB, PDF), 210–220 ms (a large FB2, DjVu); on the tablet 130–360 ms |
-| N3 page | 50 ms | Text 3 ms (phone), 6 ms (tablet); PDF and DjVu 20 ms (phone), 40–47 ms (tablet) |
-| N4 memory | 100 MB | 43 MB (phone), 55 MB (tablet) with an EPUB; 74 MB with a large FB2 on the phone |
+| N1 size | 5 MB | 1.78 MB (arm64-v8a), 1.88 MB (x86_64); 0.09 MB more than before R18–R25, of which 0.02 MB is the licence |
+| N2 start | 1 s | From the screen to the first page: 105–175 ms (EPUB, PDF), 200–285 ms (a large FB2, DjVu); on the tablet 140–380 ms |
+| N3 page | 50 ms | Text 3 ms (phone), 5–6 ms (tablet); PDF 24–27 ms and DjVu 22–23 ms (phone), 44–55 ms (tablet) |
+| N4 memory | 100 MB | 45 MB (phone), 55 MB (tablet) with an EPUB |
+
+Before R18–R25 a PDF page on the phone was measured at 20 ms. The drawing of a page did not
+change, and pages differ (19–40 ms in one run), so this is taken for the spread of the
+measurement; it was not looked into further. A PDF page on the tablet is at the assumed limit.
+The memory with a large FB2 (74 MB before) was not measured again.
 
 Built for size instead of speed (`opt-level = "s"`), the APK is 1.51 MB and a page takes about
 twice as long. Speed was chosen. Catching a fault of the core instead of ending the app

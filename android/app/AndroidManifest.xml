@@ -4,6 +4,15 @@
 
     <!-- No permission is asked for: books are opened through the system's
          own file chooser, or handed over by another app. -->
+
+    <!-- To offer selected words to the apps that take words (a dictionary,
+         a translator), the app has to be allowed to see which there are. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT" />
+            <data android:mimeType="text/plain" />
+        </intent>
+    </queries>
     <application
         android:allowBackup="true"
         android:extractNativeLibs="true"

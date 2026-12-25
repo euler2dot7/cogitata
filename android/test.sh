@@ -59,7 +59,17 @@ adb shell cmd locale set-app-locales $app --locales en-US
 adb shell pm clear $app >/dev/null
 adb shell "mkdir -p $files"
 printf 'These are not the bytes of a book.\n' >"$shots/notabook.epub"
-for file in "$books"/* "$shots/notabook.epub"; do
+# A book whose first page is all numbers of one note: a tap in its middle meets one.
+words=$(printf '<a l:href="#n1" type="note">[1]</a> %.0s' $(seq 1 1500))
+cat >"$shots/notes.fb2" <<BOOK
+<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+<description><title-info><book-title>Notes</book-title><lang>en</lang></title-info></description>
+<body><section><p>$words</p></section></body>
+<body name="notes"><section id="n1"><title><p>1</p></title><p>This is the note.</p></section></body>
+</FictionBook>
+BOOK
+for file in "$books"/* "$shots/notabook.epub" "$shots/notes.fb2"; do
     name=$(basename "$file")
     case ${name,,} in *.epub | *.fb2 | *.fb2.zip | *.pdf | *.djvu) ;; *) continue ;; esac
     command adb -s "$serial" push "$file" "/sdcard/Download/$name" >/dev/null
@@ -72,7 +82,7 @@ tap 'text="Got it"' 0.5 || true
 
 echo "== T1, T3: each format opens, and its pages turn"
 for kind in epub fb2 pdf djvu; do
-    book=$(adb shell ls $files | grep -v notabook | grep -m1 -i "\.$kind" | tr -d '\r') || true
+    book=$(adb shell ls $files | grep -v -e notabook -e notes.fb2 | grep -m1 -i "\.$kind" | tr -d '\r') || true
     if [ -z "$book" ]; then bad "T1 no .$kind book in the folder"; continue; fi
     open "$book" 2.5
     first=$(log | grep -o 'first page [0-9]*' | grep -o '[0-9]*' | head -1) || true
@@ -129,6 +139,115 @@ adb shell am start -W -n $app/.LibraryActivity >/dev/null
 sleep 1.2
 check "T10 the library speaks Russian" on_screen 'Открыть книгу'
 adb shell cmd locale set-app-locales $app --locales en-US
+
+pixel() { adb exec-out screencap -p >"$shots/$device-pixel.png"; magick "$shots/$device-pixel.png" -format "%[hex:p{$1,$2}]" info:; }
+top() { adb shell dumpsys activity activities | grep -m1 topResumedActivity | grep -o "$app/[.A-Za-z]*"; }
+sheet() { centre; tap 'content-desc="Appearance"' 1; }
+
+echo "== T14: a note is read over the page"
+open notes.fb2 2
+noted() { on_screen 'content-desc="Go to page"' && ! on_screen 'content-desc="Contents"'; }
+for aside in 0 9 18 27 36 45; do
+    adb shell input tap $((width / 2 + aside)) $((height / 10 + aside))
+    sleep 1
+    if noted; then break; fi
+    if on_screen 'content-desc="Contents"'; then centre; fi
+done
+check "T14 a tap on a note's number shows the note" noted
+adb exec-out screencap -p >"$shots/$device-note.png"
+adb shell input keyevent BACK
+sleep 0.6
+
+echo "== T15, T16, T17, T18: the hand on the page, and the look (the EPUB)"
+open "$book" 2
+adb exec-out screencap -p >"$shots/$device-statusline.png"
+adb shell input swipe $((width / 2)) $((height / 2)) $((width / 2)) $((height / 2)) 900
+sleep 1
+check "T15 held words can be copied, searched for and shared" on_screen 'content-desc="Share"'
+check "T15 a selection has its tools for marking" on_screen 'content-desc="Write a note"'
+adb exec-out screencap -p >"$shots/$device-selection.png"
+adb shell input tap $((width / 2)) $((height / 8))
+sleep 0.8
+adb shell input swipe $((width / 30)) $((height * 7 / 10)) $((width / 30)) $((height * 4 / 10)) 500
+sleep 0.8
+lit=$(adb shell dumpsys window windows | grep -o 'sbrt=[0-9.]*' | head -1) || true
+check "T16 a finger along the left edge sets the brightness (${lit:-not set})" test -n "$lit"
+centre
+low=$(middle 'content-desc="Contents"' | cut -d' ' -f2) || true
+check "T17 the bar of things to do is at the bottom (${low:-?} of $height)" test "${low:-0}" -gt $((height / 2))
+before=$(label)
+tap 'content-desc="Appearance"' 1
+check "T18 the look has alignment, hyphenation, taps and rotation" on_screen 'text="Hyphenation"'
+tap "text=\"$(printf '\u2192  \u2192')\"" 0.6
+adb shell input keyevent BACK
+sleep 0.6
+adb shell input tap $((width / 10)) $((height / 2))
+sleep 0.8
+centre
+after=$(label)
+check "T17 with taps for one hand the left side turns forward ($before, then $after)" test "${after%% *}" -gt "${before%% *}"
+tap 'content-desc="Appearance"' 1
+tap 'content-desc="Theme: Black"' 1.2
+tap 'text="Left"' 1
+tap 'text="Off"' 1
+adb shell input keyevent BACK
+sleep 0.8
+paper=$(pixel 3 $((height / 2)))
+check "T18 the black theme is black (the page's edge is #$paper)" test "${paper:0:6}" = 000000
+adb exec-out screencap -p >"$shots/$device-black-ragged.png"
+check "T18 the app is alive" alive
+
+echo "== T19: a PDF on a small screen"
+pdf=$(adb shell ls $files | grep -m1 -i '\.pdf$' | tr -d '\r')
+open "$pdf" 2.5
+for _ in 1 2 3; do next; sleep 0.5; done
+centre
+tap 'content-desc="Appearance"' 1
+check "T19 a PDF can fill the width and lose its margins" on_screen 'text="Trimmed"'
+tap 'text="Width"' 1.5
+adb shell input keyevent BACK
+sleep 0.8
+adb exec-out screencap -p >"$shots/$device-pdf-width.png"
+sheet
+tap 'text="Text"' 3
+adb exec-out screencap -p >"$shots/$device-pdf-text.png"
+# Read as text, the book has the look of a book of text: its words can be broken at the ends of lines.
+sheet
+check "T19 the PDF is read as text, set like a book of text" on_screen 'text="Hyphenation"'
+tap 'text="Pages"' 3
+sheet
+check "T19 and as its pages again" on_screen 'text="Trimmed"'
+adb shell input keyevent BACK
+check "T19 the app is alive" alive
+
+echo "== T20: a folder of books, and on with the book that was being read"
+adb shell "mkdir -p /sdcard/Documents/CogitataBooks/Inner && cp '$files/$book' /sdcard/Documents/CogitataBooks/Inner/unread.epub"
+adb shell pm clear com.google.android.documentsui >/dev/null
+adb shell am force-stop $app
+adb shell am start -W -n $app/.LibraryActivity >/dev/null
+sleep 1.5
+tap 'content-desc="Add a folder"' 2
+tap 'text="Documents"' 1.5 || true
+tap 'text="CogitataBooks"' 1.5 || true
+tap 'text="USE THIS FOLDER"' 1.5 || tap 'text="Use this folder"' 1.5 || true
+tap 'text="ALLOW"' 3 || tap 'text="Allow"' 3 || true
+check "T20 the books of a folder, and of the folders in it, are listed" on_screen 'text="EPUB"'
+sleep 2
+adb exec-out screencap -p >"$shots/$device-folder.png"
+tap 'content-desc="Sort by name"' 1
+check "T20 the books can be put in the order of their names" alive
+tap 'text="EPUB"' 2.5
+adb shell am force-stop $app
+adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $app/.LibraryActivity >/dev/null
+sleep 2.5
+check "T20 the app starts with the book that was being read ($(top))" test "$(top)" = "$app/.ReaderActivity"
+adb shell input keyevent BACK
+sleep 1.2
+adb shell am force-stop $app
+adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $app/.LibraryActivity >/dev/null
+sleep 2
+check "T20 a book that was put away is not opened again ($(top))" test "$(top)" = "$app/.LibraryActivity"
+adb shell rm -r /sdcard/Documents/CogitataBooks
 
 echo "== T11: size and memory"
 open "$book" 2

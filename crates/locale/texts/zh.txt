@@ -274,6 +274,25 @@ places_so_far = “{query}”：已找到 {count} 处…
 
 # --- 侧边栏
 remove_from_list = 从列表中移除
+theme_black = 纯黑
+font_own = 自定义
+look_alignment = 对齐
+align_justified = 两端对齐
+align_left = 左对齐
+look_hyphenation = 断字
+switch_on = 开
+switch_off = 关
+look_taps = 点按
+look_rotation = 旋转
+rotation_locked = 锁定
+look_show_as = 显示为
+show_text = 文字
+look_brightness = 亮度
+add_a_folder = 添加文件夹
+sort_by_name = 按名称排序
+share = 分享
+other_apps = 其他应用
+books = 书籍
 no_bookmarks = 还没有书签。\n按 B 为正在阅读的页面添加书签。
 no_highlights = 还没有高亮。\n在文字上拖动以选择，然后按 H 高亮，或按 M 写笔记。
 looking = 正在搜索…

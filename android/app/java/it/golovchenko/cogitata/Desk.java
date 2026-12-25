@@ -97,7 +97,7 @@ final class Desk {
             try {
                 uri = find(entry, lent);
                 book = Core.open(Core.bytes(path), Core.bytes(entry.name), Core.bytes(notes.getPath()),
-                        Core.bytes(view), Core.bytes(entry.place), Core.bytes(password));
+                        Core.bytes(view), Core.bytes(entry.place), Core.bytes(password), entry.asText);
                 if (book == 0) {
                     String error = Core.text(Core.error());
                     kind = error.isEmpty() ? 0 : error.charAt(0) - '0';
@@ -155,16 +155,29 @@ final class Desk {
                 }
             }
         }
-        try (InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(file);
-                OutputStream out = new FileOutputStream(copy)) {
+        // The book read last is not copied again: its copy is as long as the book and no older.
+        android.system.StructStat is = Os.fstat(file.getFileDescriptor());
+        boolean same = !lent && copy.length() == is.st_size && is.st_size > 0
+                && copy.lastModified() / 1000 >= is.st_mtime;
+        if (same) {
+            file.close();
+        } else {
+            copy(file, copy);
+        }
+        file = null;
+        path = copy.getPath();
+        return lent ? Uri.fromFile(copy).toString() : entry.uri;
+    }
+
+    /** Copy what a descriptor gives into a file of the app's own, and close the descriptor. */
+    private static void copy(ParcelFileDescriptor from, File to) throws Exception {
+        try (InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(from);
+                OutputStream out = new FileOutputStream(to)) {
             byte[] buffer = new byte[1 << 16];
             for (int read = in.read(buffer); read > 0; read = in.read(buffer)) {
                 out.write(buffer, 0, read);
             }
         }
-        file = null;
-        path = copy.getPath();
-        return lent ? Uri.fromFile(copy).toString() : entry.uri;
     }
 
     private static boolean readable(String path) {
@@ -273,18 +286,89 @@ final class Desk {
                 return;
             }
             Bitmap picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            if (Core.cover(Core.bytes(path), Core.bytes(name), picture) == 1) {
-                File part = new File(to.getPath() + ".part");
-                try (OutputStream out = new FileOutputStream(part)) {
-                    picture.compress(Bitmap.CompressFormat.WEBP, 80, out);
-                } catch (Exception e) {
-                    part.delete();
-                }
-                part.renameTo(to);
+            if (Core.cover(Core.bytes(path), Core.bytes(name), picture) != null) {
+                save(picture, to);
             }
             picture.recycle();
             if (then != null) {
                 screen.post(then);
+            }
+        });
+    }
+
+    /**
+     * Make the small picture of a book that is not on the desk (for the
+     * list of books), and say what the book is called and by whom: a
+     * record of title and author; empty if the file cannot be read.
+     */
+    void portrait(Shelf.Book entry, File to, int w, int h, Words then) {
+        work.post(() -> {
+            String told = "";
+            ParcelFileDescriptor own = null;
+            // Where the system does not let the file be read in its place, it is copied for the moment.
+            File copy = new File(context.getCacheDir(), "portrait");
+            try {
+                Uri uri = Uri.parse(entry.uri);
+                String where = uri.getPath();
+                if (!"file".equals(uri.getScheme())) {
+                    own = context.getContentResolver().openFileDescriptor(uri, "r");
+                    where = "/proc/self/fd/" + own.getFd();
+                    if (!readable(where)) {
+                        copy(own, copy);
+                        own = null;
+                        where = copy.getPath();
+                    }
+                }
+                Bitmap picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                byte[] said = Core.cover(Core.bytes(where), Core.bytes(entry.name), picture);
+                if (said != null) {
+                    save(picture, to);
+                    told = Core.text(said);
+                }
+                picture.recycle();
+            } catch (Exception e) {
+                // A book that cannot be opened now has no picture; it is still listed.
+            }
+            if (own != null) {
+                try {
+                    own.close();
+                } catch (Exception e) {
+                    // Nothing to do about a file that does not close.
+                }
+            }
+            copy.delete();
+            String words = told;
+            screen.post(() -> then.are(words));
+        });
+    }
+
+    private static void save(Bitmap picture, File to) {
+        File part = new File(to.getPath() + ".part");
+        try (OutputStream out = new FileOutputStream(part)) {
+            picture.compress(Bitmap.CompressFormat.WEBP, 80, out);
+        } catch (Exception e) {
+            part.delete();
+        }
+        part.renameTo(to);
+    }
+
+    /** The note that a tap called up, painted on paper of its own size. */
+    void notePaper(Picture then) {
+        work.post(() -> {
+            if (book == 0) {
+                return;
+            }
+            String[] size = Core.text(Core.text(book, Core.TEXT_NOTE_SIZE, 0)).split(" ");
+            try {
+                int w = Integer.parseInt(size[0]), h = Integer.parseInt(size[1]);
+                Bitmap paper = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                if (Core.paintNote(book, paper) == 1) {
+                    screen.post(() -> then.is(paper, 0));
+                } else {
+                    paper.recycle();
+                }
+            } catch (RuntimeException e) {
+                // No note to show after all.
             }
         });
     }

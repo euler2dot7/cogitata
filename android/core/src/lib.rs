@@ -18,5 +18,5 @@ mod view;
 mod wire;
 
 pub use fonts::DeviceFonts;
-pub use reading::{ago, cover, texts, Outcome, Reading, Refusal};
+pub use reading::{ago, cover, keep_fonts_in, texts, Outcome, Reading, Refusal};
 pub use view::View;

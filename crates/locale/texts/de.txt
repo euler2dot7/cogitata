@@ -274,6 +274,25 @@ places_so_far = „{query}“: bisher {count} Fundstelle… | „{query}“: bis
 
 # --- The side panel.
 remove_from_list = Aus der Liste entfernen
+theme_black = Schwarz
+font_own = Eigene
+look_alignment = Ausrichtung
+align_justified = Blocksatz
+align_left = Linksbündig
+look_hyphenation = Silbentrennung
+switch_on = Ein
+switch_off = Aus
+look_taps = Tippbereiche
+look_rotation = Drehung
+rotation_locked = Gesperrt
+look_show_as = Anzeigen als
+show_text = Text
+look_brightness = Helligkeit
+add_a_folder = Ordner hinzufügen
+sort_by_name = Nach Namen sortieren
+share = Teilen
+other_apps = Andere Apps
+books = Bücher
 no_bookmarks = Noch keine Lesezeichen.\nB drücken, um für die aktuelle Seite ein Lesezeichen zu setzen.
 no_highlights = Noch keine Markierungen.\nText mit der Maus auswählen, dann H drücken, um ihn zu markieren, oder M, um eine Notiz hinzuzufügen.
 looking = Suche läuft…

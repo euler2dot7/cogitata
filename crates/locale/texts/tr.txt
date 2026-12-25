@@ -274,6 +274,25 @@ places_so_far = “{query}”: şimdiye kadar {count} sonuç…
 
 # --- The side panel.
 remove_from_list = Listeden kaldır
+theme_black = Siyah
+font_own = Özel
+look_alignment = Hizalama
+align_justified = İki yana yaslı
+align_left = Sola yaslı
+look_hyphenation = Heceleme
+switch_on = Açık
+switch_off = Kapalı
+look_taps = Dokunma
+look_rotation = Döndürme
+rotation_locked = Kilitli
+look_show_as = Gösterim
+show_text = Metin
+look_brightness = Parlaklık
+add_a_folder = Klasör ekle
+sort_by_name = Ada göre sırala
+share = Paylaş
+other_apps = Diğer uygulamalar
+books = Kitaplar
 no_bookmarks = Henüz yer imi yok.\nOkuduğunuz sayfaya yer imi eklemek için B tuşuna basın.
 no_highlights = Henüz vurgu yok.\nMetni fareyle seçin, ardından vurgulamak için H, not eklemek için M tuşuna basın.
 looking = Aranıyor…

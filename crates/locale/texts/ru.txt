@@ -274,6 +274,25 @@ places_so_far = «{query}»: пока {count} совпадение… | «{query
 
 # --- The side panel.
 remove_from_list = Убрать из списка
+theme_black = Чёрная
+font_own = Свой
+look_alignment = Выравнивание
+align_justified = По ширине
+align_left = По левому краю
+look_hyphenation = Переносы
+switch_on = Вкл.
+switch_off = Выкл.
+look_taps = Касания
+look_rotation = Поворот экрана
+rotation_locked = Заблокирован
+look_show_as = Показывать как
+show_text = Текст
+look_brightness = Яркость
+add_a_folder = Добавить папку
+sort_by_name = Сортировать по названию
+share = Поделиться
+other_apps = Другие приложения
+books = Книги
 no_bookmarks = Закладок пока нет.\nНажмите B, чтобы добавить закладку на открытую страницу.
 no_highlights = Цитат пока нет.\nВыделите текст мышью и нажмите H, чтобы добавить его в цитаты, или M, чтобы написать к нему заметку.
 looking = Идёт поиск…

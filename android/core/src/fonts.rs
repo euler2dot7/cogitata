@@ -27,6 +27,9 @@ const SERIF: [&str; 2] = ["NotoSerif", "DroidSerif"];
 const SANS: [&str; 3] = ["Roboto", "SourceSansPro", "DroidSans"];
 const MONO: [&str; 2] = ["DroidSansMono", "CutiveMono"];
 
+/// The family name that the reader's own font files answer to.
+pub const OWN_FAMILY: &str = "own";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Serif,
@@ -50,6 +53,9 @@ struct Fallback {
 pub struct DeviceFonts {
     folder: PathBuf,
     list: PathBuf,
+    /// A folder with font files of the reader's own: "Regular", "Bold",
+    /// "Italic", "BoldItalic", as many of them as there are.
+    own: Option<PathBuf>,
     /// Read from the list when a character is first missing.
     fallbacks: OnceCell<Vec<Fallback>>,
 }
@@ -61,7 +67,27 @@ impl DeviceFonts {
     }
 
     pub fn in_folder(folder: impl Into<PathBuf>, list: impl Into<PathBuf>) -> Self {
-        Self { folder: folder.into(), list: list.into(), fallbacks: OnceCell::new() }
+        Self { folder: folder.into(), list: list.into(), own: None, fallbacks: OnceCell::new() }
+    }
+
+    /// With the reader's own font files, which answer to the family
+    /// [`OWN_FAMILY`].
+    pub fn with_own(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.own = Some(folder.into());
+        self
+    }
+
+    /// The reader's own font in a weight and a slant; its regular face
+    /// where it has no such one.
+    fn own(&self, bold: bool, italic: bool) -> Option<PathBuf> {
+        let folder = self.own.as_ref()?;
+        let wanted = match (bold, italic) {
+            (false, false) => "Regular",
+            (true, false) => "Bold",
+            (false, true) => "Italic",
+            (true, true) => "BoldItalic",
+        };
+        [wanted, "Regular"].iter().map(|face| folder.join(face)).find(|file| file.is_file())
     }
 
     fn has(&self, file: &str) -> bool {
@@ -119,7 +145,13 @@ impl FontLocator for DeviceFonts {
         if let Some(ch) = query.covering {
             return self.covering(ch);
         }
-        let kind = kind_of(query.family);
+        if query.family == OWN_FAMILY {
+            if let Some(path) = self.own(query.bold, query.italic) {
+                return Some(FontSource::File(FontFile { path, index: 0 }));
+            }
+        }
+        // Where the reader has no file of their own, the serif stands in.
+        let kind = if query.family == OWN_FAMILY { Kind::Serif } else { kind_of(query.family) };
         let path =
             self.named(kind, query.bold, query.italic).or_else(|| self.named(Kind::Sans, false, false))?;
         Some(FontSource::File(FontFile { path, index: 0 }))
@@ -277,6 +309,15 @@ mod tests {
             "no such face: the regular"
         );
         assert_eq!(file_of(&fonts, "serif", false, false), "Roboto-Regular.ttf", "no serif at all: the sans");
+        // The reader's own files come first for their family, a face that
+        // is missing is the regular one, and without any it is the serif.
+        let own = folder("own", &["Regular", "Italic"]);
+        let fonts = DeviceFonts::in_folder(&new, new.join("fonts.xml")).with_own(&own);
+        assert_eq!(file_of(&fonts, OWN_FAMILY, false, true), "Italic");
+        assert_eq!(file_of(&fonts, OWN_FAMILY, true, false), "Regular");
+        assert_eq!(file_of(&fonts, "serif", false, false), "NotoSerif-Regular.ttf");
+        let none = DeviceFonts::in_folder(&new, new.join("fonts.xml")).with_own(new.join("no-such-folder"));
+        assert_eq!(file_of(&none, OWN_FAMILY, true, false), "NotoSerif-Bold.ttf");
         // No fonts: nothing, and no fault.
         let none = folder("none", &[]);
         assert_eq!(
