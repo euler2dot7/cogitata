@@ -215,9 +215,18 @@ check "T8 the app is alive after the page was moved under the finger" alive
 centre
 tap 'content-desc="Search"' 1
 adb shell input text "zzqx"
-adb shell input keyevent ENTER
-sleep 1.5
-check "T21 words that are nowhere on the pages: the reader is told" on_screen 'not found'
+# The reader is told for a moment only, and reading the screen takes a moment too: the words are
+# looked for again until the telling is seen, four times at most.
+told() {
+    local turn
+    for turn in 1 2 3 4; do
+        adb shell input keyevent ENTER
+        sleep 0.3
+        if on_screen 'not found'; then return 0; fi
+    done
+    return 1
+}
+check "T21 words that are nowhere on the pages: the reader is told" told
 adb shell input keyevent BACK
 sleep 0.8
 adb shell input keyevent BACK
