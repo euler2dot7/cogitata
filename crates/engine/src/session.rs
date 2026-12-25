@@ -6,6 +6,7 @@ use cogitata_annotations::{Annotation, AnnotationId, Annotations, HighlightColor
 
 use cogitata_fonts::FontBackend;
 use cogitata_layout::{layout_chapter, ChapterLayout, Hyphenator, LayoutConfig, NoHyphenation, Page, Rect};
+use cogitata_locale::say;
 use cogitata_model::{
     Block, BookSource, Chapter, Inline, LinkId, LinkTarget, Locator, Metadata, Paragraph, Position, Target,
     TextRun, TocEntry,
@@ -19,6 +20,7 @@ use crate::pagemap::{BookPages, PageMap};
 use crate::search::{self, find_in, Found};
 use crate::settings::{PageMode, ViewSettings};
 use crate::stretch::Stretch;
+use crate::trouble::explain;
 
 /// How many "back" steps are remembered.
 const HISTORY_LIMIT: usize = 64;
@@ -79,7 +81,7 @@ pub struct NoSuchPlace {
 
 impl std::fmt::Display for NoSuchPlace {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "There are pages 1 to {}; 40% goes so far into the book", self.pages)
+        f.write_str(&say::pages_there_are(self.pages))
     }
 }
 
@@ -1419,7 +1421,7 @@ impl Session {
             Ok(chapter) => chapter,
             // A damaged chapter should not stop the reader from reaching
             // the rest of the book: show the problem in its place.
-            Err(error) => notice(&format!("This section could not be displayed ({error}).")),
+            Err(error) => notice(&say::broken_section(explain(&error))),
         }
     }
 

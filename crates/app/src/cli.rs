@@ -3,14 +3,18 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use cogitata_locale::Language;
+
 /// What `--help` prints: for the window, for the terminal, or for both,
 /// as the program was built.
 pub fn usage() -> String {
-    match (cfg!(feature = "gui"), cfg!(feature = "tui")) {
+    let codes: Vec<&str> = Language::all().iter().map(|language| language.code).collect();
+    let usage = match (cfg!(feature = "gui"), cfg!(feature = "tui")) {
         (true, true) => format!("{WINDOW}\n{TERMINAL_TOO}{TERMINAL_KEYS}"),
         (true, false) => WINDOW.to_owned(),
         (false, _) => format!("{TERMINAL_ONLY}{TERMINAL_KEYS}"),
-    }
+    };
+    usage.replace("@codes", &codes.join(", "))
 }
 
 /// Added to the window's help when the terminal reader is built in.
@@ -45,6 +49,8 @@ OPTIONS:
     --no-mouse           Leave the mouse to the terminal (its own selection)
     --chapter <N>        Chapter to show, counting from 1
     --page <N>           Page within the chapter, counting from 1
+    --language <CODE>    The language of the reader itself, if not the system's:
+                         @codes
     -h, --help           Show this help
     -V, --version        Show the version
 
@@ -109,6 +115,8 @@ OPTIONS:
     --size <WxH>         Page size in pixels for --render (default 820x1040)
     --chapter <N>        Chapter to show, counting from 1
     --page <N>           Page within the chapter, counting from 1
+    --language <CODE>    The language of the reader itself, if not the system's:
+                         @codes
     -h, --help           Show this help
     -V, --version        Show the version
 
@@ -188,6 +196,8 @@ pub struct Args {
     pub window: bool,
     /// In the terminal, leave the mouse alone.
     pub no_mouse: bool,
+    /// The language to speak, by its code; without one, the system's.
+    pub language: Option<String>,
 }
 
 // One is made in a run of the program: its size does not matter.
@@ -239,6 +249,7 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Parsed, St
             "-t" | "--tui" => args.terminal = true,
             "--gui" => args.window = true,
             "--no-mouse" => args.no_mouse = true,
+            "--language" => args.language = Some(value("--language")?),
             "--text" => args.text = true,
             "--pages" => {
                 let mode = value("--pages")?;
@@ -288,6 +299,13 @@ mod tests {
 
     fn parse_str(line: &str) -> Result<Parsed, String> {
         parse(line.split_whitespace().map(OsString::from))
+    }
+
+    #[test]
+    fn the_language_can_be_chosen_and_the_help_names_all() {
+        assert!(usage().contains(" en, de, "), "{}", usage());
+        let Ok(Parsed::Run(args)) = parse_str("--language ru book.epub") else { panic!("no arguments") };
+        assert_eq!(args.language.as_deref(), Some("ru"));
     }
 
     #[test]

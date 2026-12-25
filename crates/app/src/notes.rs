@@ -9,6 +9,7 @@
 
 use cogitata_engine::{Excerpt, Session};
 use cogitata_fonts::FontBackend;
+use cogitata_locale::say;
 use cogitata_model::{Chapter, LinkId};
 use cogitata_render::{draw_text, Canvas, Theme};
 
@@ -374,18 +375,18 @@ impl NotePage {
             (x - (0.25 + y)).abs() <= 0.11 && y <= 0.42
         });
         let word_x = column.x + head + px * 0.3;
-        let end = draw_text(canvas, fonts, UI_FONT, px, word_x, middle + px * 0.36, "Back", theme.link);
+        let end =
+            draw_text(canvas, fonts, UI_FONT, px, word_x, middle + px * 0.36, say::BACK.text(), theme.link);
         self.back = (column.x - px * 0.5, top, end - column.x + px, back_height);
 
-        let left =
-            if self.text.overflows() { "Note  ·  the wheel and the arrow keys move it" } else { "Note" };
+        let left = if self.text.overflows() { say::NOTE_SCROLLS } else { say::NOTE };
         let right = if self.text.excerpt.selection().is_some() {
-            "Ctrl+C copy  ·  Esc cancel"
+            say::KEYS_COPY_OR_CANCEL
         } else {
-            "Esc back  ·  Enter its place in the book"
+            say::KEYS_NOTE_PAGE
         };
         let baseline = height - session.settings().margin_bottom * 0.42;
-        draw_status(canvas, fonts, theme, scale, (column.x, column.w), baseline, left, right);
+        draw_status(canvas, fonts, theme, scale, (column.x, column.w), baseline, left.text(), right.text());
     }
 }
 

@@ -4,19 +4,23 @@
 //!
 //! [`Setting`]s say what there is to choose; [`Appearance`] shows them.
 
+use std::borrow::Cow;
+
 use cogitata_fonts::FontBackend;
+use cogitata_locale::{keys, say, Text};
 use cogitata_render::{draw_text, Canvas, Color, Theme};
 
 use crate::chrome::{border, draw_popup, elide, fill_rounded, surface, UI_BOLD, UI_FONT};
 use crate::command::Command;
 
 /// Sizes in logical pixels.
-const WIDTH: f32 = 360.0;
 const PADDING: f32 = 14.0;
 const HEADING_HEIGHT: f32 = 38.0;
 const ROW_HEIGHT: f32 = 38.0;
 const CONTROL_HEIGHT: f32 = 28.0;
+/// At least; more where the words of a language need it.
 const LABEL_WIDTH: f32 = 94.0;
+const CONTROL_WIDTH: f32 = 190.0;
 const KEYS_WIDTH: f32 = 48.0;
 const PX: f32 = 13.5;
 const ROUND: f32 = 5.0;
@@ -34,9 +38,9 @@ pub struct Choice {
 /// A line of the panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setting {
-    pub label: &'static str,
+    pub label: Text,
     /// The key that does the same.
-    pub keys: &'static str,
+    pub keys: Cow<'static, str>,
     pub choices: Vec<Choice>,
     /// Less, the value there is now, more - rather than values.
     steps: bool,
@@ -45,8 +49,8 @@ pub struct Setting {
 impl Setting {
     /// A setting that has one of a few values.
     pub fn one_of<L: Into<String>>(
-        label: &'static str,
-        keys: &'static str,
+        label: Text,
+        written: &'static str,
         choices: impl IntoIterator<Item = (L, bool, Command)>,
     ) -> Self {
         let choices = choices.into_iter().map(|(label, on, command)| Choice {
@@ -54,16 +58,16 @@ impl Setting {
             on,
             command: (!on).then_some(command),
         });
-        Self { label, keys, choices: choices.collect(), steps: false }
+        Self { label, keys: keys(written), choices: choices.collect(), steps: false }
     }
 
     /// A setting that is made smaller or larger step by step; a click
     /// on its value makes it what it usually is.
-    pub fn stepped(label: &'static str, value: String, less: Command, usual: Command, more: Command) -> Self {
+    pub fn stepped(label: Text, value: String, less: Command, usual: Command, more: Command) -> Self {
         let choice = |label: &str, on, command| Choice { label: label.into(), on, command: Some(command) };
         let choices =
             vec![choice("\u{2212}", false, less), choice(&value, true, usual), choice("+", false, more)];
-        Self { label, keys: "\u{2212}  +", choices, steps: true }
+        Self { label, keys: "\u{2212}  +".into(), choices, steps: true }
     }
 
     /// What the arrow keys to the sides do here: a step, or the choice
@@ -186,7 +190,19 @@ impl Appearance {
         let (view_width, view_height) = (canvas.width() as f32, canvas.height() as f32);
         // In a small window: narrower, without the keys, and the lines
         // closer together, so that all are there.
-        let width = (WIDTH * scale).min(view_width - 2.0 * edge).max(1.0).round();
+        let width_of = |font, text: &str| fonts.text_width(font, px, text);
+        let widest = |widths: &mut dyn Iterator<Item = f32>| widths.fold(0.0, f32::max);
+        let labels = widest(&mut self.settings.iter().map(|setting| width_of(UI_FONT, setting.label.text())));
+        let label_width = (LABEL_WIDTH * scale).max(labels + 10.0 * scale);
+        let control_width = widest(&mut self.settings.iter().map(|setting| {
+            let choice = widest(&mut setting.choices.iter().map(|choice| width_of(UI_BOLD, &choice.label)));
+            (choice + 10.0 * scale) * setting.choices.len() as f32
+        }));
+        let control_width = control_width.max(CONTROL_WIDTH * scale);
+        let keys = widest(&mut self.settings.iter().map(|setting| width_of(UI_FONT, &setting.keys)));
+        let keys_width = (KEYS_WIDTH * scale).max(keys + 10.0 * scale);
+        let wanted = (2.0 * padding + label_width + control_width + keys_width).round();
+        let width = wanted.min(view_width - 2.0 * edge).max(1.0).round();
         let rows = self.settings.len() as f32;
         let heading = (HEADING_HEIGHT * scale).round();
         let row_height = ((view_height - top - heading - 3.0 * edge) / rows.max(1.0))
@@ -197,12 +213,19 @@ impl Appearance {
         let left = (right - width).min(view_width - width - edge).max(edge).round();
         self.frame = (left, top, width, height);
         draw_popup(canvas, theme, scale, self.frame);
-        draw_text(canvas, fonts, UI_BOLD, px, left + padding, top + heading * 0.66, "Appearance", theme.text);
+        draw_text(
+            canvas,
+            fonts,
+            UI_BOLD,
+            px,
+            left + padding,
+            top + heading * 0.66,
+            say::APPEARANCE.text(),
+            theme.text,
+        );
 
-        let keys = self.settings.iter().map(|setting| fonts.text_width(UI_FONT, px, setting.keys));
-        let widest = keys.fold(0.0, f32::max) + 10.0 * scale;
-        let keys_width = if width < WIDTH * scale { 0.0 } else { widest.max(KEYS_WIDTH * scale) };
-        let label_width = (LABEL_WIDTH * scale).min(width * 0.32);
+        let keys_width = if width < wanted { 0.0 } else { keys_width };
+        let label_width = label_width.min(width * 0.36);
         let control_x = (left + padding + label_width).round();
         let control_width = (left + width - padding - keys_width - control_x).max(1.0).round();
         let control_height = (CONTROL_HEIGHT * scale).min(row_height - 2.0).round();
@@ -215,13 +238,13 @@ impl Appearance {
             let baseline = y + (control_height + px * 0.7) / 2.0;
             let control = (control_x, y, control_width, control_height);
             self.controls.push(control);
-            let label = elide(fonts, UI_FONT, px, setting.label, label_width - 4.0 * scale);
+            let label = elide(fonts, UI_FONT, px, setting.label.text(), label_width - 4.0 * scale);
             // The line the keys are on is in the full colour of text.
             let color = if self.selected == Some(row) { theme.text } else { theme.muted };
             draw_text(canvas, fonts, UI_FONT, px, left + padding, baseline, &label, color);
             if keys_width > 0.0 {
-                let x = left + width - padding - fonts.text_width(UI_FONT, px, setting.keys);
-                draw_text(canvas, fonts, UI_FONT, px, x, baseline, setting.keys, theme.muted);
+                let x = left + width - padding - fonts.text_width(UI_FONT, px, &setting.keys);
+                draw_text(canvas, fonts, UI_FONT, px, x, baseline, &setting.keys, theme.muted);
             }
 
             // The trough the choices lie in, with a hairline around it;
@@ -268,9 +291,9 @@ mod tests {
         let themes = [("Light", false), ("Sepia", true), ("Dark", false)];
         let themes = themes.iter().zip(0..).map(|(&(label, on), n)| (label, on, Command::SetTheme(n)));
         Appearance::new(vec![
-            Setting::one_of("Theme", "C", themes),
+            Setting::one_of(say::LOOK_THEME, "C", themes),
             Setting::stepped(
-                "Text size",
+                say::LOOK_TEXT_SIZE,
                 "19".into(),
                 Command::FontSmaller,
                 Command::FontReset,

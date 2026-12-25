@@ -6,6 +6,7 @@
 //! going to a place the reader's.
 
 use cogitata_engine::{Found, Session};
+use cogitata_locale::say;
 
 use crate::paged::PageText;
 
@@ -100,12 +101,11 @@ impl Results {
     pub fn summary(&self) -> String {
         let (query, count) = (&self.query, self.places.len());
         match (count, self.done) {
-            (0, false) => format!("Looking for \u{201c}{query}\u{201d}…"),
-            (0, true) => format!("\u{201c}{query}\u{201d} not found"),
-            (1, true) => format!("\u{201c}{query}\u{201d}: 1 place"),
-            (MOST.., _) => format!("\u{201c}{query}\u{201d}: the first {MOST} places"),
-            (_, true) => format!("\u{201c}{query}\u{201d}: {count} places"),
-            (_, false) => format!("\u{201c}{query}\u{201d}: {count} places so far…"),
+            (0, false) => say::looking_for(query),
+            (0, true) => say::not_found(query),
+            (MOST.., _) => say::places_first(query, MOST),
+            (_, true) => say::places_found(query, count),
+            (_, false) => say::places_so_far(query, count),
         }
     }
 }

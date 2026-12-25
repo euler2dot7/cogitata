@@ -1,0 +1,21 @@
+[package]
+name = "cogitata-locale"
+description = "What the reader says to people, in the languages it speaks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# The texts of each front end: a program with one of them goes without
+# the texts of the other.
+window = []
+terminal = []
+
+[dependencies]
+miniz_oxide.workspace = true
+
+[build-dependencies]
+miniz_oxide.workspace = true
+
+[lints]
+workspace = true

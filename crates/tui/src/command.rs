@@ -1,5 +1,9 @@
 //! What the reader can be asked to do, apart from the keys that ask.
 
+use cogitata_engine::HelpSection;
+use cogitata_engine::Press::{Keys, Mouse};
+use cogitata_locale::say;
+
 use crate::input::Key;
 
 /// Something the user wants done. Keys are turned into commands in one
@@ -120,86 +124,78 @@ pub fn command_for(key: Key, shift: bool) -> Option<Command> {
     })
 }
 
-/// A group of related entries on the help screen.
-#[derive(Debug)]
-pub struct HelpSection {
-    pub title: &'static str,
-    /// (keys, what they do).
-    pub entries: &'static [(&'static str, &'static str)],
-}
-
 /// What the help screen shows. Keep it in step with [`command_for`].
 pub const HELP: &[HelpSection] = &[
     HelpSection {
-        title: "Reading",
+        title: say::HELP_READING,
         entries: &[
-            ("Space  PgDn  Right", "Next page"),
-            ("PgUp  Left", "Previous page"),
-            ("Down  Up  or  J  K", "Scroll a line"),
-            ("Home  End", "Start or end of the book"),
-            ("]  or  N", "Next chapter"),
-            ("[  or  P", "Previous chapter"),
-            ("G", "Go to a page (or 40%)"),
-            ("Backspace", "Back to where you were before a jump"),
+            (Keys("Space  PgDn  Right"), say::DO_NEXT_PAGE),
+            (Keys("PgUp  Left"), say::DO_PREVIOUS_PAGE),
+            (Keys("Down  Up  or  J  K"), say::DO_SCROLL),
+            (Keys("Home  End"), say::DO_START_OR_END),
+            (Keys("]  or  N"), say::DO_NEXT_CHAPTER),
+            (Keys("[  or  P"), say::DO_PREVIOUS_CHAPTER),
+            (Keys("G"), say::DO_GO_TO_PLACE),
+            (Keys("Backspace"), say::DO_GO_BACK),
         ],
     },
     HelpSection {
-        title: "Links and search",
+        title: say::HELP_LINKS_AND_SEARCH,
         entries: &[
-            ("Tab  Shift+Tab", "Next or previous link on the page"),
-            ("Enter", "Follow the link"),
-            ("/  or  Ctrl+F", "Search; then Enter or N next, P previous"),
+            (Keys("Tab  Shift+Tab"), say::DO_STEP_LINKS),
+            (Keys("Enter"), say::DO_FOLLOW_LINK),
+            (Keys("/  or  Ctrl+F"), say::DO_SEARCH),
         ],
     },
     HelpSection {
-        title: "Side panel",
+        title: say::HELP_SIDE_PANEL,
         entries: &[
-            ("T", "Table of contents"),
-            ("Shift+B", "Bookmarks"),
-            ("A", "Highlights and notes"),
-            ("Tab", "Next tab"),
-            ("Enter", "Go to the selected entry"),
-            ("Del", "Remove the selected bookmark or highlight"),
+            (Keys("T"), say::DO_CONTENTS),
+            (Keys("Shift+B"), say::BOOKMARKS),
+            (Keys("A"), say::HIGHLIGHTS_AND_NOTES),
+            (Keys("Tab"), say::DO_NEXT_TAB),
+            (Keys("Enter"), say::DO_GO_TO_ENTRY),
+            (Keys("Del"), say::DO_REMOVE_ENTRY),
         ],
     },
     HelpSection {
-        title: "Marks",
+        title: say::HELP_MARKS,
         entries: &[
-            ("B", "Bookmark this page, or remove its bookmark"),
-            ("Drag", "Select text (what a search finds is selected too)"),
-            ("H", "Highlight the selection; again for another colour"),
-            ("M", "Highlight and write a note"),
-            ("Click a highlight", "Show its note; then H, M or Del"),
-            ("E", "Export all marks to a file beside the book"),
-            ("Ctrl+C", "Copy the selection"),
+            (Keys("B"), say::DO_BOOKMARK),
+            (Mouse(say::AT_DRAG), say::DO_SELECT),
+            (Keys("H"), say::DO_HIGHLIGHT_AGAIN),
+            (Keys("M"), say::DO_HIGHLIGHT_AND_NOTE),
+            (Mouse(say::AT_CLICK_HIGHLIGHT), say::DO_SHOW_NOTE_THEN),
+            (Keys("E"), say::DO_EXPORT_MARKS),
+            (Keys("Ctrl+C"), say::DO_COPY_SELECTION),
         ],
     },
     HelpSection {
-        title: "View",
+        title: say::HELP_VIEW,
         entries: &[
-            ("D", "Pages: automatic, one or two"),
-            ("W", "Text across the whole terminal, or in a column"),
-            ("+  and  -", "Wider or narrower column"),
-            ("0", "The usual width"),
-            ("C", "Colours: the terminal's, light, sepia or dark"),
+            (Keys("D"), say::DO_PAGES),
+            (Keys("W"), say::DO_TEXT_ACROSS_TERMINAL),
+            (Keys("+  and  -"), say::DO_COLUMN),
+            (Keys("0"), say::DO_USUAL_WIDTH),
+            (Keys("C"), say::DO_TERMINAL_COLOURS),
         ],
     },
     HelpSection {
-        title: "Mouse",
+        title: say::HELP_MOUSE,
         entries: &[
-            ("Click a link", "Follow it"),
-            ("Click a page edge", "Previous or next page"),
-            ("Wheel", "Scroll a line"),
-            ("Click the progress line", "Go there"),
+            (Mouse(say::AT_CLICK_LINK), say::DO_FOLLOW),
+            (Mouse(say::AT_CLICK_PAGE_EDGE), say::DO_TURN_EITHER_WAY),
+            (Mouse(say::AT_WHEEL), say::DO_SCROLL),
+            (Mouse(say::AT_CLICK_PROGRESS), say::DO_GO_THERE),
         ],
     },
     HelpSection {
-        title: "General",
+        title: say::HELP_GENERAL,
         entries: &[
-            ("?  or  F1", "This help"),
-            ("Esc", "Close or cancel"),
-            ("Ctrl+L", "Draw again"),
-            ("Q", "Quit"),
+            (Keys("?  or  F1"), say::DO_HELP),
+            (Keys("Esc"), say::DO_CLOSE),
+            (Keys("Ctrl+L"), say::DO_DRAW_AGAIN),
+            (Keys("Q"), say::DO_QUIT),
         ],
     },
 ];

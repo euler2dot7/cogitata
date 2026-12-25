@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use cogitata_fonts::FontBackend;
+use cogitata_locale::{say, trouble};
 use cogitata_render::{draw_text, Canvas, Theme};
 
 use crate::book;
@@ -70,7 +71,7 @@ impl Listing {
         let home = library.home();
         let start = reading.and_then(Path::parent).map_or_else(|| home.clone(), Path::to_owned);
         let mut rows = vec![Row {
-            title: "Browse folders".into(),
+            title: say::BROWSE_FOLDERS.into(),
             below: None,
             detail: short(&start, &home),
             icon: Icon::Folder,
@@ -83,13 +84,13 @@ impl Listing {
             };
             let format = book::named_format(&recent.path).map_or("", book::Format::label);
             let detail = match recent.missing {
-                true => "not found".to_owned(),
+                true => say::MISSING.into(),
                 false => format!("{format}  ·  {}", ago(recent.age)),
             };
             let aim = if recent.missing { Aim::Missing } else { Aim::Book(recent.path.clone()) };
             rows.push(Row { title, below: Some(short(&recent.path, &home)), detail, icon: Icon::Page, aim });
         }
-        let remark = (rows.len() == 1).then(|| "The books you read will be listed here.".to_owned());
+        let remark = (rows.len() == 1).then(|| say::NO_RECENT_BOOKS.into());
         Self { folder: None, rows, ways: 1, remark }
     }
 
@@ -97,7 +98,7 @@ impl Listing {
     pub fn folder(library: &dyn Library, folder: &Path) -> Self {
         let home = library.home();
         let mut rows = vec![Row {
-            title: "Recent books".into(),
+            title: say::RECENT_BOOKS.into(),
             below: None,
             detail: String::new(),
             icon: Icon::Back,
@@ -105,7 +106,7 @@ impl Listing {
         }];
         if let Some(parent) = folder.parent() {
             rows.push(Row {
-                title: "Up".into(),
+                title: say::FOLDER_UP.into(),
                 below: None,
                 detail: short(parent, &home),
                 icon: Icon::Up,
@@ -125,10 +126,10 @@ impl Listing {
                     aim: if item.folder { Aim::Folder(item.path) } else { Aim::Book(item.path) },
                 }
             })),
-            Err(error) => remark = Some(format!("This folder cannot be read: {error}")),
+            Err(error) => remark = Some(say::cannot_read_folder(trouble(&error))),
         }
         if rows.len() == ways && remark.is_none() {
-            remark = Some("No books and no folders here.".into());
+            remark = Some(say::EMPTY_FOLDER.into());
         }
         Self { folder: Some(folder.to_owned()), rows, ways, remark }
     }
@@ -137,7 +138,7 @@ impl Listing {
     fn heading(&self, home: &Path) -> String {
         match &self.folder {
             Some(folder) => short(folder, home),
-            None => "Recently read".into(),
+            None => say::RECENTLY_READ.into(),
         }
     }
 
@@ -165,16 +166,16 @@ fn short(path: &Path, home: &Path) -> String {
 
 /// How long ago, in words.
 fn ago(seconds: u64) -> String {
+    let seconds = usize::try_from(seconds).unwrap_or(usize::MAX);
     let (hours, days) = (seconds / 3_600, seconds / 86_400);
-    let plural = |count: u64, unit: &str| format!("{count} {unit}{} ago", if count == 1 { "" } else { "s" });
     match (hours, days) {
-        (0, _) => "just now".into(),
-        (_, 0) => plural(hours, "hour"),
-        (_, 1) => "yesterday".into(),
-        (_, 2..=13) => plural(days, "day"),
-        (_, 14..=59) => plural(days / 7, "week"),
-        (_, 60..=729) => plural(days / 30, "month"),
-        _ => plural(days / 365, "year"),
+        (0, _) => say::JUST_NOW.into(),
+        (_, 0) => say::hours_ago(hours),
+        (_, 1) => say::YESTERDAY.into(),
+        (_, 2..=13) => say::days_ago(days),
+        (_, 14..=59) => say::weeks_ago(days / 7),
+        (_, 60..=729) => say::months_ago(days / 30),
+        _ => say::years_ago(days / 365),
     }
 }
 
@@ -307,7 +308,8 @@ impl Opener {
     }
 
     pub fn draw(&mut self, canvas: &mut Canvas<'_>, fonts: &dyn FontBackend, theme: &Theme, scale: f32) {
-        let (x, width, rule_y) = draw_panel_heading(canvas, fonts, theme, scale, MAX_WIDTH, "Open a book");
+        let (x, width, rule_y) =
+            draw_panel_heading(canvas, fonts, theme, scale, MAX_WIDTH, say::OPEN_A_BOOK.text());
         self.column = (x, width);
         let (px, small) = (ROW_PX * scale, SMALL_PX * scale);
         let padding = ROW_PADDING * scale;
@@ -405,11 +407,11 @@ impl Opener {
         }
 
         let hint = match self.listing.folder {
-            Some(_) => "Enter open  ·  Backspace up  ·  Esc close",
-            None => "Enter open  ·  Esc close",
+            Some(_) => say::KEYS_OPEN_FOLDER,
+            None => say::KEYS_OPEN_RECENT,
         };
         let baseline = canvas.height() as f32 - PANEL_PADDING * scale;
-        draw_text(canvas, fonts, UI_FONT, small, x, baseline, hint, theme.muted);
+        draw_text(canvas, fonts, UI_FONT, small, x, baseline, hint.text(), theme.muted);
     }
 }
 

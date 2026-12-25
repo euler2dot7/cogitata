@@ -14,6 +14,9 @@ pub enum BookError {
     NotFound(String),
     /// The book uses a feature this backend does not implement.
     Unsupported(String),
+    /// The book is locked with a password, and none was given or, if one
+    /// was `tried`, it does not open the book.
+    Locked { tried: bool },
 }
 
 impl fmt::Display for BookError {
@@ -23,6 +26,8 @@ impl fmt::Display for BookError {
             Self::Format(m) => write!(f, "malformed book: {m}"),
             Self::NotFound(m) => write!(f, "not found: {m}"),
             Self::Unsupported(m) => write!(f, "unsupported: {m}"),
+            Self::Locked { tried: false } => f.write_str("the book is locked with a password"),
+            Self::Locked { tried: true } => f.write_str("the password does not open the book"),
         }
     }
 }

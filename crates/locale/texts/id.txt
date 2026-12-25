@@ -1,0 +1,348 @@
+# Teks cogitata dalam bahasa Indonesia. Penjelasannya ada di en.txt.
+
+@name = Bahasa Indonesia
+@plural = none
+
+[shared]
+# --- Tombol
+key_space = Spasi
+key_backspace = Backspace
+key_enter = Enter
+key_tab = Tab
+key_shift = Shift
+key_ctrl = Ctrl
+key_esc = Esc
+key_del = Del
+key_home = Home
+key_end = End
+key_pgup = PgUp
+key_pgdn = PgDn
+key_up = Atas
+key_down = Bawah
+key_left = Kiri
+key_right = Kanan
+key_or = atau
+key_and = dan
+key_wheel = roda
+
+# --- Bantuan
+help_title = Tombol dan tetikus
+help_reading = Membaca
+help_view = Tampilan
+help_mouse = Tetikus
+help_general = Umum
+at_drag = Seret
+at_click_highlight = Klik sorotan
+at_click_link = Klik tautan
+at_wheel = Roda tetikus
+do_next_page = Halaman berikutnya
+do_previous_page = Halaman sebelumnya
+do_scroll = Gulir satu baris
+do_start_or_end = Awal atau akhir buku
+do_next_chapter = Bab berikutnya
+do_previous_chapter = Bab sebelumnya
+do_go_back = Kembali ke posisi sebelum melompat
+do_contents = Daftar isi
+do_next_tab = Tab berikutnya
+do_go_to_entry = Buka entri yang dipilih
+do_remove_entry = Hapus markah atau sorotan yang dipilih
+do_pages = Halaman: otomatis, satu, atau dua
+do_search = Cari; lalu Enter atau N berikutnya, P sebelumnya
+do_highlight_and_note = Sorot dan tulis catatan
+do_bookmark = Tambah markah di halaman ini, atau hapus markahnya
+do_follow = Buka tautan
+do_help = Bantuan ini
+do_close = Tutup atau batalkan
+do_quit = Keluar
+
+# --- Daftar di panel samping
+contents = Daftar isi
+bookmarks = Markah
+highlights = Sorotan
+no_contents = Buku ini tidak memiliki daftar isi.
+highlights_and_notes = Sorotan dan catatan
+
+# --- Warna
+theme_light = Terang
+theme_sepia = Sepia
+theme_dark = Gelap
+
+# --- Pesan
+copied = Disalin
+bookmark_removed = Markah dihapus
+highlight_removed = Sorotan dihapus
+nothing_to_go_back_to = Tidak ada posisi sebelumnya
+text_in_column = Teks dalam kolom dengan lebar yang nyaman
+pages_one = Halaman: satu
+pages_two = Halaman: dua berdampingan
+nowhere_to_export = Tidak ada lokasi untuk menyimpan hasil ekspor
+exported_to = Diekspor ke {file}
+nothing_to_export = Tidak ada sorotan, catatan, atau markah untuk diekspor
+cannot_export = Gagal mengekspor: {error}
+cannot_save = Gagal menyimpan: {error}
+not_found = “{query}” tidak ditemukan
+pages_there_are = Tersedia halaman 1 sampai {last}; 40% menuju posisi itu dalam buku
+file_in = {name}  (di {folder})
+broken_section = Bagian ini tidak dapat ditampilkan ({error}).
+
+# --- Dalam berkas hasil ekspor
+before_first_section = Sebelum bagian pertama
+on_page = halaman {page}
+page_of = {page} dari {count}
+note_heading = Catatan:
+
+# --- Masalah pada berkas
+file_missing = berkas atau folder tidak ada
+file_forbidden = tidak ada izin akses
+disk_full = disk penuh
+disk_read_only = disk bersifat hanya-baca
+book_damaged = buku rusak, atau jenisnya tidak sesuai dengan namanya ({detail})
+book_unsupported = buku memerlukan fitur yang tidak didukung cogitata ({detail})
+book_locked = buku terkunci: berikan kata sandinya dengan --password
+book_wrong_password = kata sandi ini tidak dapat membuka buku
+
+[window]
+# --- Bantuan jendela
+help_sidebar = Panel samping
+help_fixed_pages = Halaman PDF dan DjVu
+at_click_arrow = Klik panah kecil
+at_drag_over_text = Seret pada teks
+at_double_click = Klik ganda
+at_drag_beside_text = Seret di samping teks
+at_top_edge = Arahkan ke tepi atas
+at_panel_edge = Seret tepi panel
+at_pin = Klik ikon pin
+at_bottom_edge = Arahkan ke tepi bawah
+at_right_button = Klik kanan
+at_note_number = Arahkan ke nomor catatan
+at_click_note_number = Klik nomor catatan
+at_side_edge = Arahkan ke tepi kiri/kanan
+at_drop_file = Lepaskan berkas ke jendela
+do_go_forward = Maju lagi, setelah kembali
+do_go_to_page_or_share = Buka halaman menurut nomor (atau 40%: posisi itu dalam buku)
+do_found_places = Semua hasil pencarian
+do_open_or_close_part = Daftar isi: bentangkan atau ciutkan bagian
+do_fold = Bentangkan atau ciutkan bagian daftar isi
+do_appearance = Penampilan: warna, ukuran teks, font, spasi, halaman
+do_menu = Menu: cari, buka halaman, buka buku, bantuan
+do_text_across = Teks selebar jendela, atau dalam kolom
+do_text_size = Perbesar atau perkecil teks
+do_usual_text_size = Ukuran teks bawaan
+do_colours = Warna: terang, sepia, atau gelap (malam)
+do_full_screen = Layar penuh
+do_fit = Paskan halaman utuh, atau lebarnya
+do_trim = Pangkas margin kosong: teks memenuhi jendela
+do_select_on_page = Pilih teks; Ctrl+C menyalin, H menyorot, M memberi catatan
+do_select_word = Pilih satu kata
+do_pairs = Pasangan: sampul sendiri (seperti buku), atau dari halaman 1
+do_zoom = Perbesar atau perkecil
+do_whole_page = Kembali ke halaman utuh
+do_move_page = Geser halaman
+do_go_to_page = Buka halaman menurut nomor
+do_select_text = Pilih teks
+do_highlight = Sorot teks yang dipilih
+do_show_note = Tampilkan catatannya
+do_change_highlight = Ubah warna, beri catatan, atau hapus sorotan
+do_export = Ekspor sorotan, catatan, dan markah ke berkas di folder buku
+do_show_bar = Tampilkan bilah: panel, penampilan, markah, menu
+do_resize_panel = Perlebar atau persempit panel samping
+do_keep_panel = Biarkan panel samping terbuka di sebelah halaman
+do_progress_line = Bab pada garis kemajuan; klik untuk membukanya
+do_context_menu = Menu untuk objek di bawah penunjuk
+do_note_box = Catatan dalam kotak; gulir dengan roda
+do_note_page = Catatan di halaman tersendiri; Esc untuk kembali
+do_turn_page = Lajur dengan panah; klik untuk membalik halaman
+do_open_another = Buka buku lain: yang pernah dibaca, atau dari folder
+do_open_dropped = Buka berkas itu
+help_foot = Esc tutup
+help_foot_scroll = Esc tutup  ·  Atas dan Bawah untuk menggulir
+
+# --- Tombol pada bilah
+bar_sidebar = Daftar isi, markah, sorotan  (T)
+bar_bookmark = Tambah markah di halaman ini  (B)
+bar_appearance = Penampilan: warna, teks, halaman  (V)
+bar_menu = Menu: cari, buka buku, bantuan  (F10)
+
+# --- Menu
+search = Cari
+go_to_page = Buka halaman
+open_a_book = Buka buku
+export_notes = Ekspor catatan
+full_screen = Layar penuh
+appearance = Penampilan
+copy = Salin
+highlight = Sorot
+highlight_with_note = Sorot dengan catatan
+search_for_this = Cari teks ini
+change_colour = Ubah warna
+edit_note = Edit catatan
+write_note = Tulis catatan
+copy_text = Salin teks
+remove_highlight = Hapus sorotan
+follow_link = Buka tautan
+copy_address = Salin alamat
+remove_bookmark = Hapus markah
+bookmark_this_page = Tambah markah
+back = Kembali
+forward = Maju
+
+# --- Panel penampilan
+look_theme = Tema
+look_pages = Halaman
+look_zoom = Zoom
+look_fit = Paskan
+look_margins = Margin
+look_cover = Sampul
+look_text_size = Ukuran teks
+look_font = Font
+look_line_spacing = Spasi baris
+look_text_width = Lebar teks
+pages_auto = Otomatis
+page_one = Satu
+page_two = Dua
+fit_page = Halaman
+fit_width = Lebar
+margins_whole = Utuh
+margins_trimmed = Dipangkas
+cover_paired = Berpasangan
+cover_alone = Sendiri
+font_serif = Serif
+font_sans = Sans
+margins_narrow = Sempit
+margins_medium = Sedang
+margins_wide = Lebar
+width_narrow = Sempit
+width_full = Penuh
+
+# --- Pesan
+cannot_copy = Gagal menyalin: pasang wl-clipboard atau xclip
+select_first = Pilih teks dengan tetikus terlebih dahulu
+select_or_click_first = Pilih teks atau klik sorotan terlebih dahulu
+click_highlight_first = Klik sorotan terlebih dahulu
+page_bookmarked = Markah ditambahkan
+untitled = Tanpa judul
+window_too_narrow = Jendela terlalu sempit untuk menampilkan panel di sebelah halaman
+text_across = Teks selebar jendela
+text_across_one_page = Teks selebar jendela, bila satu halaman ditampilkan (D)
+pages_auto_two = Halaman: otomatis - dua, karena jendela lebar
+pages_auto_one = Halaman: otomatis - satu, karena jendela tinggi
+pages_auto_when_wide = Halaman: otomatis, dua bila jendela cukup lebar
+pages_always_one = Halaman: selalu satu
+pages_always_two = Halaman: selalu dua
+pages_two_once_wider = Halaman: dua, bila jendela lebih lebar atau teks lebih kecil
+zoom_is = Zoom {percent}%
+percent_is = {percent}%
+decimal_point = ,
+fitted_page = Halaman dipaskan
+fitted_page_trimmed = Halaman dipaskan, margin dipangkas
+fitted_width = Lebar dipaskan
+fitted_width_trimmed = Lebar dipaskan, margin dipangkas
+margins_shown = Halaman utuh, beserta marginnya
+margins_none = Halaman ini tidak memiliki margin untuk dipangkas
+margins_are_trimmed = Margin dipangkas: teks memenuhi jendela
+pairs_as_in_a_book = Pasangan seperti buku: sampul sendiri, lalu 2-3, 4-5
+pairs_from_first = Pasangan dari halaman pertama: 1-2, 3-4
+fitting_is_for_pages = Hanya PDF dan DjVu yang dapat dipaskan; teks menyesuaikan sendiri
+only_for_pdf = Hanya untuk halaman PDF
+pages_up_to = Tersedia halaman 1 sampai {last}
+link_inside = Tautan ini menuju suatu tempat dalam buku
+external_link = Tautan luar: {address}
+nothing_to_go_forward_to = Tidak ada posisi berikutnya
+
+# --- Baris masukan, dan tombol yang berlaku saat itu
+ask_page = Buka halaman: {typed}|   (1–{last})   Enter buka  ·  Esc batal
+ask_search = Cari: {typed}|   Enter cari  ·  Esc batal
+keys_found = “{query}”   Enter atau N berikutnya  ·  P sebelumnya  ·  L daftar  ·  Esc selesai
+keys_found_on_page = “{query}”: {number} dari {total} di halaman {page}   Enter atau N berikutnya  ·  P sebelumnya  ·  L daftar  ·  Esc selesai
+keys_selected = H sorot  ·  M sorot dengan catatan  ·  Ctrl+C salin  ·  Esc batal
+keys_copy = Ctrl+C salin
+keys_copy_or_cancel = Ctrl+C salin  ·  Esc batal
+keys_writing = Enter simpan  ·  Shift+Enter baris baru  ·  Esc batal
+keys_highlight = M catatan  ·  H warna  ·  Del hapus  ·  Esc tutup
+nothing_to_look_for = Tidak ada yang dicari
+not_found_scan = “{query}” tidak ditemukan (halaman ini tidak memiliki teks yang dapat dicari: hasil pindaian?)
+looking_for = Mencari “{query}”…
+places_found = “{query}”: {count} hasil
+places_first = “{query}”: {count} hasil pertama
+places_so_far = “{query}”: {count} hasil sejauh ini…
+
+# --- Panel samping
+no_bookmarks = Belum ada markah.\nTekan B untuk menambahkan markah di halaman yang sedang dibaca.
+no_highlights = Belum ada sorotan.\nSeret pada teks untuk memilihnya, lalu tekan H untuk menyorot atau M untuk menambahkan catatan.
+looking = Sedang mencari…
+page_number = Halaman {page}
+section_number = Bagian {number}
+title_and_page = {title}   halaman {page}
+
+# --- Catatan
+no_note_yet = Belum ada catatan.
+note = Catatan
+note_scrolls = Catatan  ·  gulir dengan roda tetikus atau tombol panah
+keys_note_page = Esc kembali  ·  Enter buka tempatnya dalam buku
+
+# --- Membuka buku
+browse_folders = Telusuri folder
+recent_books = Buku yang terakhir dibaca
+recently_read = Terakhir dibaca
+folder_up = Folder induk
+missing = tidak ditemukan
+no_recent_books = Buku yang dibaca akan tercantum di sini.
+cannot_read_folder = Folder ini tidak dapat dibaca: {error}
+empty_folder = Tidak ada buku atau folder di sini.
+keys_open_folder = Enter buka  ·  Backspace folder induk  ·  Esc tutup
+keys_open_recent = Enter buka  ·  Esc tutup
+just_now = baru saja
+yesterday = kemarin
+hours_ago = {count} jam lalu
+days_ago = {count} hari lalu
+weeks_ago = {count} minggu lalu
+months_ago = {count} bulan lalu
+years_ago = {count} tahun lalu
+
+[terminal]
+# --- Bantuan terminal
+help_links_and_search = Tautan dan pencarian
+help_side_panel = Panel samping
+help_marks = Markah dan sorotan
+at_click_page_edge = Klik tepi halaman
+at_click_progress = Klik garis kemajuan
+do_go_to_place = Buka halaman (atau 40%)
+do_step_links = Tautan berikutnya atau sebelumnya di halaman
+do_follow_link = Buka tautan
+do_select = Pilih teks (hasil pencarian juga ikut terpilih)
+do_highlight_again = Sorot teks yang dipilih; ulangi untuk warna lain
+do_show_note_then = Tampilkan catatannya; lalu H, M, atau Del
+do_export_marks = Ekspor semua sorotan, catatan, dan markah ke berkas di folder buku
+do_copy_selection = Salin teks yang dipilih
+do_text_across_terminal = Teks selebar terminal, atau dalam kolom
+do_column = Perlebar atau persempit kolom
+do_usual_width = Lebar bawaan
+do_terminal_colours = Warna: sesuai terminal, terang, sepia, atau gelap
+do_turn_either_way = Halaman sebelumnya atau berikutnya
+do_go_there = Lompat ke posisi itu
+do_draw_again = Gambar ulang layar
+help_more = Atas, Bawah: gulir · Esc: tutup
+help_close = Esc: tutup
+
+# --- Pesan di baris terakhir
+theme_terminal = Terminal
+colours_are = Warna: {theme}
+column_is = Kolom: maksimal {count} huruf
+text_across_terminal = Teks selebar terminal
+pages_where_they_fit = Halaman: dua bila muat
+bookmarked = Markah ditambahkan. Shift+B menampilkan daftar markah
+end_of_book = Tidak ada halaman lagi ke arah ini
+no_links = Tidak ada tautan di halaman ini
+keys_link = Enter membuka tautan; Backspace untuk kembali
+keys_marked = H: warna lain · M: catatan · Del: hapus
+keys_just_marked = Disorot. H: warna lain · M: catatan · Del: hapus
+select_or_find_first = Pilih teks terlebih dahulu: seret pada teks, atau cari dengan /
+keys_selection = H: sorot · M: catatan · Ctrl+C: salin · Esc: batal pilih
+keys_searching = /{query}   N: berikutnya · P: sebelumnya · H: sorot · Esc: selesai
+too_small = Terlalu kecil
+ask_words = Cari:
+ask_place = Buka halaman:
+ask_note = Catatan:
+note_box = Catatan
+no_bookmarks_here = Belum ada markah. Tutup panel ini dan tekan B untuk menambahkan markah di halaman yang sedang dibaca.
+no_highlights_here = Belum ada sorotan. Pilih teks dengan tetikus, atau cari dengan /, lalu tekan H.

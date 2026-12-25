@@ -38,7 +38,7 @@ mod width;
 use std::io;
 use std::time::Duration;
 
-pub use command::{command_for, Command, HelpSection, HELP};
+pub use command::{command_for, Command, HELP};
 pub use grid::{Cell, ColorDepth, Grid, Paint, Painter, Style};
 pub use input::{Decoder, Event, Key, Mouse};
 pub use metrics::CellMetrics;

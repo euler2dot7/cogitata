@@ -9,6 +9,7 @@
 use cogitata_annotations::{place_of_export, AnnotationId, Exporter, HighlightColor};
 use cogitata_engine::{Activation, PageMode, Session, ViewSettings};
 use cogitata_layout::Rect;
+use cogitata_locale::{say, trouble};
 use cogitata_model::{Locator, Target, TocEntry};
 use cogitata_render::Theme;
 
@@ -17,7 +18,7 @@ use crate::grid::Grid;
 use crate::help::draw_help;
 use crate::input::{Event, Key, Mouse};
 use crate::page::draw_pages;
-use crate::palette::{Palette, THEMES};
+use crate::palette::{theme_label, Palette, THEMES};
 use crate::panel::{wrap, Hit, Panel, Row, Tab};
 use crate::status::{draw_prompt, draw_status, Progress};
 
@@ -404,7 +405,7 @@ impl Reader {
             Asking::Place if text.is_empty() => {}
             Asking::Place => match self.session.go_to_typed(text) {
                 Ok(()) => self.moved(),
-                Err(error) => self.notice = Some(format!("{error}.")),
+                Err(error) => self.notice = Some(error.to_string()),
             },
             Asking::Note(id) => {
                 let saved = self.session.set_note(id, text);
@@ -431,7 +432,7 @@ impl Reader {
                 if self.session.back() {
                     self.moved();
                 } else {
-                    self.notice = Some("Nowhere to go back to.".into());
+                    self.notice = Some(say::NOTHING_TO_GO_BACK_TO.into());
                 }
             }
             Next => self.step_link(1),
@@ -440,8 +441,8 @@ impl Reader {
             Bookmarks => self.toggle_panel(Tab::Bookmarks),
             Highlights => self.toggle_panel(Tab::Highlights),
             Bookmark => match self.session.toggle_bookmark() {
-                Ok(true) => self.notice = Some("Bookmarked. Shift+B lists the bookmarks.".into()),
-                Ok(false) => self.notice = Some("Bookmark removed.".into()),
+                Ok(true) => self.notice = Some(say::BOOKMARKED.into()),
+                Ok(false) => self.notice = Some(say::BOOKMARK_REMOVED.into()),
                 Err(error) => self.report(Err(error)),
             },
             Highlight => self.highlight(),
@@ -451,7 +452,7 @@ impl Reader {
                 if let Some(id) = self.marked.take() {
                     let removed = self.session.remove_annotation(id);
                     self.report(removed.map(|_| ()));
-                    self.notice.get_or_insert_with(|| "Highlight removed.".into());
+                    self.notice.get_or_insert_with(|| say::HIGHLIGHT_REMOVED.into());
                 }
             }
             Confirm => self.confirm(),
@@ -465,35 +466,35 @@ impl Reader {
                 self.preferences.column = column.clamp(Preferences::MIN_COLUMN, Preferences::MAX_COLUMN);
                 self.preferences.wide = false;
                 self.apply();
-                self.notice = Some(format!("Column: {} letters at most.", self.preferences.column));
+                self.notice = Some(say::column_is(self.preferences.column.into()));
             }
             FullWidth => {
                 self.preferences.wide = !self.preferences.wide;
                 self.apply();
-                let how = if self.preferences.wide { "across the whole terminal" } else { "in a column" };
-                self.notice = Some(format!("Text {how}."));
+                let how = if self.preferences.wide { say::TEXT_ACROSS_TERMINAL } else { say::TEXT_IN_COLUMN };
+                self.notice = Some(how.into());
             }
             NextTheme => {
                 self.preferences.theme = (self.preferences.theme + 1) % THEMES.len();
                 self.palette = Palette::by_index(self.preferences.theme);
-                self.notice = Some(format!("Colours: {}.", self.preferences.theme_name()));
+                self.notice = Some(say::colours_are(theme_label(self.preferences.theme)));
             }
             PageMode => {
                 self.preferences.pages = self.preferences.pages.next();
                 self.apply();
                 let how = match self.preferences.pages {
-                    cogitata_engine::PageMode::Auto => "two where they fit",
-                    cogitata_engine::PageMode::One => "one",
-                    cogitata_engine::PageMode::Two => "two",
+                    cogitata_engine::PageMode::Auto => say::PAGES_WHERE_THEY_FIT,
+                    cogitata_engine::PageMode::One => say::PAGES_ONE,
+                    cogitata_engine::PageMode::Two => say::PAGES_TWO,
                 };
-                self.notice = Some(format!("Pages: {how}."));
+                self.notice = Some(how.into());
             }
             Search => self.prompt = Some((Asking::Search, String::new())),
             GoTo => self.prompt = Some((Asking::Place, String::new())),
             Copy => match self.session.selected_text() {
                 Some(text) => {
                     self.clipboard = Some(text);
-                    self.notice = Some("Copied.".into());
+                    self.notice = Some(say::COPIED.into());
                 }
                 None => return Outcome::Quit,
             },
@@ -509,7 +510,7 @@ impl Reader {
         if go(&mut self.session) {
             self.moved();
         } else {
-            self.notice = Some("That is as far as the book goes.".into());
+            self.notice = Some(say::END_OF_BOOK.into());
         }
     }
 
@@ -524,7 +525,7 @@ impl Reader {
         if self.session.find(&query, forward) {
             self.moved();
         } else {
-            self.notice = Some(format!("Not found: {query}"));
+            self.notice = Some(say::not_found(query));
             self.search = None;
         }
     }
@@ -532,7 +533,7 @@ impl Reader {
     fn step_link(&mut self, step: isize) {
         let count = self.links().len() as isize;
         if count == 0 {
-            self.notice = Some("No links on this page.".into());
+            self.notice = Some(say::NO_LINKS.into());
             return;
         }
         let next = match self.link {
@@ -541,7 +542,7 @@ impl Reader {
             None => count - 1,
         };
         self.link = Some(next as usize);
-        self.notice = Some("Enter follows the link; Backspace comes back.".into());
+        self.notice = Some(say::KEYS_LINK.into());
     }
 
     fn confirm(&mut self) {
@@ -590,10 +591,10 @@ impl Reader {
         match self.session.highlight_selection(HighlightColor::default()) {
             Ok(Some(id)) => {
                 self.marked = Some(id);
-                self.notice = Some("Highlighted. H: another colour · M: note · Del: remove".into());
+                self.notice = Some(say::KEYS_JUST_MARKED.into());
             }
             Ok(None) => {
-                self.notice = Some("Select text first: drag over it, or find it with /.".into());
+                self.notice = Some(say::SELECT_OR_FIND_FIRST.into());
             }
             Err(error) => self.report(Err(error)),
         }
@@ -615,13 +616,13 @@ impl Reader {
     fn export(&mut self) {
         let title = self.book_title();
         let Some(exporter) = &self.exporter else {
-            self.notice = Some("There is nowhere to export to.".into());
+            self.notice = Some(say::NOWHERE_TO_EXPORT.into());
             return;
         };
         self.notice = Some(match self.session.export_notes(&title, &**exporter) {
-            Ok(Some(file)) => format!("Exported to {}", place_of_export(&file)),
-            Ok(None) => "No highlights, notes or bookmarks to export.".into(),
-            Err(error) => format!("Could not export: {error}"),
+            Ok(Some(file)) => say::exported_to(place_of_export(&file)),
+            Ok(None) => say::NOTHING_TO_EXPORT.into(),
+            Err(error) => say::cannot_export(trouble(&error)),
         });
     }
 
@@ -638,7 +639,7 @@ impl Reader {
     /// Say what went wrong with saving, if anything did.
     fn report(&mut self, result: std::io::Result<()>) {
         if let Err(error) = result {
-            self.notice = Some(format!("Could not save: {error}"));
+            self.notice = Some(say::cannot_save(trouble(&error)));
         }
     }
 
@@ -824,7 +825,7 @@ impl Reader {
             Mouse::Release => match self.pressed.take() {
                 Some(true) if self.session.selection().is_some() => {
                     self.marked = None;
-                    self.notice = Some("H: highlight · M: note · Ctrl+C: copy · Esc: clear".into());
+                    self.notice = Some(say::KEYS_SELECTION.into());
                 }
                 Some(_) => {
                     self.session.clear_selection();
@@ -844,7 +845,7 @@ impl Reader {
         }
         if let Some(id) = self.session.annotation_at(px, py).map(|annotation| annotation.id) {
             self.marked = Some(id);
-            self.notice = Some("H: another colour · M: note · Del: remove".into());
+            self.notice = Some(say::KEYS_MARKED.into());
         } else if self.marked.take().is_some() {
         } else if column < width / 3 {
             self.turn(Session::prev_page);
@@ -878,7 +879,7 @@ impl Reader {
     pub fn paint(&mut self, grid: &mut Grid) {
         grid.clear(self.palette.text);
         if self.size.0 < SMALLEST.0 || self.size.1 < SMALLEST.1 {
-            grid.put(0, 0, "Too small", self.palette.text);
+            grid.put(0, 0, say::TOO_SMALL.text(), self.palette.text);
             return;
         }
         let frame = self.frame();
@@ -897,11 +898,11 @@ impl Reader {
         match &self.prompt {
             Some((asking, text)) => {
                 let label = match asking {
-                    Asking::Search => "Search: ",
-                    Asking::Place => "Go to page: ",
-                    Asking::Note(_) => "Note: ",
+                    Asking::Search => say::ASK_WORDS,
+                    Asking::Place => say::ASK_PLACE,
+                    Asking::Note(_) => say::ASK_NOTE,
                 };
-                draw_prompt(grid, y, label, text, &palette);
+                draw_prompt(grid, y, &format!("{label} "), text, &palette);
             }
             None => draw_status(grid, y, &self.status_left(), &self.status_right(), &palette),
         }
@@ -931,7 +932,7 @@ impl Reader {
         let (x, palette) = (frame.page_x as i32 + 1, &self.palette);
         grid.fill(x, top as i32, width, lines.len() + 1, ' ', palette.panel);
         grid.fill(x, top as i32, width, 1, '─', palette.muted.over(palette.panel));
-        grid.put(x + 1, top as i32, " Note ", palette.panel.bold());
+        grid.put(x + 1, top as i32, &format!(" {} ", say::NOTE_BOX), palette.panel.bold());
         for (line, text) in lines.iter().enumerate() {
             grid.put(x + 1, (top + 1 + line) as i32, text, palette.panel);
         }
@@ -949,7 +950,7 @@ impl Reader {
             return notice.clone();
         }
         if let Some(query) = &self.search {
-            return format!("/{query}   N: next · P: previous · H: highlight · Esc: end");
+            return say::keys_searching(query);
         }
         self.session.section_title().map_or_else(|| self.book_title(), str::to_owned)
     }

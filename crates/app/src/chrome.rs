@@ -4,10 +4,11 @@
 
 use std::borrow::Cow;
 
+use cogitata_engine::HelpSection;
 use cogitata_fonts::{Family, FontBackend, FontKey};
+use cogitata_locale::{line_end, say};
 use cogitata_render::{draw_text, Canvas, Color, Theme};
 
-use crate::command::HelpSection;
 use crate::icons::fill_shape;
 
 pub const UI_FONT: FontKey = FontKey::regular(Family::Sans);
@@ -121,9 +122,11 @@ pub fn wrap(fonts: &dyn FontBackend, font: FontKey, px: f32, text: &str, width: 
             }
             for ch in word.chars() {
                 let advance = fonts.advance(font, px, ch);
-                if used + advance > width && !line.is_empty() {
-                    lines.push(std::mem::take(&mut line));
-                    used = 0.0;
+                // Only a word longer than a line is taken apart.
+                if word_width > width && used + advance > width && !line.is_empty() {
+                    let next = line.split_off(line_end(&line, ch));
+                    lines.push(std::mem::replace(&mut line, next));
+                    used = fonts.text_width(font, px, &line);
                 }
                 line.push(ch);
                 used += advance;
@@ -184,7 +187,7 @@ pub fn draw_sheet(
     let line_height = (px * 1.45).round();
     let (x, width) = column;
 
-    let body = if sheet.body.is_empty() && !sheet.editing { "No note yet." } else { sheet.body };
+    let body = if sheet.body.is_empty() && !sheet.editing { say::NO_NOTE_YET.text() } else { sheet.body };
     let mut lines = wrap(fonts, UI_FONT, px, body, width);
     // While typing, the end of the note is what must stay visible.
     let hidden = lines.len().saturating_sub(SHEET_MAX_LINES);
@@ -254,6 +257,35 @@ pub fn draw_panel_heading(
     (x, panel_width, rule_y)
 }
 
+/// A line of the help screen.
+enum HelpLine {
+    Title(&'static str),
+    /// Keys, and what they do beside them. Either goes on in the lines
+    /// below where it is long, and is empty where it has ended.
+    Entry(String, String),
+    /// Keys alone, in a narrow window: what they do is under them.
+    Keys(Cow<'static, str>),
+    Under(String),
+    Blank,
+}
+
+/// The keys of an entry in lines of at most `width`. Keys stand two spaces
+/// apart ("PgDn  Right"): a line ends between two of them if it can.
+fn wrap_keys(fonts: &dyn FontBackend, px: f32, keys: &str, width: f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for key in keys.split("  ") {
+        if let Some(line) = lines.last_mut() {
+            let longer = format!("{line}  {key}");
+            if fonts.text_width(UI_FONT, px, &longer) <= width {
+                *line = longer;
+                continue;
+            }
+        }
+        lines.extend(wrap(fonts, UI_FONT, px, key, width));
+    }
+    lines
+}
+
 /// Draw the help screen: every section with its keys and what they do, in
 /// two columns where the view is wide enough. `scroll` is the first row
 /// shown; it is clamped to what can actually be scrolled.
@@ -265,31 +297,54 @@ pub fn draw_help(
     sections: &[HelpSection],
     scroll: &mut usize,
 ) {
-    let (x, panel_width, rule_y) =
-        draw_panel_heading(canvas, fonts, theme, scale, HELP_MAX_WIDTH, "Keys and mouse");
+    let heading = say::HELP_TITLE.text();
+    let (x, panel_width, rule_y) = draw_panel_heading(canvas, fonts, theme, scale, HELP_MAX_WIDTH, heading);
     let px = ROW_PX * scale;
     let small = STATUS_PX * scale;
     let row_height = (HELP_ROW_HEIGHT * scale).round();
     let padding = PANEL_PADDING * scale;
 
-    let keys = sections.iter().flat_map(|section| section.entries).map(|entry| entry.0);
-    let widest_keys = keys.map(|keys| fonts.text_width(UI_FONT, px, keys)).fold(0.0, f32::max);
+    let entries = sections.iter().flat_map(|section| section.entries);
+    let widest_keys =
+        entries.map(|entry| fonts.text_width(UI_FONT, px, &entry.0.words())).fold(0.0, f32::max);
     // In a narrow window keys and what they do do not fit side by side:
     // the key goes above its description, each on a line of its own.
     let stacked = panel_width < widest_keys + px * 1.4 + 150.0 * scale;
-    let per_entry = if stacked { 2 } else { 1 };
-
-    // A section takes a row for its title, its entries and a blank one.
-    let rows =
-        |sections: &[HelpSection]| sections.iter().map(|s| s.entries.len() * per_entry + 2).sum::<usize>();
-    // With two columns, the first takes whole sections up to half the rows.
-    let mut split = sections.len();
-    if panel_width >= HELP_TWO_COLUMNS * scale {
-        split = (1..sections.len()).find(|&n| rows(&sections[..n]) * 2 >= rows(sections)).unwrap_or(split);
-    }
-    let columns = [&sections[..split], &sections[split..]];
+    let two_columns = panel_width >= HELP_TWO_COLUMNS * scale && sections.len() > 1;
     let column_gap = px * 2.5;
-    let column_width = if split < sections.len() { (panel_width - column_gap) / 2.0 } else { panel_width };
+    let column_width = if two_columns { (panel_width - column_gap) / 2.0 } else { panel_width };
+    let key_width = widest_keys.min(column_width * 0.5) + px * 1.4;
+    let indent = px * 0.9;
+
+    let set = |section: &HelpSection| {
+        let mut lines = vec![HelpLine::Title(section.title.text())];
+        for (press, action) in section.entries {
+            let keys = press.words();
+            if stacked {
+                lines.push(HelpLine::Keys(keys));
+                let parts = wrap(fonts, UI_FONT, px, action.text(), column_width - indent);
+                lines.extend(parts.into_iter().map(HelpLine::Under));
+            } else {
+                let mut keys = wrap_keys(fonts, px, &keys, key_width - px).into_iter();
+                let mut parts = wrap(fonts, UI_FONT, px, action.text(), column_width - key_width).into_iter();
+                loop {
+                    let (keys, part) = (keys.next(), parts.next());
+                    if keys.is_none() && part.is_none() {
+                        break;
+                    }
+                    lines.push(HelpLine::Entry(keys.unwrap_or_default(), part.unwrap_or_default()));
+                }
+            }
+        }
+        lines.push(HelpLine::Blank);
+        lines
+    };
+    let set: Vec<Vec<HelpLine>> = sections.iter().map(set).collect();
+    // With two columns, the first takes whole sections up to half the rows.
+    let rows = |sections: &[Vec<HelpLine>]| sections.iter().map(Vec::len).sum::<usize>();
+    let half = |&n: &usize| rows(&set[..n]) * 2 >= rows(&set);
+    let split = if two_columns { (1..set.len()).find(half).unwrap_or(set.len()) } else { set.len() };
+    let columns = [&set[..split], &set[split..]];
 
     let list_y = rule_y + row_height * 0.5;
     let footer = small * 2.4;
@@ -298,56 +353,36 @@ pub fn draw_help(
     let tallest = columns.iter().map(|column| rows(column).saturating_sub(1)).max().unwrap_or(0);
     *scroll = (*scroll).min(tallest.saturating_sub(visible));
 
-    let key_width = widest_keys.min(column_width * 0.5) + px * 1.4;
-
     for (index, column) in columns.iter().enumerate() {
         let left = x + index as f32 * (column_width + column_gap);
-        let mut row = 0;
-        let baseline = |row: &mut usize| {
-            let shown = (*scroll..*scroll + visible).contains(row);
-            let y = list_y + (row.wrapping_sub(*scroll)) as f32 * row_height + (row_height + px * 0.7) / 2.0;
-            *row += 1;
-            shown.then_some(y)
-        };
-        for section in *column {
-            if let Some(y) = baseline(&mut row) {
-                draw_text(canvas, fonts, UI_BOLD, px, left, y, section.title, theme.text);
-            }
-            for (keys, action) in section.entries {
-                if stacked {
-                    if let Some(y) = baseline(&mut row) {
-                        let keys = elide(fonts, UI_FONT, px, keys, column_width);
-                        draw_text(canvas, fonts, UI_FONT, px, left, y, &keys, theme.link);
-                    }
-                    if let Some(y) = baseline(&mut row) {
-                        let indent = px * 0.9;
-                        let action = elide(fonts, UI_FONT, px, action, column_width - indent);
-                        // Nearer to its key than to the next one.
-                        draw_text(
-                            canvas,
-                            fonts,
-                            UI_FONT,
-                            px,
-                            left + indent,
-                            y - row_height * 0.18,
-                            &action,
-                            theme.text,
-                        );
-                    }
-                } else if let Some(y) = baseline(&mut row) {
-                    let keys = elide(fonts, UI_FONT, px, keys, key_width - px);
-                    draw_text(canvas, fonts, UI_FONT, px, left, y, &keys, theme.link);
-                    let action = elide(fonts, UI_FONT, px, action, column_width - key_width);
-                    draw_text(canvas, fonts, UI_FONT, px, left + key_width, y, &action, theme.text);
+        for (row, line) in
+            column.iter().flat_map(|lines| lines.iter()).skip(*scroll).take(visible).enumerate()
+        {
+            let y = list_y + row as f32 * row_height + (row_height + px * 0.7) / 2.0;
+            let mut write =
+                |font, x, y, text: &str, color| draw_text(canvas, fonts, font, px, x, y, text, color);
+            match line {
+                HelpLine::Title(title) => _ = write(UI_BOLD, left, y, title, theme.text),
+                HelpLine::Entry(keys, action) => {
+                    write(UI_FONT, left, y, keys, theme.link);
+                    write(UI_FONT, left + key_width, y, action, theme.text);
                 }
+                HelpLine::Keys(keys) => {
+                    let keys = elide(fonts, UI_FONT, px, keys, column_width);
+                    write(UI_FONT, left, y, &keys, theme.link);
+                }
+                // Nearer to its key than to the next one.
+                HelpLine::Under(action) => {
+                    write(UI_FONT, left + indent, y - row_height * 0.18, action, theme.text);
+                }
+                HelpLine::Blank => {}
             }
-            row += 1;
         }
     }
 
-    let hint = if tallest > visible { "Esc close  ·  Up and Down scroll" } else { "Esc close" };
+    let hint = if tallest > visible { say::HELP_FOOT_SCROLL } else { say::HELP_FOOT };
     let baseline = canvas.height() as f32 - padding;
-    draw_text(canvas, fonts, UI_FONT, small, x, baseline, hint, theme.muted);
+    draw_text(canvas, fonts, UI_FONT, small, x, baseline, hint.text(), theme.muted);
 }
 
 #[cfg(test)]
@@ -357,6 +392,22 @@ pub(crate) mod tests {
     use cogitata_fonts::{FontMetrics, GlyphBitmap, GlyphSource, VMetrics};
 
     use super::*;
+
+    #[test]
+    fn a_line_ends_between_words_and_never_before_a_closing_mark() {
+        let wrapped = |text: &str, letters: usize| {
+            let letter = BlockFont.advance(UI_FONT, 10.0, 'a');
+            wrap(&BlockFont, UI_FONT, 10.0, text, letter * letters as f32 + 0.1)
+        };
+        assert_eq!(wrapped("the lower edge", 10), ["the lower", "edge"]);
+        assert_eq!(wrapped("extraordinary", 10), ["extraordin", "ary"]);
+        assert_eq!(wrapped("书签、菜单", 2), ["书", "签、", "菜单"]);
+        assert_eq!(wrapped("如纸质书），或", 5), ["如纸质", "书），或"]);
+        let keys = |keys: &str, letters: usize| {
+            wrap_keys(&BlockFont, 10.0, keys, BlockFont.advance(UI_FONT, 10.0, 'a') * letters as f32 + 0.1)
+        };
+        assert_eq!(keys("Shift+Space  PgUp  Left", 17), ["Shift+Space  PgUp", "Left"]);
+    }
 
     /// A font for tests: every character half as wide as it is tall.
     pub(crate) struct BlockFont;

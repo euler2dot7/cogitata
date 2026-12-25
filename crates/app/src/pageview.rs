@@ -15,6 +15,7 @@
 use std::rc::Rc;
 
 use cogitata_engine::PageMode;
+use cogitata_locale::{say, Text};
 use cogitata_model::PageSource;
 use cogitata_render::{Canvas, Color, Theme};
 
@@ -476,28 +477,28 @@ impl PageView {
 
     /// Switch between fitting the page and fitting the width; the
     /// name of what is fitted now, for the status line.
-    pub fn next_fit(&mut self) -> &'static str {
+    pub fn next_fit(&mut self) -> Text {
         self.set_zoom(if self.arrangement.zoom == Zoom::FitPage { Zoom::FitWidth } else { Zoom::FitPage });
         match (self.arrangement.zoom, self.arrangement.trim) {
-            (Zoom::FitPage, false) => "Fit page",
-            (Zoom::FitPage, true) => "Fit page, margins trimmed",
-            (_, false) => "Fit width",
-            (_, true) => "Fit width, margins trimmed",
+            (Zoom::FitPage, false) => say::FITTED_PAGE,
+            (Zoom::FitPage, true) => say::FITTED_PAGE_TRIMMED,
+            (_, false) => say::FITTED_WIDTH,
+            (_, true) => say::FITTED_WIDTH_TRIMMED,
         }
     }
 
     /// Leave the pages' margins out, or show them again. With `on`
     /// the margins are measured on the pages around here.
-    pub fn set_trim(&mut self, on: bool, source: &dyn PageSource) -> &'static str {
+    pub fn set_trim(&mut self, on: bool, source: &dyn PageSource) -> Text {
         self.arrangement.trim = on;
         if on {
             self.measure_margins(source);
         }
         self.lay_out();
         match (on, self.margins == [[0.0; 4]; 2]) {
-            (false, _) => "Whole pages, with their margins",
-            (true, true) => "These pages have no margins to trim",
-            (true, false) => "Margins trimmed: the text fills the window",
+            (false, _) => say::MARGINS_SHOWN,
+            (true, true) => say::MARGINS_NONE,
+            (true, false) => say::MARGINS_ARE_TRIMMED,
         }
     }
 
@@ -528,13 +529,13 @@ impl PageView {
     }
 
     /// In pairs, let the first page stand alone or not.
-    pub fn set_cover(&mut self, cover: bool) -> &'static str {
+    pub fn set_cover(&mut self, cover: bool) -> Text {
         self.arrangement.cover = cover;
         self.lay_out();
         if cover {
-            "Pairs as in a book: the cover alone, then 2-3, 4-5"
+            say::PAIRS_AS_IN_A_BOOK
         } else {
-            "Pairs from the first page: 1-2, 3-4"
+            say::PAIRS_FROM_FIRST
         }
     }
 
@@ -1045,9 +1046,9 @@ mod tests {
         assert_eq!((pages.rows[0].scale, pages.rows[0].x, pages.rows[0].height), (0.5, 150.0, 400.0));
         assert!((pages.zoom_factor() - 0.375).abs() < 1e-3, "half of 96/72");
         // As wide as the view.
-        assert_eq!(pages.next_fit(), "Fit width");
+        assert_eq!(pages.next_fit(), say::FITTED_WIDTH);
         assert_eq!((pages.rows[0].scale, pages.rows[0].x, pages.rows[0].height), (1.0, 0.0, 806.0));
-        assert_eq!((pages.next_fit(), pages.arrangement().zoom), ("Fit page", Zoom::FitPage));
+        assert_eq!((pages.next_fit(), pages.arrangement().zoom), (say::FITTED_PAGE, Zoom::FitPage));
         // A chosen zoom: 100% is 96 pixels to the inch.
         pages.set_zoom(Zoom::Custom(1.5));
         assert_eq!((pages.rows[0].scale, pages.zoom_factor()), (2.0, 1.5));
@@ -1059,7 +1060,7 @@ mod tests {
     fn trimming_fits_the_text_not_the_sheet() {
         // The print is the middle half of each page, both ways.
         let (book, mut pages) = view(Zoom::FitPage, PageMode::One, (600, 400));
-        assert_eq!(pages.set_trim(true, &book), "Margins trimmed: the text fills the window");
+        assert_eq!(pages.set_trim(true, &book), say::MARGINS_ARE_TRIMMED);
         let frame = pages.visible()[0];
         // Nearly twice the size: the block (and a sliver of margin)
         // fills the height of the view.
@@ -1081,7 +1082,7 @@ mod tests {
         pages.set_mode(PageMode::Two);
         let frames = pages.visible();
         assert_eq!(frames[1].x - (frames[0].x + frames[0].width), 18.0);
-        assert_eq!(pages.set_trim(false, &book), "Whole pages, with their margins");
+        assert_eq!(pages.set_trim(false, &book), say::MARGINS_SHOWN);
         assert_eq!(pages.visible()[0].origin, (pages.visible()[0].x, pages.visible()[0].y));
         // Nothing printed: nothing to trim.
         assert_eq!(empty_margins(&[255; 8 * 4 * 3], 8), None);

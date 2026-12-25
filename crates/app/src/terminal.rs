@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use cogitata_engine::{PageMode, Session};
+use cogitata_engine::{explain, PageMode, Session};
 use cogitata_model::Target;
 use cogitata_tui::{CellMetrics, ColorDepth, Console, Plain, Preferences, Reader, Terminal, THEMES};
 
@@ -28,7 +28,7 @@ pub fn run(args: Args) -> Result<(), Error> {
         )
         .into());
     }
-    let book = book::open_text(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let book = book::open_text(&path).map_err(|e| format!("{}: {}", path.display(), explain(&e)))?;
 
     // The same key as the window's: one place in the book, one set of marks.
     let key = book_key(&path);

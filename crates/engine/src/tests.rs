@@ -489,18 +489,18 @@ fn a_chapter_scrolls_out_of_view_before_the_next_one_begins() {
     // the next chapter under it - the page empties first.
     assert!(s.scroll_lines(1));
     assert_eq!((at(&s).0, top(&s), lines(&mut s)), (0, 11, 1));
-    // Another: the next chapter (a notice of two lines) has the page.
+    // Another: the next chapter (a notice of three lines) has the page.
     assert!(s.scroll_lines(1));
-    assert_eq!((at(&s), lines(&mut s)), ((1, 0), 2));
-    assert!(s.scroll_lines(1));
-    assert_eq!((at(&s).0, lines(&mut s)), (1, 1), "its second line on top");
+    assert_eq!((at(&s), lines(&mut s)), ((1, 0), 3));
+    assert!(s.scroll_lines(2));
+    assert_eq!((at(&s).0, lines(&mut s)), (1, 1), "its last line on top");
     assert!(s.scroll_lines(1));
     assert_eq!((at(&s), top(&s), lines(&mut s)), ((2, 0), 0, 5));
     // And back the same way, line by line.
     assert!(s.scroll_lines(-1));
     assert_eq!((at(&s).0, lines(&mut s)), (1, 1));
-    assert!(s.scroll_lines(-1));
-    assert_eq!((at(&s), lines(&mut s)), ((1, 0), 2));
+    assert!(s.scroll_lines(-2));
+    assert_eq!((at(&s), lines(&mut s)), ((1, 0), 3));
     assert!(s.scroll_lines(-1));
     assert_eq!((at(&s).0, top(&s), lines(&mut s)), (0, 11, 1));
     assert!(s.scroll_lines(-1));

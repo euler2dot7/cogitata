@@ -1,7 +1,11 @@
 //! The list of keys, in a box over the page.
 
+use std::borrow::Cow;
+
+use cogitata_locale::say;
+
 use crate::command::HELP;
-use crate::grid::{Grid, Style};
+use crate::grid::Grid;
 use crate::palette::Palette;
 use crate::panel::wrap;
 use crate::width::text_width;
@@ -9,36 +13,39 @@ use crate::width::text_width;
 /// Below this many columns inside the box, what a key does is written
 /// under the key instead of beside it.
 const SIDE_BY_SIDE: usize = 56;
+/// The least width of the column of keys; wider if a language needs it.
 const KEYS_COLUMN: usize = 26;
 const WIDEST: usize = 78;
 
+/// A line of the help: what stands first, in a style that makes it stand
+/// out, and what stands `at` a column beside it.
+#[derive(Debug, Default)]
+struct Line {
+    lead: Cow<'static, str>,
+    title: bool,
+    at: usize,
+    rest: String,
+}
+
 /// Every line of the help, set for a box `width` cells wide inside.
-fn lines(width: usize, palette: &Palette) -> Vec<(String, Style)> {
-    let plain = palette.panel;
-    let keys = palette.accent.over(palette.panel);
+fn lines(width: usize) -> Vec<Line> {
+    let presses = HELP.iter().flat_map(|section| section.entries).map(|(press, _)| press.words());
+    let widest = presses.map(|words| text_width(&words)).max().unwrap_or(0);
+    let column = widest.clamp(KEYS_COLUMN, (width / 2).max(KEYS_COLUMN)) + 2;
     let mut out = Vec::new();
     for section in HELP {
         if !out.is_empty() {
-            out.push((String::new(), plain));
+            out.push(Line::default());
         }
-        out.push((section.title.to_owned(), plain.bold().underline()));
-        for &(key, what) in section.entries {
-            if width >= SIDE_BY_SIDE {
-                let pad = KEYS_COLUMN.saturating_sub(text_width(key));
-                let room = width.saturating_sub(KEYS_COLUMN + 2);
-                for (number, part) in wrap(what, room).into_iter().enumerate() {
-                    let lead = if number == 0 {
-                        format!("{key}{}", " ".repeat(pad))
-                    } else {
-                        " ".repeat(KEYS_COLUMN)
-                    };
-                    out.push((format!("{lead}  {part}"), if number == 0 { keys } else { plain }));
-                }
-            } else {
-                out.push((key.to_owned(), keys));
-                out.extend(
-                    wrap(what, width.saturating_sub(2)).into_iter().map(|part| (format!("  {part}"), plain)),
-                );
+        out.push(Line { lead: section.title.text().into(), title: true, ..Line::default() });
+        for (press, what) in section.entries {
+            let mut lead = press.words();
+            let at = if width >= SIDE_BY_SIDE { column } else { 2 };
+            if width < SIDE_BY_SIDE {
+                out.push(Line { lead: std::mem::take(&mut lead), ..Line::default() });
+            }
+            for rest in wrap(what.text(), width.saturating_sub(at)) {
+                out.push(Line { lead: std::mem::take(&mut lead), title: false, at, rest });
             }
         }
     }
@@ -53,7 +60,7 @@ pub fn draw_help(grid: &mut Grid, scroll: usize, palette: &Palette) -> usize {
         return 0;
     }
     let inner = (columns - 6).min(WIDEST);
-    let all = lines(inner, palette);
+    let all = lines(inner);
     let shown = all.len().min(rows - 4);
     let furthest = all.len() - shown;
     let scroll = scroll.min(furthest);
@@ -64,21 +71,22 @@ pub fn draw_help(grid: &mut Grid, scroll: usize, palette: &Palette) -> usize {
     grid.fill(x, y, width, height, ' ', palette.panel);
     grid.fill(x, y, width, 1, '─', frame);
     grid.fill(x, y + height as i32 - 1, width, 1, '─', frame);
-    grid.put(x + 2, y, " Keys and mouse ", palette.panel.bold());
-    let foot = if furthest > 0 { " Up, Down: more · Esc: close " } else { " Esc: close " };
-    grid.put_within(x + 2, y + height as i32 - 1, width.saturating_sub(4), foot, frame);
+    let title = format!(" {} ", say::HELP_TITLE);
+    grid.put_within(x + 2, y, inner, &title, palette.panel.bold());
+    let foot = format!(" {} ", if furthest > 0 { say::HELP_MORE } else { say::HELP_CLOSE });
+    grid.put_within(x + 2, y + height as i32 - 1, inner, &foot, frame);
 
-    for (line, (text, style)) in all.iter().skip(scroll).take(shown).enumerate() {
+    for (number, line) in all.iter().skip(scroll).take(shown).enumerate() {
         // The keys stand out; what they do is ordinary text beside them.
-        let row = y + 1 + line as i32;
-        let split = if inner >= SIDE_BY_SIDE && *style != palette.panel.bold().underline() {
-            text.char_indices().nth(KEYS_COLUMN).map_or(text.len(), |(at, _)| at)
-        } else {
-            text.len()
+        let row = y + 1 + number as i32;
+        let style = match line.title {
+            true => palette.panel.bold().underline(),
+            false => palette.accent.over(palette.panel),
         };
-        let pen = grid.put_within(x + 2, row, inner, &text[..split], *style);
-        let room = (x + 2 + inner as i32 - pen).max(0) as usize;
-        grid.put_within(pen, row, room, &text[split..], palette.panel);
+        let room = if line.rest.is_empty() { inner } else { line.at.saturating_sub(1) };
+        grid.put_within(x + 2, row, room, &line.lead, style);
+        let rest = inner.saturating_sub(line.at);
+        grid.put_within(x + 2 + line.at as i32, row, rest, &line.rest, palette.panel);
     }
     furthest
 }

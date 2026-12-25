@@ -11,6 +11,7 @@
 use std::time::{Duration, Instant};
 
 use cogitata_fonts::{Family, FontBackend, FontKey};
+use cogitata_locale::{say, Text};
 use cogitata_render::{draw_text, Canvas, Theme};
 
 use crate::chrome::{border, elide, fill_rounded, surface, UI_BOLD, UI_FONT};
@@ -57,12 +58,12 @@ impl BarButton {
     }
 
     /// What the button is and its key, for the tooltip.
-    fn hint(self) -> &'static str {
+    fn hint(self) -> Text {
         match self {
-            BarButton::Sidebar => "Contents, bookmarks, highlights  (T)",
-            BarButton::Bookmark => "Bookmark this page  (B)",
-            BarButton::Appearance => "Appearance: colours, text, pages  (V)",
-            BarButton::Menu => "Menu: search, open a book, help  (F10)",
+            BarButton::Sidebar => say::BAR_SIDEBAR,
+            BarButton::Bookmark => say::BAR_BOOKMARK,
+            BarButton::Appearance => say::BAR_APPEARANCE,
+            BarButton::Menu => say::BAR_MENU,
         }
     }
 }
@@ -258,7 +259,7 @@ impl TopBar {
         if let (Some(button), true) = (self.hovered, due) {
             self.named = true;
             let (x, width) = self.place_of(button);
-            let text = button.hint();
+            let text = button.hint().text();
             let small = 12.5 * scale;
             let (w, h) = (fonts.text_width(UI_FONT, small, text) + 16.0 * scale, 24.0 * scale);
             let limit = (self.width - w - 4.0 * scale).max(4.0 * scale);

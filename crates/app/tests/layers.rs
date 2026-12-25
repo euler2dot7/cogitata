@@ -11,7 +11,7 @@ use std::path::Path;
 
 /// Layers from the inside out.
 const LAYERS: [&[&str]; 6] = [
-    &["model", "zip", "markup", "css", "jpeg", "fonts"],
+    &["model", "locale", "zip", "markup", "css", "jpeg", "fonts"],
     &["epub", "fb2", "pdf", "djvu", "bundled-fonts", "annotations", "layout"],
     &["hyphen", "render"],
     &["engine"],
@@ -26,7 +26,7 @@ const FORMATS: [&str; 4] = ["epub", "fb2", "pdf", "djvu"];
 const FOR_FORMATS: [&str; 4] = ["model", "zip", "markup", "css"];
 /// The libraries from outside, and who may use them.
 const LIBRARIES: [(&str, &[&str]); 8] = [
-    ("miniz_oxide", &["zip", "pdf"]),
+    ("miniz_oxide", &["zip", "pdf", "locale"]),
     ("ab_glyph", &["fonts"]),
     ("image", &["render"]),
     ("zune-jpeg", &["render"]),
@@ -89,6 +89,10 @@ fn a_dependency_in_the_wrong_direction_is_a_fault() {
     );
     assert!(!uses("engine", "cogitata-epub"), "the engine sees books as BookSource");
     assert!(!uses("model", "cogitata-engine") && !uses("layout", "cogitata-render"));
+    assert!(
+        !uses("epub", "cogitata-locale"),
+        "a format says what is wrong as data; people are told in one place"
+    );
     assert!(!uses("pdf", "cogitata-fonts") && !uses("pdf", "cogitata-djvu"));
     assert!(!uses("engine", "winit") && !uses("model", "miniz_oxide") && !uses("new", "cogitata-model"));
 }

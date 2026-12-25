@@ -1,0 +1,348 @@
+# Textos do cogitata em português do Brasil. O original: en.txt.
+
+@name = Português (Brasil)
+@plural = zero-one
+
+[shared]
+# --- Teclas.
+key_space = Espaço
+key_backspace = Backspace
+key_enter = Enter
+key_tab = Tab
+key_shift = Shift
+key_ctrl = Ctrl
+key_esc = Esc
+key_del = Del
+key_home = Home
+key_end = End
+key_pgup = PgUp
+key_pgdn = PgDn
+key_up = Acima
+key_down = Abaixo
+key_left = Esquerda
+key_right = Direita
+key_or = ou
+key_and = e
+key_wheel = roda
+
+# --- Ajuda.
+help_title = Teclas e mouse
+help_reading = Leitura
+help_view = Exibição
+help_mouse = Mouse
+help_general = Geral
+at_drag = Arrastar
+at_click_highlight = Clicar em um destaque
+at_click_link = Clicar em um link
+at_wheel = Roda
+do_next_page = Próxima página
+do_previous_page = Página anterior
+do_scroll = Rolar uma linha
+do_start_or_end = Início ou fim do livro
+do_next_chapter = Próximo capítulo
+do_previous_chapter = Capítulo anterior
+do_go_back = Voltar para onde estava antes de um salto
+do_contents = Sumário
+do_next_tab = Próxima aba
+do_go_to_entry = Ir para o item selecionado
+do_remove_entry = Remover o marcador ou destaque selecionado
+do_pages = Páginas: automático, uma ou duas
+do_search = Pesquisar; depois, Enter ou N próximo, P anterior
+do_highlight_and_note = Destacar e escrever uma nota
+do_bookmark = Adicionar um marcador nesta página ou removê-lo
+do_follow = Seguir o link
+do_help = Esta ajuda
+do_close = Fechar ou cancelar
+do_quit = Sair
+
+# --- Listas do painel lateral.
+contents = Sumário
+bookmarks = Marcadores
+highlights = Destaques
+no_contents = Este livro não tem sumário.
+highlights_and_notes = Destaques e notas
+
+# --- Tema.
+theme_light = Claro
+theme_sepia = Sépia
+theme_dark = Escuro
+
+# --- Mensagens.
+copied = Copiado
+bookmark_removed = Marcador removido
+highlight_removed = Destaque removido
+nothing_to_go_back_to = Não há para onde voltar
+text_in_column = Texto em uma coluna de largura confortável
+pages_one = Páginas: uma
+pages_two = Páginas: duas, lado a lado
+nowhere_to_export = Não há para onde exportar
+exported_to = Exportado para {file}
+nothing_to_export = Não há destaques, notas nem marcadores para exportar
+cannot_export = Não foi possível exportar: {error}
+cannot_save = Não foi possível salvar: {error}
+not_found = Nenhum resultado para “{query}”
+pages_there_are = As páginas vão de 1 a {last}; 40% leva a esse ponto do livro
+file_in = {name}  (em {folder})
+broken_section = Não foi possível exibir esta seção ({error}).
+
+# --- Arquivo de notas exportadas.
+before_first_section = Antes da primeira seção
+on_page = página {page}
+page_of = {page} de {count}
+note_heading = Nota:
+
+# --- Erros de arquivos.
+file_missing = arquivo ou pasta inexistente
+file_forbidden = permissão negada
+disk_full = o disco está cheio
+disk_read_only = o disco é somente leitura
+book_damaged = o livro está danificado ou não é do tipo que o nome indica ({detail})
+book_unsupported = o livro requer um recurso não suportado ({detail})
+book_locked = o livro está protegido: informe a senha com --password
+book_wrong_password = esta senha não abre o livro
+
+[window]
+# --- Ajuda.
+help_sidebar = Painel lateral
+help_fixed_pages = Páginas PDF e DjVu
+at_click_arrow = Clicar na seta pequena
+at_drag_over_text = Arrastar sobre o texto
+at_double_click = Clique duplo
+at_drag_beside_text = Arrastar fora do texto
+at_top_edge = Ponteiro na borda superior
+at_panel_edge = Arrastar a borda do painel
+at_pin = Clicar no alfinete
+at_bottom_edge = Ponteiro na borda inferior
+at_right_button = Botão direito
+at_note_number = Ponteiro no número de uma nota
+at_click_note_number = Clicar no número de uma nota
+at_side_edge = Ponteiro em uma borda lateral
+at_drop_file = Soltar um arquivo na janela
+do_go_forward = Avançar de novo, depois de voltar
+do_go_to_page_or_share = Ir para uma página pelo número (ou para um ponto do livro: 40%)
+do_found_places = Todos os resultados de uma pesquisa
+do_open_or_close_part = Sumário: expandir ou recolher uma seção
+do_fold = Expandir ou recolher uma seção do sumário
+do_appearance = Aparência: cores, tamanho do texto, fonte, entrelinhas, páginas
+do_menu = Menu: pesquisar, ir para a página, abrir um livro, ajuda
+do_text_across = Texto em toda a largura da janela ou em uma coluna
+do_text_size = Aumentar ou diminuir o texto
+do_usual_text_size = Tamanho de texto padrão
+do_colours = Tema: claro, sépia ou escuro (noite)
+do_full_screen = Tela cheia
+do_fit = Ajustar à página inteira ou à largura
+do_trim = Cortar as margens vazias: o texto preenche a janela
+do_select_on_page = Selecionar; Ctrl+C copia, H destaca, M adiciona uma nota
+do_select_word = Selecionar uma palavra
+do_pairs = Pares: capa sozinha (como em um livro) ou a partir da página 1
+do_zoom = Ampliar ou reduzir
+do_whole_page = Voltar à página inteira
+do_move_page = Mover a página
+do_go_to_page = Ir para uma página pelo número
+do_select_text = Selecionar texto
+do_highlight = Destacar a seleção
+do_show_note = Mostrar a nota
+do_change_highlight = Mudar a cor, anotar ou remover
+do_export = Exportar destaques, notas e marcadores para um arquivo ao lado do livro
+do_show_bar = Mostrar a barra: painel, aparência, marcador, menu
+do_resize_panel = Alargar ou estreitar o painel lateral
+do_keep_panel = Manter o painel lateral aberto ao lado da página
+do_progress_line = Capítulos na barra de progresso; um clique leva a esse ponto
+do_context_menu = Menu do que está sob o ponteiro
+do_note_box = A nota em uma caixa; role com a roda do mouse
+do_note_page = A nota em uma página própria; Esc para voltar
+do_turn_page = Faixa com uma seta; um clique vira a página
+do_open_another = Abrir outro livro: um já lido ou de uma pasta
+do_open_dropped = Abrir o arquivo
+help_foot = Esc fechar
+help_foot_scroll = Esc fechar  ·  Acima e Abaixo rolar
+
+# --- Botões da barra.
+bar_sidebar = Sumário, marcadores, destaques  (T)
+bar_bookmark = Adicionar um marcador nesta página  (B)
+bar_appearance = Aparência: cores, texto, páginas  (V)
+bar_menu = Menu: pesquisar, abrir um livro, ajuda  (F10)
+
+# --- Menus.
+search = Pesquisar
+go_to_page = Ir para a página
+open_a_book = Abrir um livro
+export_notes = Exportar notas
+full_screen = Tela cheia
+appearance = Aparência
+copy = Copiar
+highlight = Destacar
+highlight_with_note = Destacar com uma nota
+search_for_this = Pesquisar este texto
+change_colour = Mudar a cor
+edit_note = Editar a nota
+write_note = Escrever uma nota
+copy_text = Copiar o texto
+remove_highlight = Remover o destaque
+follow_link = Seguir o link
+copy_address = Copiar o endereço
+remove_bookmark = Remover o marcador
+bookmark_this_page = Adicionar um marcador
+back = Voltar
+forward = Avançar
+
+# --- Painel de aparência.
+look_theme = Tema
+look_pages = Páginas
+look_zoom = Zoom
+look_fit = Ajuste
+look_margins = Margens
+look_cover = Capa
+look_text_size = Tamanho do texto
+look_font = Fonte
+look_line_spacing = Entrelinhas
+look_text_width = Largura do texto
+pages_auto = Auto
+page_one = Uma
+page_two = Duas
+fit_page = Página
+fit_width = Largura
+margins_whole = Inteiras
+margins_trimmed = Cortadas
+cover_paired = Em par
+cover_alone = Sozinha
+font_serif = Com serifa
+font_sans = Sem serifa
+margins_narrow = Estreitas
+margins_medium = Médias
+margins_wide = Largas
+width_narrow = Estreita
+width_full = Total
+
+# --- Mensagens.
+cannot_copy = Não foi possível copiar: instale o wl-clipboard ou o xclip
+select_first = Selecione primeiro um texto com o mouse
+select_or_click_first = Selecione primeiro um texto ou clique em um destaque
+click_highlight_first = Clique primeiro em um destaque
+page_bookmarked = Marcador adicionado
+untitled = Sem título
+window_too_narrow = A janela é estreita demais para manter o painel ao lado da página
+text_across = Texto em toda a largura da janela
+text_across_one_page = Texto em toda a largura da janela quando só uma página é exibida (D)
+pages_auto_two = Páginas: automático (duas, pois a janela é larga)
+pages_auto_one = Páginas: automático (uma, pois a janela é alta)
+pages_auto_when_wide = Páginas: automático, duas se a janela for larga o bastante
+pages_always_one = Páginas: sempre uma
+pages_always_two = Páginas: sempre duas
+pages_two_once_wider = Páginas: duas, quando a janela for mais larga ou o texto menor
+zoom_is = Zoom: {percent}%
+percent_is = {percent}%
+decimal_point = ,
+fitted_page = Ajustado à página
+fitted_page_trimmed = Ajustado à página, margens cortadas
+fitted_width = Ajustado à largura
+fitted_width_trimmed = Ajustado à largura, margens cortadas
+margins_shown = Páginas inteiras, com as margens
+margins_none = Estas páginas não têm margens para cortar
+margins_are_trimmed = Margens cortadas: o texto preenche a janela
+pairs_as_in_a_book = Pares como em um livro: a capa sozinha, depois 2-3, 4-5
+pairs_from_first = Pares a partir da primeira página: 1-2, 3-4
+fitting_is_for_pages = O ajuste de página é para PDF e DjVu; o texto se adapta sozinho
+only_for_pdf = Disponível somente para páginas PDF
+pages_up_to = As páginas vão de 1 a {last}
+link_inside = Este link leva a um ponto do próprio livro
+external_link = Link externo: {address}
+nothing_to_go_forward_to = Não há para onde avançar
+
+# --- Durante a digitação; “|” é o cursor.
+ask_page = Ir para a página: {typed}|   (1–{last})   Enter ir  ·  Esc cancelar
+ask_search = Pesquisar: {typed}|   Enter pesquisar  ·  Esc cancelar
+keys_found = “{query}”   Enter ou N próximo  ·  P anterior  ·  L lista  ·  Esc concluir
+keys_found_on_page = “{query}”: {number} de {total} na página {page}   Enter ou N próximo  ·  P anterior  ·  L lista  ·  Esc concluir
+keys_selected = H destacar  ·  M destacar com uma nota  ·  Ctrl+C copiar  ·  Esc cancelar
+keys_copy = Ctrl+C copiar
+keys_copy_or_cancel = Ctrl+C copiar  ·  Esc cancelar
+keys_writing = Enter salvar  ·  Shift+Enter nova linha  ·  Esc cancelar
+keys_highlight = M nota  ·  H cor  ·  Del remover  ·  Esc fechar
+nothing_to_look_for = Não há nada para pesquisar
+not_found_scan = Nenhum resultado para “{query}” (esta página não tem texto: foi digitalizada?)
+looking_for = Pesquisando “{query}”…
+places_found = “{query}”: {count} resultado | “{query}”: {count} resultados
+places_first = “{query}”: exibindo {count} resultado | “{query}”: os primeiros {count} resultados
+places_so_far = “{query}”: {count} resultado até agora… | “{query}”: {count} resultados até agora…
+
+# --- Painel lateral.
+no_bookmarks = Ainda não há marcadores.\nPressione B para adicionar um na página que você está lendo.
+no_highlights = Ainda não há destaques.\nArraste sobre o texto para selecioná-lo e pressione H para destacá-lo ou M para adicionar uma nota.
+looking = Pesquisando…
+page_number = Página {page}
+section_number = Seção {number}
+title_and_page = {title}   página {page}
+
+# --- Notas.
+no_note_yet = Ainda não há nota.
+note = Nota
+note_scrolls = Nota  ·  role com a roda do mouse ou as setas
+keys_note_page = Esc voltar  ·  Enter ir para o local no livro
+
+# --- Abrir um livro.
+browse_folders = Explorar pastas
+recent_books = Livros recentes
+recently_read = Lidos recentemente
+folder_up = Pasta superior
+missing = não encontrado
+no_recent_books = Os livros que você ler aparecerão aqui.
+cannot_read_folder = Não foi possível ler esta pasta: {error}
+empty_folder = Não há livros nem pastas aqui.
+keys_open_folder = Enter abrir  ·  Backspace pasta superior  ·  Esc fechar
+keys_open_recent = Enter abrir  ·  Esc fechar
+just_now = agora mesmo
+yesterday = ontem
+hours_ago = há {count} hora | há {count} horas
+days_ago = há {count} dia | há {count} dias
+weeks_ago = há {count} semana | há {count} semanas
+months_ago = há {count} mês | há {count} meses
+years_ago = há {count} ano | há {count} anos
+
+[terminal]
+# --- Ajuda.
+help_links_and_search = Links e pesquisa
+help_side_panel = Painel lateral
+help_marks = Anotações
+at_click_page_edge = Clicar na borda da página
+at_click_progress = Clicar no progresso
+do_go_to_place = Ir para uma página (ou para 40%)
+do_step_links = Link seguinte ou anterior da página
+do_follow_link = Seguir o link
+do_select = Selecionar texto (o que a pesquisa encontra também é selecionado)
+do_highlight_again = Destacar a seleção; de novo para mudar a cor
+do_show_note_then = Mostrar a nota; depois, H, M ou Del
+do_export_marks = Exportar as anotações para um arquivo ao lado do livro
+do_copy_selection = Copiar a seleção
+do_text_across_terminal = Texto em toda a largura do terminal ou em uma coluna
+do_column = Alargar ou estreitar a coluna
+do_usual_width = Largura padrão
+do_terminal_colours = Tema: o do terminal, claro, sépia ou escuro
+do_turn_either_way = Página anterior ou próxima
+do_go_there = Ir para esse ponto
+do_draw_again = Redesenhar a tela
+help_more = Acima, Abaixo: mais · Esc: fechar
+help_close = Esc: fechar
+
+# --- Mensagens.
+theme_terminal = Terminal
+colours_are = Tema: {theme}
+column_is = Coluna: {count} letra no máximo | Coluna: {count} letras no máximo
+text_across_terminal = Texto em toda a largura do terminal
+pages_where_they_fit = Páginas: duas se couberem
+bookmarked = Marcador adicionado. Shift+B mostra os marcadores
+end_of_book = Não há mais páginas nessa direção
+no_links = Não há links nesta página
+keys_link = Enter segue o link; Backspace volta
+keys_marked = H: outra cor · M: nota · Del: remover
+keys_just_marked = Destacado. H: outra cor · M: nota · Del: remover
+select_or_find_first = Selecione primeiro um texto: arraste sobre ele ou pesquise com /
+keys_selection = H: destacar · M: nota · Ctrl+C: copiar · Esc: desmarcar
+keys_searching = /{query}   N: próximo · P: anterior · H: destacar · Esc: concluir
+too_small = Janela muito pequena
+ask_words = Pesquisar:
+ask_place = Ir para a página:
+ask_note = Nota:
+note_box = Nota
+no_bookmarks_here = Ainda não há marcadores. Feche este painel e pressione B para adicionar um na página que você está lendo.
+no_highlights_here = Ainda não há destaques. Selecione um texto com o mouse ou pesquise com /; depois, pressione H.

@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use cogitata_fonts::{Family, FontBackend, Recast};
+use cogitata_locale::say;
 
 /// The typeface of the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -37,10 +38,18 @@ pub enum Margins {
 impl Typeface {
     pub const ALL: [Self; 2] = [Self::Serif, Self::Sans];
 
+    /// What it is saved by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Serif => "serif",
+            Self::Sans => "sans",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
-            Self::Serif => "Serif",
-            Self::Sans => "Sans",
+            Self::Serif => say::FONT_SERIF.text(),
+            Self::Sans => say::FONT_SANS.text(),
         }
     }
 
@@ -56,12 +65,18 @@ impl Typeface {
 impl Spacing {
     pub const ALL: [Self; 3] = [Self::Close, Self::Middle, Self::Open];
 
-    pub fn label(self) -> &'static str {
+    /// What it is saved by: a number.
+    pub fn name(self) -> &'static str {
         match self {
             Self::Close => "1.4",
             Self::Middle => "1.5",
             Self::Open => "1.6",
         }
+    }
+
+    /// The same number, as it is written in the language spoken.
+    pub fn label(self) -> String {
+        self.name().replace('.', say::DECIMAL_POINT.text())
     }
 
     /// Line height as a multiple of the text size.
@@ -77,11 +92,20 @@ impl Spacing {
 impl Margins {
     pub const ALL: [Self; 3] = [Self::Narrow, Self::Medium, Self::Wide];
 
+    /// What it is saved by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Narrow => "narrow",
+            Self::Medium => "medium",
+            Self::Wide => "wide",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
-            Self::Narrow => "Narrow",
-            Self::Medium => "Medium",
-            Self::Wide => "Wide",
+            Self::Narrow => say::MARGINS_NARROW.text(),
+            Self::Medium => say::MARGINS_MEDIUM.text(),
+            Self::Wide => say::MARGINS_WIDE.text(),
         }
     }
 
@@ -95,8 +119,7 @@ impl Margins {
     }
 }
 
-/// The value whose label (which is also what it is saved by) is `name`,
-/// whatever the case of its letters.
-pub fn named<T: Copy>(all: &[T], label: impl Fn(T) -> &'static str, name: &str) -> Option<T> {
-    all.iter().copied().find(|&value| label(value).eq_ignore_ascii_case(name))
+/// The value saved by a name.
+pub fn named<T: Copy>(all: &[T], name_of: impl Fn(T) -> &'static str, name: &str) -> Option<T> {
+    all.iter().copied().find(|&value| name_of(value).eq_ignore_ascii_case(name))
 }

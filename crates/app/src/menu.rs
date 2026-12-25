@@ -1,7 +1,10 @@
 //! A small menu: things to do, each with the key that does the same. It drops from a button of the top bar,
 //! or comes up where the pointer is (the menu of the right button).
 
+use std::borrow::Cow;
+
 use cogitata_fonts::FontBackend;
+use cogitata_locale::Text;
 use cogitata_render::{draw_text, Canvas, Theme};
 
 use crate::chrome::{border, draw_popup, surface, UI_FONT};
@@ -16,9 +19,9 @@ const RULE_SPACE: f32 = 9.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuItem {
-    pub label: &'static str,
+    pub label: Text,
     /// The key that does the same.
-    pub keys: &'static str,
+    pub keys: Cow<'static, str>,
     pub command: Command,
     /// The item starts a new group: a line is drawn above it.
     pub new_group: bool,
@@ -89,7 +92,7 @@ impl Menu {
     /// What the items say, in order.
     #[cfg(test)]
     pub fn labels(&self) -> Vec<&'static str> {
-        self.items.iter().map(|item| item.label).collect()
+        self.items.iter().map(|item| item.label.text()).collect()
     }
 
     /// The command of the item the keys are on.
@@ -135,9 +138,13 @@ impl Menu {
         let room = view_height - hangs_from - groups * rule_space - 16.0 * scale;
         let row_height =
             (ROW_HEIGHT * scale).min(room / self.items.len().max(1) as f32).max(px * 1.25).round();
-        let labels =
-            self.items.iter().map(|item| fonts.text_width(UI_FONT, px, item.label)).fold(0.0, f32::max);
-        let keys = self.items.iter().map(|item| fonts.text_width(UI_FONT, px, item.keys)).fold(0.0, f32::max);
+        let labels = self
+            .items
+            .iter()
+            .map(|item| fonts.text_width(UI_FONT, px, item.label.text()))
+            .fold(0.0, f32::max);
+        let keys =
+            self.items.iter().map(|item| fonts.text_width(UI_FONT, px, &item.keys)).fold(0.0, f32::max);
         let width = (padding + labels + 4.0 * px + keys + padding).round();
         let height = self.items.len() as f32 * row_height + groups * rule_space + 2.0 * end;
         // Kept inside the window. At the pointer it opens downwards
@@ -169,9 +176,9 @@ impl Menu {
                 canvas.fill_rect(left as i32, y as i32, width as u32, row_height as u32, shade);
             }
             let baseline = y + (row_height + px * 0.7) / 2.0;
-            draw_text(canvas, fonts, UI_FONT, px, left + padding, baseline, item.label, theme.text);
-            let keys_x = left + width - padding - fonts.text_width(UI_FONT, px, item.keys);
-            draw_text(canvas, fonts, UI_FONT, px, keys_x, baseline, item.keys, theme.muted);
+            draw_text(canvas, fonts, UI_FONT, px, left + padding, baseline, item.label.text(), theme.text);
+            let keys_x = left + width - padding - fonts.text_width(UI_FONT, px, &item.keys);
+            draw_text(canvas, fonts, UI_FONT, px, keys_x, baseline, &item.keys, theme.muted);
             y += row_height;
         }
     }
@@ -179,19 +186,21 @@ impl Menu {
 
 #[cfg(test)]
 mod tests {
+    use cogitata_locale::say;
+
     use super::*;
     use crate::chrome::tests::BlockFont;
 
-    fn item(label: &'static str, command: Command, new_group: bool) -> MenuItem {
-        MenuItem { label, keys: "K", command, new_group }
+    fn item(label: Text, command: Command, new_group: bool) -> MenuItem {
+        MenuItem { label, keys: "K".into(), command, new_group }
     }
 
     #[test]
     fn hangs_inside_the_window_and_finds_its_items() {
         let items = vec![
-            item("Fit whole page", Command::FitPage, false),
-            item("Fit width", Command::FitWidth, false),
-            item("Trim margins", Command::Trim, true),
+            item(say::FITTED_PAGE, Command::FitPage, false),
+            item(say::FITTED_WIDTH, Command::FitWidth, false),
+            item(say::SEARCH, Command::Trim, true),
         ];
         let mut menu = Menu::new(items, 390.0, 40.0);
         assert_eq!(menu.chosen(), None, "nothing is chosen by itself");
@@ -219,9 +228,9 @@ mod tests {
     fn at_the_pointer_it_opens_where_there_is_room() {
         let items = || {
             vec![
-                item("Copy", Command::Copy, false),
-                item("Highlight", Command::Highlight, false),
-                item("Search", Command::Search, true),
+                item(say::COPY, Command::Copy, false),
+                item(say::HIGHLIGHT, Command::Highlight, false),
+                item(say::SEARCH, Command::Search, true),
             ]
         };
         let frame = |x: f32, y: f32| {

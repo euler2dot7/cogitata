@@ -1,0 +1,348 @@
+# cogitata 的简体中文文本。说明见 en.txt。
+
+@name = 简体中文
+@plural = none
+
+[shared]
+# --- 按键
+key_space = 空格
+key_backspace = Backspace
+key_enter = Enter
+key_tab = Tab
+key_shift = Shift
+key_ctrl = Ctrl
+key_esc = Esc
+key_del = Del
+key_home = Home
+key_end = End
+key_pgup = PgUp
+key_pgdn = PgDn
+key_up = ↑
+key_down = ↓
+key_left = ←
+key_right = →
+key_or = 或
+key_and = 和
+key_wheel = 滚轮
+
+# --- 帮助
+help_title = 按键与鼠标
+help_reading = 阅读
+help_view = 视图
+help_mouse = 鼠标
+help_general = 常规
+at_drag = 拖动
+at_click_highlight = 单击高亮文字
+at_click_link = 单击链接
+at_wheel = 滚轮
+do_next_page = 下一页
+do_previous_page = 上一页
+do_scroll = 滚动一行
+do_start_or_end = 转到书的开头或结尾
+do_next_chapter = 下一章
+do_previous_chapter = 上一章
+do_go_back = 返回跳转前的位置
+do_contents = 目录
+do_next_tab = 下一个标签页
+do_go_to_entry = 转到所选条目
+do_remove_entry = 删除所选书签或高亮
+do_pages = 页面：自动、单页或双页
+do_search = 搜索；之后按 Enter 或 N 转到下一个，按 P 转到上一个
+do_highlight_and_note = 高亮并写笔记
+do_bookmark = 为本页添加或删除书签
+do_follow = 打开链接
+do_help = 显示本帮助
+do_close = 关闭或取消
+do_quit = 退出
+
+# --- 侧边栏中的列表
+contents = 目录
+bookmarks = 书签
+highlights = 高亮
+no_contents = 本书没有目录。
+highlights_and_notes = 高亮与笔记
+
+# --- 颜色
+theme_light = 浅色
+theme_sepia = 米黄
+theme_dark = 深色
+
+# --- 消息
+copied = 已复制
+bookmark_removed = 已删除书签
+highlight_removed = 已删除高亮
+nothing_to_go_back_to = 没有可返回的位置
+text_in_column = 正文以适合阅读的栏宽显示
+pages_one = 页面：单页
+pages_two = 页面：双页并排
+nowhere_to_export = 没有可导出到的位置
+exported_to = 已导出到 {file}
+nothing_to_export = 没有可导出的高亮、笔记或书签
+cannot_export = 无法导出：{error}
+cannot_save = 无法保存：{error}
+not_found = 未找到“{query}”
+pages_there_are = 页码范围为 1 到 {last}；输入 40% 可转到全书的相应位置
+file_in = {name}（位于 {folder}）
+broken_section = 无法显示此章节（{error}）。
+
+# --- 导出的笔记文件
+before_first_section = 第一节之前
+on_page = 第 {page} 页
+page_of = {page} / {count}
+note_heading = 笔记：
+
+# --- 文件问题
+file_missing = 文件或文件夹不存在
+file_forbidden = 没有权限
+disk_full = 磁盘已满
+disk_read_only = 磁盘为只读
+book_damaged = 书籍已损坏，或实际格式与文件名不符（{detail}）
+book_unsupported = 打开本书所需的功能尚不支持（{detail}）
+book_locked = 书籍已加密：请用 --password 提供密码
+book_wrong_password = 密码不正确，无法打开书籍
+
+[window]
+# --- 窗口版帮助
+help_sidebar = 侧边栏
+help_fixed_pages = PDF 和 DjVu 页面
+at_click_arrow = 单击小箭头
+at_drag_over_text = 在文字上拖动
+at_double_click = 双击
+at_drag_beside_text = 在文字旁拖动
+at_top_edge = 指针移到上边缘
+at_panel_edge = 拖动侧边栏边缘
+at_pin = 单击图钉
+at_bottom_edge = 指针移到下边缘
+at_right_button = 右键单击
+at_note_number = 指针停在注释编号上
+at_click_note_number = 单击注释编号
+at_side_edge = 指针移到左或右边缘
+at_drop_file = 将文件拖放到窗口
+do_go_forward = 返回后再次前进
+do_go_to_page_or_share = 按页码转到某页（或输入 40%：全书的相应位置）
+do_found_places = 列出所有搜索结果
+do_open_or_close_part = 目录：展开或收起条目
+do_fold = 展开或收起目录条目
+do_appearance = 外观：颜色、字号、字体、行距、页面
+do_menu = 菜单：搜索、转到、打开书籍、帮助
+do_text_across = 正文占满窗口，或以窄栏显示
+do_text_size = 增大或减小字号
+do_usual_text_size = 默认字号
+do_colours = 主题：浅色、米黄或深色（夜间）
+do_full_screen = 全屏
+do_fit = 适合整页或页宽
+do_trim = 裁剪空白页边距，让文字充满窗口
+do_select_on_page = 选择文字；Ctrl+C 复制，H 高亮，M 写笔记
+do_select_word = 选择一个词
+do_pairs = 双页：封面单独显示（如纸质书），或从第 1 页开始配对
+do_zoom = 放大或缩小
+do_whole_page = 恢复整页显示
+do_move_page = 移动页面
+do_go_to_page = 按页码转到某页
+do_select_text = 选择文字
+do_highlight = 高亮所选文字
+do_show_note = 显示其笔记
+do_change_highlight = 更改颜色、写笔记或删除高亮
+do_export = 将高亮、笔记和书签导出到书籍所在文件夹
+do_show_bar = 显示工具栏：侧边栏、外观、书签、菜单
+do_resize_panel = 调整侧边栏宽度
+do_keep_panel = 让侧边栏固定在页面旁
+do_progress_line = 在进度条上显示章节；单击即可转到
+do_context_menu = 显示指针所指内容的菜单
+do_note_box = 在浮框中显示注释；用滚轮滚动
+do_note_page = 在单独页面中显示注释；按 Esc 返回
+do_turn_page = 显示带箭头的边条；单击即可翻页
+do_open_another = 打开其他书籍：最近读过的，或从文件夹中选择
+do_open_dropped = 打开该文件
+help_foot = Esc 关闭
+help_foot_scroll = Esc 关闭  ·  ↑ 和 ↓ 滚动
+
+# --- 工具栏按钮
+bar_sidebar = 目录、书签、高亮（T）
+bar_bookmark = 为本页添加书签（B）
+bar_appearance = 外观：颜色、文字、页面（V）
+bar_menu = 菜单：搜索、打开书籍、帮助（F10）
+
+# --- 菜单
+search = 搜索
+go_to_page = 转到页面
+open_a_book = 打开书籍
+export_notes = 导出笔记
+full_screen = 全屏
+appearance = 外观
+copy = 复制
+highlight = 高亮
+highlight_with_note = 高亮并写笔记
+search_for_this = 搜索所选文字
+change_colour = 更改颜色
+edit_note = 编辑笔记
+write_note = 写笔记
+copy_text = 复制文字
+remove_highlight = 删除高亮
+follow_link = 打开链接
+copy_address = 复制链接地址
+remove_bookmark = 删除书签
+bookmark_this_page = 为本页添加书签
+back = 返回
+forward = 前进
+
+# --- 外观面板
+look_theme = 主题
+look_pages = 页面
+look_zoom = 缩放
+look_fit = 适合
+look_margins = 页边距
+look_cover = 封面
+look_text_size = 字号
+look_font = 字体
+look_line_spacing = 行距
+look_text_width = 正文宽度
+pages_auto = 自动
+page_one = 单页
+page_two = 双页
+fit_page = 整页
+fit_width = 页宽
+margins_whole = 保留
+margins_trimmed = 裁剪
+cover_paired = 配对
+cover_alone = 单独
+font_serif = 衬线
+font_sans = 无衬线
+margins_narrow = 窄
+margins_medium = 中
+margins_wide = 宽
+width_narrow = 窄栏
+width_full = 全宽
+
+# --- 消息
+cannot_copy = 无法复制：请安装 wl-clipboard 或 xclip
+select_first = 请先用鼠标选择文字
+select_or_click_first = 请先选择文字或单击高亮文字
+click_highlight_first = 请先单击高亮文字
+page_bookmarked = 已为本页添加书签
+untitled = 无标题
+window_too_narrow = 窗口太窄，无法将侧边栏固定在页面旁
+text_across = 正文占满窗口
+text_across_one_page = 单页显示时，正文占满窗口（D）
+pages_auto_two = 页面：自动（窗口较宽，显示双页）
+pages_auto_one = 页面：自动（窗口较高，显示单页）
+pages_auto_when_wide = 页面：自动，窗口足够宽时显示双页
+pages_always_one = 页面：始终单页
+pages_always_two = 页面：始终双页
+pages_two_once_wider = 页面：双页，待窗口加宽或字号减小后生效
+zoom_is = 缩放 {percent}%
+percent_is = {percent}%
+decimal_point = .
+fitted_page = 适合整页
+fitted_page_trimmed = 适合整页，已裁剪页边距
+fitted_width = 适合页宽
+fitted_width_trimmed = 适合页宽，已裁剪页边距
+margins_shown = 显示完整页面，保留页边距
+margins_none = 这些页面没有可裁剪的页边距
+margins_are_trimmed = 已裁剪页边距，文字充满窗口
+pairs_as_in_a_book = 如纸质书般配对：封面单独显示，然后 2-3、4-5
+pairs_from_first = 从第一页开始配对：1-2、3-4
+fitting_is_for_pages = “适合”仅用于 PDF 和 DjVu 页面；其他书籍的正文会自动适应窗口
+only_for_pdf = 仅适用于 PDF 页面
+pages_up_to = 页码范围为 1 到 {last}
+link_inside = 该链接指向书中的某处
+external_link = 外部链接：{address}
+nothing_to_go_forward_to = 没有可前进的位置
+
+# --- 输入行与当前可用的按键
+ask_page = 转到页面：{typed}|   （1–{last}）   Enter 转到  ·  Esc 取消
+ask_search = 搜索：{typed}|   Enter 查找  ·  Esc 取消
+keys_found = “{query}”   Enter 或 N 下一个  ·  P 上一个  ·  L 列表  ·  Esc 结束
+keys_found_on_page = “{query}”：第 {page} 页共 {total} 处，当前第 {number} 处   Enter 或 N 下一个  ·  P 上一个  ·  L 列表  ·  Esc 结束
+keys_selected = H 高亮  ·  M 高亮并写笔记  ·  Ctrl+C 复制  ·  Esc 取消
+keys_copy = Ctrl+C 复制
+keys_copy_or_cancel = Ctrl+C 复制  ·  Esc 取消
+keys_writing = Enter 保存  ·  Shift+Enter 换行  ·  Esc 取消
+keys_highlight = M 笔记  ·  H 颜色  ·  Del 删除  ·  Esc 关闭
+nothing_to_look_for = 没有要搜索的内容
+not_found_scan = 未找到“{query}”（本页没有可搜索的文字，可能是扫描件）
+looking_for = 正在搜索“{query}”…
+places_found = “{query}”：共 {count} 处
+places_first = “{query}”：前 {count} 处
+places_so_far = “{query}”：已找到 {count} 处…
+
+# --- 侧边栏
+no_bookmarks = 还没有书签。\n按 B 为正在阅读的页面添加书签。
+no_highlights = 还没有高亮。\n在文字上拖动以选择，然后按 H 高亮，或按 M 写笔记。
+looking = 正在搜索…
+page_number = 第 {page} 页
+section_number = 第 {number} 节
+title_and_page = {title}   第 {page} 页
+
+# --- 书中的注释，读者的笔记
+no_note_yet = 还没有笔记。
+note = 注释
+note_scrolls = 注释  ·  用滚轮或方向键滚动
+keys_note_page = Esc 返回  ·  Enter 转到书中位置
+
+# --- 打开书籍
+browse_folders = 浏览文件夹
+recent_books = 最近的书籍
+recently_read = 最近读过
+folder_up = 上级文件夹
+missing = 未找到
+no_recent_books = 读过的书籍会显示在这里。
+cannot_read_folder = 无法读取此文件夹：{error}
+empty_folder = 这里没有书籍或文件夹。
+keys_open_folder = Enter 打开  ·  Backspace 上级文件夹  ·  Esc 关闭
+keys_open_recent = Enter 打开  ·  Esc 关闭
+just_now = 刚刚
+yesterday = 昨天
+hours_ago = {count} 小时前
+days_ago = {count} 天前
+weeks_ago = {count} 周前
+months_ago = {count} 个月前
+years_ago = {count} 年前
+
+[terminal]
+# --- 终端版帮助
+help_links_and_search = 链接与搜索
+help_side_panel = 侧边栏
+help_marks = 书签与高亮
+at_click_page_edge = 单击页面边缘
+at_click_progress = 单击进度条
+do_go_to_place = 转到某页（或 40%）
+do_step_links = 本页的下一个或上一个链接
+do_follow_link = 打开链接
+do_select = 选择文字（搜索结果也会被选中）
+do_highlight_again = 高亮所选文字；再按一次换颜色
+do_show_note_then = 显示其笔记；然后可按 H、M 或 Del
+do_export_marks = 将高亮、笔记和书签导出到书籍所在文件夹
+do_copy_selection = 复制所选文字
+do_text_across_terminal = 正文占满终端，或以窄栏显示
+do_column = 加宽或缩窄正文栏
+do_usual_width = 默认宽度
+do_terminal_colours = 主题：终端配色、浅色、米黄或深色
+do_turn_either_way = 上一页或下一页
+do_go_there = 转到该处
+do_draw_again = 重绘屏幕
+help_more = ↑、↓：滚动 · Esc：关闭
+help_close = Esc：关闭
+
+# --- 末行消息
+theme_terminal = 终端
+colours_are = 主题：{theme}
+column_is = 栏宽：最多 {count} 个字符
+text_across_terminal = 正文占满终端
+pages_where_they_fit = 页面：空间足够时显示双页
+bookmarked = 已添加书签。按 Shift+B 查看书签列表
+end_of_book = 没有更多页面了
+no_links = 本页没有链接
+keys_link = Enter 打开链接；Backspace 返回
+keys_marked = H：换颜色 · M：笔记 · Del：删除
+keys_just_marked = 已高亮。H：换颜色 · M：笔记 · Del：删除
+select_or_find_first = 请先选择文字：在文字上拖动，或用 / 搜索
+keys_selection = H：高亮 · M：笔记 · Ctrl+C：复制 · Esc：取消选择
+keys_searching = /{query}   N：下一个 · P：上一个 · H：高亮 · Esc：结束
+too_small = 窗口太小
+ask_words = 搜索：
+ask_place = 转到页面：
+ask_note = 笔记：
+note_box = 笔记
+no_bookmarks_here = 还没有书签。关闭侧边栏后按 B，即可为正在阅读的页面添加书签。
+no_highlights_here = 还没有高亮。用鼠标选择文字，或用 / 搜索，然后按 H。

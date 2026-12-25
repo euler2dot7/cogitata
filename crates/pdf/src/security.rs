@@ -355,12 +355,10 @@ mod tests {
     fn a_wrong_password_is_refused_and_says_what_is_needed() {
         for (name, data, password) in FILES {
             let wrong = File::load_with(data.to_vec(), b"not this");
-            let Err(BookError::Unsupported(message)) = wrong else { panic!("{name}") };
-            assert!(message.contains("does not open"), "{name}: {message}");
+            assert!(matches!(wrong, Err(BookError::Locked { tried: true })), "{name}");
             if !password.is_empty() {
                 let none = File::load(data.to_vec());
-                let Err(BookError::Unsupported(message)) = none else { panic!("{name}") };
-                assert!(message.contains("--password"), "{name}: {message}");
+                assert!(matches!(none, Err(BookError::Locked { tried: false })), "{name}");
             }
         }
     }

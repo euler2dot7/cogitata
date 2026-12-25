@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 cogitata-model.workspace = true
+cogitata-locale = { workspace = true, features = ["terminal"] }
 cogitata-annotations.workspace = true
 cogitata-fonts.workspace = true
 cogitata-layout.workspace = true

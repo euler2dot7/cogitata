@@ -133,13 +133,8 @@ impl File {
             file.rebuild();
         }
         match file.locked {
-            Some(Locked::Password) if file.password.is_empty() => {
-                return Err(BookError::Unsupported(
-                    "the PDF needs a password: give it with --password".into(),
-                ));
-            }
             Some(Locked::Password) => {
-                return Err(BookError::Unsupported("the password does not open the PDF".into()));
+                return Err(BookError::Locked { tried: !file.password.is_empty() });
             }
             Some(Locked::Unknown) => {
                 return Err(BookError::Unsupported("the PDF is encrypted in a way that is not read".into()));

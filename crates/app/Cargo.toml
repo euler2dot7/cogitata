@@ -27,6 +27,7 @@ gui = [
     "dep:cogitata-bundled-fonts",
     "dep:cogitata-render",
     "cogitata-engine/images",
+    "cogitata-locale/window",
 ]
 # The terminal: EPUB and FB2 as text. Needs no font, picture or window
 # code, and builds without any of it.
@@ -37,6 +38,7 @@ cogitata-model.workspace = true
 cogitata-epub.workspace = true
 cogitata-fb2.workspace = true
 cogitata-annotations.workspace = true
+cogitata-locale.workspace = true
 cogitata-hyphen.workspace = true
 cogitata-engine.workspace = true
 cogitata-pdf = { workspace = true, optional = true }

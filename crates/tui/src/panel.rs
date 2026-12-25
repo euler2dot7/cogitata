@@ -4,6 +4,8 @@
 //! show and says which was chosen; what the rows stand for (a chapter,
 //! a bookmark) is the business of whoever made them.
 
+use cogitata_locale::{line_end, say};
+
 use crate::grid::{fitted, fitted_middle, Grid};
 use crate::palette::Palette;
 use crate::width::text_width;
@@ -21,9 +23,9 @@ impl Tab {
 
     pub fn title(self) -> &'static str {
         match self {
-            Tab::Contents => "Contents",
-            Tab::Bookmarks => "Bookmarks",
-            Tab::Highlights => "Highlights",
+            Tab::Contents => say::CONTENTS.text(),
+            Tab::Bookmarks => say::BOOKMARKS.text(),
+            Tab::Highlights => say::HIGHLIGHTS.text(),
         }
     }
 
@@ -37,13 +39,9 @@ impl Tab {
     /// What an empty list says instead.
     fn hint(self) -> &'static str {
         match self {
-            Tab::Contents => "This book has no table of contents.",
-            Tab::Bookmarks => {
-                "No bookmarks yet. Close this and press B to bookmark the page you are reading."
-            }
-            Tab::Highlights => {
-                "No highlights yet. Select text with the mouse, or find it with /, then press H."
-            }
+            Tab::Contents => say::NO_CONTENTS.text(),
+            Tab::Bookmarks => say::NO_BOOKMARKS_HERE.text(),
+            Tab::Highlights => say::NO_HIGHLIGHTS_HERE.text(),
         }
     }
 }
@@ -245,6 +243,7 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
                     })
                     .map_or(word.len(), |(at, _)| at)
                     .max(word.chars().next().map_or(0, char::len_utf8));
+                let cut = word[cut..].chars().next().map_or(cut, |next| line_end(&word[..cut], next));
                 lines.push(word[..cut].to_owned());
                 word = &word[cut..];
                 if word.is_empty() {
@@ -260,6 +259,14 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mark_that_closes_something_begins_no_line() {
+        assert_eq!(wrap("书签、菜单", 4), ["书", "签、", "菜单"]);
+        assert_eq!(wrap("书签菜单", 4), ["书签", "菜单"]);
+        assert_eq!(wrap("如纸质书），或", 10), ["如纸质", "书），或"]);
+        assert_eq!(wrap("a longer word", 6), ["a", "longer", "word"]);
+    }
 
     fn rows(count: usize) -> Vec<Row> {
         (0..count)

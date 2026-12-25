@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use cogitata_annotations::{place_of_export, AnnotationId, Exporter, HighlightColor};
 use cogitata_engine::{Activation, BookPages, Outline, PageMode, Session, Stretch, ViewSettings};
 use cogitata_fonts::FontBackend;
+use cogitata_locale::{keys, say, trouble};
 use cogitata_model::{Chapter, LinkId, Locator, PageAim, Position, Target, TocEntry};
 use cogitata_render::{draw_text, Canvas, Color, Theme};
 
@@ -438,9 +439,9 @@ impl Reader {
     /// no text, say what to do first.
     fn copy(&mut self, text: Option<String>) {
         self.notice = Some(match text {
-            Some(text) if self.clipboard.copy(&text, clipboard::Selection::Clipboard) => "Copied".into(),
-            Some(_) => "Could not copy: install wl-clipboard or xclip".into(),
-            None => "Select text with the mouse first".into(),
+            Some(text) if self.clipboard.copy(&text, clipboard::Selection::Clipboard) => say::COPIED.into(),
+            Some(_) => say::CANNOT_COPY.into(),
+            None => say::SELECT_FIRST.into(),
         });
     }
 
@@ -463,16 +464,16 @@ impl Reader {
     fn export(&mut self) {
         let title = self.title();
         let Some(exporter) = &self.exporter else {
-            self.notice = Some("There is nowhere to export to".into());
+            self.notice = Some(say::NOWHERE_TO_EXPORT.into());
             return;
         };
         let exported = self.session.export_notes(&title, &**exporter);
         // Its pages are counted now, if they were not before.
         self.refresh_drawer();
         self.notice = Some(match exported {
-            Ok(Some(file)) => format!("Exported to {}", place_of_export(&file)),
-            Ok(None) => "No highlights, notes or bookmarks to export".into(),
-            Err(error) => format!("Could not export: {error}"),
+            Ok(Some(file)) => say::exported_to(place_of_export(&file)),
+            Ok(None) => say::NOTHING_TO_EXPORT.into(),
+            Err(error) => say::cannot_export(trouble(&error)),
         });
     }
 
@@ -514,7 +515,7 @@ impl Reader {
         match (own.is_empty(), self.fallback_title.is_empty()) {
             (false, _) => own.to_owned(),
             (true, false) => self.fallback_title.clone(),
-            (true, true) => "Untitled".to_owned(),
+            (true, true) => say::UNTITLED.into(),
         }
     }
 
@@ -602,7 +603,7 @@ impl Reader {
             self.open_drawer(tab, None);
         }
         if self.preferences.sidebar_pinned && self.docked.is_none() {
-            self.notice = Some("The window is too narrow to keep the panel beside the page".into());
+            self.notice = Some(say::WINDOW_TOO_NARROW.into());
         }
     }
 
@@ -640,9 +641,9 @@ impl Reader {
         self.apply_preferences();
         self.notice = Some(
             match (wide, self.session.pages_shown()) {
-                (true, 1) => "Text across the whole window",
-                (true, _) => "Text across the whole window, when one page is shown (D)",
-                (false, _) => "Text in a column of comfortable width",
+                (true, 1) => say::TEXT_ACROSS,
+                (true, _) => say::TEXT_ACROSS_ONE_PAGE,
+                (false, _) => say::TEXT_IN_COLUMN,
             }
             .into(),
         );
@@ -656,14 +657,15 @@ impl Reader {
 
     /// Open the menu of what else there is to do, under its button.
     fn open_menu(&mut self) {
-        let item = |label, keys, command| MenuItem { label, keys, command, new_group: false };
+        let item =
+            |label, written, command| MenuItem { label, keys: keys(written), command, new_group: false };
         let items = vec![
-            item("Search", "/", Command::Search),
-            item("Go to page", "G", Command::GoToPage),
-            item("Open a book", "O", Command::Open),
-            item("Export notes", "E", Command::Export),
-            item("Full screen", "F", Command::Fullscreen),
-            item("Keys and mouse", "?", Command::Help),
+            item(say::SEARCH, "/", Command::Search),
+            item(say::GO_TO_PAGE, "G", Command::GoToPage),
+            item(say::OPEN_A_BOOK, "O", Command::Open),
+            item(say::EXPORT_NOTES, "E", Command::Export),
+            item(say::FULL_SCREEN, "F", Command::Fullscreen),
+            item(say::HELP_TITLE, "?", Command::Help),
         ];
         // The bar is shown and stays while its menu is open.
         self.bar.show();
@@ -681,56 +683,76 @@ impl Reader {
     fn looks(&self) -> Vec<Setting> {
         let preferences = &self.preferences;
         let theme = preferences.theme % THEMES.len();
-        let themes = ["Light", "Sepia", "Dark"].into_iter().zip(0u8..);
+        let themes = [say::THEME_LIGHT, say::THEME_SEPIA, say::THEME_DARK].into_iter().zip(0u8..);
         let mode = preferences.pages;
-        let modes = [("Auto", PageMode::Auto), ("One", PageMode::One), ("Two", PageMode::Two)];
-        let theme =
-            Setting::one_of("Theme", "C", themes.map(|(l, n)| (l, theme == n.into(), Command::SetTheme(n))));
-        let pages = Setting::one_of("Pages", "D", modes.map(|(l, m)| (l, mode == m, Command::Pages(m))));
+        let modes = [
+            (say::PAGES_AUTO, PageMode::Auto),
+            (say::PAGE_ONE, PageMode::One),
+            (say::PAGE_TWO, PageMode::Two),
+        ];
+        let theme = Setting::one_of(
+            say::LOOK_THEME,
+            "C",
+            themes.map(|(l, n)| (l, theme == n.into(), Command::SetTheme(n))),
+        );
+        let pages =
+            Setting::one_of(say::LOOK_PAGES, "D", modes.map(|(l, m)| (l, mode == m, Command::Pages(m))));
         let (less, usual, more) = (Command::FontSmaller, Command::FontReset, Command::FontLarger);
         if let Some(paged) = &self.pages {
             let shown = paged.view.arrangement();
-            let zoom = format!("{:.0}%", paged.view.zoom_factor() * 100.0);
-            let fits =
-                [("Page", Zoom::FitPage, Command::FitPage), ("Width", Zoom::FitWidth, Command::FitWidth)];
+            let zoom = say::percent_is(percent(&paged.view));
+            let fits = [
+                (say::FIT_PAGE, Zoom::FitPage, Command::FitPage),
+                (say::FIT_WIDTH, Zoom::FitWidth, Command::FitWidth),
+            ];
             return vec![
                 theme,
-                Setting::stepped("Zoom", zoom, less, usual, more),
-                Setting::one_of("Fit", "W", fits.map(|(l, zoom, command)| (l, shown.zoom == zoom, command))),
+                Setting::stepped(say::LOOK_ZOOM, zoom, less, usual, more),
                 Setting::one_of(
-                    "Margins",
+                    say::LOOK_FIT,
+                    "W",
+                    fits.map(|(l, zoom, command)| (l, shown.zoom == zoom, command)),
+                ),
+                Setting::one_of(
+                    say::LOOK_MARGINS,
                     "X",
-                    [("Whole", !shown.trim, Command::Trim), ("Trimmed", shown.trim, Command::Trim)],
+                    [
+                        (say::MARGINS_WHOLE, !shown.trim, Command::Trim),
+                        (say::MARGINS_TRIMMED, shown.trim, Command::Trim),
+                    ],
                 ),
                 pages,
                 Setting::one_of(
-                    "Cover",
+                    say::LOOK_COVER,
                     "Shift+D",
-                    [("In a pair", !shown.cover, Command::Cover), ("Alone", shown.cover, Command::Cover)],
+                    [
+                        (say::COVER_PAIRED, !shown.cover, Command::Cover),
+                        (say::COVER_ALONE, shown.cover, Command::Cover),
+                    ],
                 ),
             ];
         }
-        let widths = [("Narrow", false), ("Full", true)];
+        let widths = [(say::WIDTH_NARROW, false), (say::WIDTH_FULL, true)];
         vec![
             theme,
-            Setting::stepped("Text size", preferences.font_px.to_string(), less, usual, more),
+            Setting::stepped(say::LOOK_TEXT_SIZE, preferences.font_px.to_string(), less, usual, more),
             Setting::one_of(
-                "Font",
+                say::LOOK_FONT,
                 "",
                 Typeface::ALL.map(|v| (v.label(), v == preferences.typeface, Command::Typeface(v))),
             ),
             Setting::one_of(
-                "Line spacing",
+                say::LOOK_LINE_SPACING,
                 "",
                 Spacing::ALL.map(|v| (v.label(), v == preferences.spacing, Command::Spacing(v))),
             ),
             Setting::one_of(
-                "Margins",
+                say::LOOK_MARGINS,
                 "",
                 Margins::ALL.map(|v| (v.label(), v == preferences.margins, Command::Margins(v))),
             ),
             Setting::one_of(
-                "Text width",
+                say::LOOK_TEXT_WIDTH,
                 "W",
                 widths.map(|(l, wide)| (l, wide == preferences.wide, Command::TextWidth(wide))),
             ),
@@ -774,20 +796,20 @@ impl Reader {
             view.set_mode(self.preferences.pages);
             self.notice = Some(
                 match (self.preferences.pages, view.pages_per_row()) {
-                    (PageMode::Auto, 2) => "Pages: automatic - two, as the window is wide",
-                    (PageMode::Auto, _) => "Pages: automatic - one, as the window is tall",
-                    (PageMode::One, _) => "Pages: one",
-                    (PageMode::Two, _) => "Pages: two side by side",
+                    (PageMode::Auto, 2) => say::PAGES_AUTO_TWO,
+                    (PageMode::Auto, _) => say::PAGES_AUTO_ONE,
+                    (PageMode::One, _) => say::PAGES_ONE,
+                    (PageMode::Two, _) => say::PAGES_TWO,
                 }
                 .into(),
             );
             return;
         }
         let message = match (self.preferences.pages, self.session.pages_shown()) {
-            (PageMode::Auto, _) => "Pages: automatic, two when the window is wide enough",
-            (PageMode::One, _) => "Pages: always one",
-            (PageMode::Two, 2) => "Pages: always two",
-            (PageMode::Two, _) => "Pages: two, once the window is wider or the text smaller",
+            (PageMode::Auto, _) => say::PAGES_AUTO_WHEN_WIDE,
+            (PageMode::One, _) => say::PAGES_ALWAYS_ONE,
+            (PageMode::Two, 2) => say::PAGES_ALWAYS_TWO,
+            (PageMode::Two, _) => say::PAGES_TWO_ONCE_WIDER,
         };
         self.notice = Some(message.into());
     }
@@ -795,7 +817,7 @@ impl Reader {
     /// Report a failed save in the status line instead of losing it.
     fn check<T: Default>(&mut self, result: std::io::Result<T>) -> T {
         result.unwrap_or_else(|error| {
-            self.notice = Some(format!("Could not save: {error}"));
+            self.notice = Some(say::cannot_save(trouble(&error)));
             T::default()
         })
     }
@@ -862,7 +884,7 @@ impl Reader {
     fn run_in_pages(&mut self, command: Command) -> Option<Effect> {
         let source = self.session.book().pages()?;
         let paged = self.pages.as_mut()?;
-        let zoomed = |view: &PageView| Some(format!("Zoom {:.0}%", view.zoom_factor() * 100.0));
+        let zoomed = |view: &PageView| Some(say::zoom_is(percent(view)));
         // While a search is in hand, some keys step through what it found.
         let stepping = match command {
             Command::Confirm | Command::NextChapter => Some(true),
@@ -897,16 +919,16 @@ impl Reader {
             }
             (Command::FontReset, _) => {
                 paged.view.set_zoom(Zoom::FitPage);
-                self.notice = Some("Fit page".into());
+                self.notice = Some(say::FITTED_PAGE.into());
             }
             (Command::Fit, _) => self.notice = Some(paged.view.next_fit().into()),
             (Command::FitPage, _) => {
                 paged.view.set_zoom(Zoom::FitPage);
-                self.notice = Some("Fit page".into());
+                self.notice = Some(say::FITTED_PAGE.into());
             }
             (Command::FitWidth, _) => {
                 paged.view.set_zoom(Zoom::FitWidth);
-                self.notice = Some("Fit width".into());
+                self.notice = Some(say::FITTED_WIDTH.into());
             }
             (Command::Trim, _) => {
                 let on = !paged.view.arrangement().trim;
@@ -968,7 +990,7 @@ impl Reader {
                     self.session.go_to_locator(target);
                 }
                 _ if typed.is_empty() => {}
-                _ => self.notice = Some(format!("There are pages 1 to {}", paged.view.page_count())),
+                _ => self.notice = Some(say::pages_up_to(paged.view.page_count())),
             },
         }
         Effect::Redraw
@@ -1136,7 +1158,8 @@ impl Reader {
         self.notice = None;
         self.note_box = None;
         self.note_due = None;
-        let item = |label, keys, command, new_group| MenuItem { label, keys, command, new_group };
+        let item =
+            |label, written, command, new_group| MenuItem { label, keys: keys(written), command, new_group };
         let mut items = Vec::new();
         let selected = match &self.pages {
             Some(paged) => paged.has_selection(),
@@ -1145,45 +1168,45 @@ impl Reader {
         let highlight = if selected { None } else { self.highlight_at(x, y) };
         if selected {
             items.extend([
-                item("Copy", "Ctrl+C", Command::Copy, false),
-                item("Highlight", "H", Command::Highlight, false),
-                item("Highlight with a note", "M", Command::Note, false),
-                item("Search for this text", "", Command::SearchSelection, false),
+                item(say::COPY, "Ctrl+C", Command::Copy, false),
+                item(say::HIGHLIGHT, "H", Command::Highlight, false),
+                item(say::HIGHLIGHT_WITH_NOTE, "M", Command::Note, false),
+                item(say::SEARCH_FOR_THIS, "", Command::SearchSelection, false),
             ]);
         } else if let Some(id) = highlight {
             // As a click on it does: it is the one the keys act on.
             self.focused = Some(id);
             let noted = self.session.annotations().get(id).is_some_and(|annotation| annotation.has_note());
             items.extend([
-                item("Change the colour", "H", Command::Highlight, false),
-                item(if noted { "Edit the note" } else { "Write a note" }, "M", Command::Note, false),
-                item("Copy the text", "Ctrl+C", Command::Copy, false),
-                item("Remove the highlight", "Del", Command::Delete, false),
+                item(say::CHANGE_COLOUR, "H", Command::Highlight, false),
+                item(if noted { say::EDIT_NOTE } else { say::WRITE_NOTE }, "M", Command::Note, false),
+                item(say::COPY_TEXT, "Ctrl+C", Command::Copy, false),
+                item(say::REMOVE_HIGHLIGHT, "Del", Command::Delete, false),
             ]);
         } else {
             self.focused = None;
         }
         if let Some(address) = self.link_at(x, y) {
-            items.push(item("Follow the link", "", Command::FollowLink, !items.is_empty()));
+            items.push(item(say::FOLLOW_LINK, "", Command::FollowLink, !items.is_empty()));
             if address.is_some() {
-                items.push(item("Copy the address", "", Command::CopyLink, false));
+                items.push(item(say::COPY_ADDRESS, "", Command::CopyLink, false));
             }
         }
         let bookmarked = self.bookmarked();
-        let bookmark = if bookmarked { "Remove the bookmark" } else { "Bookmark this page" };
+        let bookmark = if bookmarked { say::REMOVE_BOOKMARK } else { say::BOOKMARK_THIS_PAGE };
         items.push(item(bookmark, "B", Command::Bookmark, !items.is_empty()));
         if self.session.can_go_back() {
-            items.push(item("Back", "Backspace", Command::Back, false));
+            items.push(item(say::BACK, "Backspace", Command::Back, false));
         }
         if self.session.can_go_forward() {
-            items.push(item("Forward", "Shift+Backspace", Command::Forward, false));
+            items.push(item(say::FORWARD, "Shift+Backspace", Command::Forward, false));
         }
         items.extend([
-            item("Contents", "T", Command::Contents, true),
-            item("Search", "/", Command::Search, false),
-            item("Go to page", "G", Command::GoToPage, false),
-            item("Open a book", "O", Command::Open, false),
-            item("Appearance", "V", Command::Appearance, false),
+            item(say::CONTENTS, "T", Command::Contents, true),
+            item(say::SEARCH, "/", Command::Search, false),
+            item(say::GO_TO_PAGE, "G", Command::GoToPage, false),
+            item(say::OPEN_A_BOOK, "O", Command::Open, false),
+            item(say::APPEARANCE, "V", Command::Appearance, false),
         ]);
         self.bar.hide();
         self.look = None;
@@ -1201,7 +1224,7 @@ impl Reader {
                 let text = self.selected_text().unwrap_or_default();
                 let words: String = text.lines().next().unwrap_or_default().trim().chars().take(80).collect();
                 match words.is_empty() {
-                    true => self.notice = Some("Select text with the mouse first".into()),
+                    true => self.notice = Some(say::SELECT_FIRST.into()),
                     false => self.search(words),
                 }
             }
@@ -1214,7 +1237,7 @@ impl Reader {
                 let address = self.link_at(x, y).flatten();
                 match address {
                     Some(address) => self.copy(Some(address)),
-                    None => self.notice = Some("That link leads to a place in the book".into()),
+                    None => self.notice = Some(say::LINK_INSIDE.into()),
                 }
             }
             _ => return None,
@@ -1229,7 +1252,7 @@ impl Reader {
             self.click_on_page(x, y);
         } else if !self.open_note_page(x, y) {
             if let Activation::External(url) = self.session.activate(x, y) {
-                self.notice = Some(format!("External link: {url}"));
+                self.notice = Some(say::external_link(url));
             }
         }
     }
@@ -1263,9 +1286,9 @@ impl Reader {
                     Some(paged) => paged.view.page_count(),
                     None => self.session.book_pages().count,
                 };
-                format!("Go to page: {typed}|   (1–{count})   Enter go  ·  Esc cancel")
+                say::ask_page(typed, count)
             }
-            EntryKind::Search => format!("Search: {typed}|   Enter find  ·  Esc cancel"),
+            EntryKind::Search => say::ask_search(typed),
         })
     }
 
@@ -1275,10 +1298,8 @@ impl Reader {
         let found = self.session.find(&query, forward);
         self.focused = None;
         self.notice = Some(match found {
-            true => {
-                format!("\u{201c}{query}\u{201d}   Enter or N next  ·  P previous  ·  L list  ·  Esc done")
-            }
-            false => format!("\u{201c}{query}\u{201d} not found"),
+            true => say::keys_found(&query),
+            false => say::not_found(&query),
         });
         self.search_status = if found { self.notice.clone() } else { None };
         self.text_search = found.then_some(query);
@@ -1443,13 +1464,13 @@ impl Reader {
             Command::NextChapter => self.turn(|session| session.next_chapter()),
             Command::Back => {
                 if !self.session.back() {
-                    self.notice = Some("Nothing to go back to".into());
+                    self.notice = Some(say::NOTHING_TO_GO_BACK_TO.into());
                 }
                 self.focused = None;
             }
             Command::Forward => {
                 if !self.session.forward() {
-                    self.notice = Some("Nothing to go forward to".into());
+                    self.notice = Some(say::NOTHING_TO_GO_FORWARD_TO.into());
                 }
                 self.focused = None;
             }
@@ -1471,7 +1492,7 @@ impl Reader {
             Command::Results => self.entry = Some((EntryKind::Search, String::new())),
             Command::Bookmark => {
                 let toggled = self.toggle_bookmark();
-                let message = if self.check(toggled) { "Page bookmarked" } else { "Bookmark removed" };
+                let message = if self.check(toggled) { say::PAGE_BOOKMARKED } else { say::BOOKMARK_REMOVED };
                 // A failed save has already left its own message.
                 self.notice.get_or_insert_with(|| message.into());
             }
@@ -1482,10 +1503,10 @@ impl Reader {
                 Some(id) => {
                     let removed = self.session.remove_annotation(id);
                     if self.check(removed) {
-                        self.notice = Some("Highlight removed".into());
+                        self.notice = Some(say::HIGHLIGHT_REMOVED.into());
                     }
                 }
-                None => self.notice = Some("Click a highlight first".into()),
+                None => self.notice = Some(say::CLICK_HIGHLIGHT_FIRST.into()),
             },
             Command::FontLarger => self.set_font(self.preferences.font_px * FONT_STEP),
             Command::FontSmaller => self.set_font(self.preferences.font_px / FONT_STEP),
@@ -1503,15 +1524,13 @@ impl Reader {
                 self.preferences.margins = margins;
                 self.apply_preferences();
             }
-            Command::FitPage | Command::FitWidth => {
-                self.notice = Some("Fitting the page is for PDF and DjVu; text fits by itself".into())
-            }
+            Command::FitPage | Command::FitWidth => self.notice = Some(say::FITTING_IS_FOR_PAGES.into()),
             // Handled before this point.
             Command::Menu | Command::Appearance | Command::SetTheme(_) | Command::Pages(_) => {}
             Command::Right | Command::Left => {}
             Command::SearchSelection | Command::FollowLink | Command::CopyLink => {}
             Command::GoToPage => self.entry = Some((EntryKind::Page, String::new())),
-            Command::Trim | Command::Cover => self.notice = Some("That is for PDF pages".into()),
+            Command::Trim | Command::Cover => self.notice = Some(say::ONLY_FOR_PDF.into()),
             Command::Search => self.entry = Some((EntryKind::Search, String::new())),
             Command::Copy => {
                 // What is selected, or the highlight in focus.
@@ -1616,9 +1635,9 @@ impl Reader {
                     let title = if annotation.has_note() {
                         format!("{}  —  {}", annotation.note.replace('\n', " "), quote)
                     } else if quote.is_empty() && pages.is_some() {
-                        format!("Page {}", place(annotation.chapter, annotation.start, None))
+                        say::page_number(place(annotation.chapter, annotation.start, None))
                     } else if quote.is_empty() {
-                        format!("Section {}", annotation.chapter + 1)
+                        say::section_number(annotation.chapter + 1)
                     } else {
                         quote
                     };
@@ -1760,7 +1779,7 @@ impl Reader {
                 self.check(changed);
             }
         } else {
-            self.notice = Some("Select text with the mouse first".into());
+            self.notice = Some(say::SELECT_FIRST.into());
         }
     }
 
@@ -1775,9 +1794,7 @@ impl Reader {
             Some(annotation) => {
                 self.editor = Some(NoteEditor { id: annotation.id, text: annotation.note.clone() })
             }
-            None if self.notice.is_none() => {
-                self.notice = Some("Select text or click a highlight first".into())
-            }
+            None if self.notice.is_none() => self.notice = Some(say::SELECT_OR_CLICK_FIRST.into()),
             None => {}
         }
     }
@@ -2002,7 +2019,7 @@ impl Reader {
             // The page being read can be bookmarked from here too.
             Command::Bookmark => {
                 let toggled = self.toggle_bookmark();
-                let message = if self.check(toggled) { "Page bookmarked" } else { "Bookmark removed" };
+                let message = if self.check(toggled) { say::PAGE_BOOKMARKED } else { say::BOOKMARK_REMOVED };
                 self.notice.get_or_insert_with(|| message.into());
                 self.open_drawer(tab, None);
             }
@@ -2419,8 +2436,7 @@ impl Reader {
         if let Some(text) = &selected {
             self.clipboard.copy(text, clipboard::Selection::Primary);
         }
-        self.notice =
-            selected.map(|_| "H highlight  ·  M highlight with a note  ·  Ctrl+C copy  ·  Esc cancel".into());
+        self.notice = selected.map(|_| say::KEYS_SELECTED.into());
         Effect::Redraw
     }
 
@@ -2489,7 +2505,7 @@ impl Reader {
         });
         if let Some(text) = &text {
             self.clipboard.copy(text, clipboard::Selection::Primary);
-            self.notice = Some("Ctrl+C copy".into());
+            self.notice = Some(say::KEYS_COPY.into());
         }
         Effect::Redraw
     }
@@ -2505,7 +2521,7 @@ impl Reader {
             return Effect::None;
         };
         self.clipboard.copy(&text, clipboard::Selection::Primary);
-        self.notice = Some("H highlight  ·  M highlight with a note  ·  Ctrl+C copy  ·  Esc cancel".into());
+        self.notice = Some(say::KEYS_SELECTED.into());
         Effect::Redraw
     }
 
@@ -2529,7 +2545,7 @@ impl Reader {
             }
             // Never opened automatically: the reader stays offline.
             Some(PageAim::Url(url)) => {
-                self.notice = Some(format!("External link: {url}"));
+                self.notice = Some(say::external_link(url));
                 return Effect::Redraw;
             }
             None => {}
@@ -2674,15 +2690,14 @@ impl Reader {
                 self.clipboard.copy(&text, clipboard::Selection::Primary);
             }
             self.focused = None;
-            self.notice =
-                Some("H highlight  ·  M highlight with a note  ·  Ctrl+C copy  ·  Esc cancel".into());
+            self.notice = Some(say::KEYS_SELECTED.into());
             return Effect::Redraw;
         }
         let was_focused = self.focused.take().is_some();
         match self.session.activate(x, y) {
             Activation::Navigated => {}
             // Never opened automatically: the reader stays offline.
-            Activation::External(url) => self.notice = Some(format!("External link: {url}")),
+            Activation::External(url) => self.notice = Some(say::external_link(url)),
             Activation::Nothing => {
                 if let Some(annotation) = self.session.annotation_at(x, y) {
                     self.focused = Some(annotation.id);
@@ -2806,7 +2821,7 @@ impl Reader {
         };
         view.zoom_by(1.1f32.powf(-notches.clamp(-4.0, 4.0)));
         self.preferences.zoom = view.arrangement().zoom;
-        self.notice = Some(format!("Zoom {:.0}%", view.zoom_factor() * 100.0));
+        self.notice = Some(say::zoom_is(percent(view)));
         self.lead_session();
         Effect::Redraw
     }
@@ -3070,12 +3085,12 @@ impl Reader {
                 // Pointing at the progress line says what is there.
                 let pointing = pointed.map(|at| {
                     let page = ((at * view.page_count() as f32) as usize).min(view.page_count() - 1) + 1;
-                    format!("{}   page {page}", pointed_title.clone().unwrap_or_default())
+                    say::title_and_page(pointed_title.as_deref().unwrap_or_default(), page)
                 });
                 // The pages have the whole window. A status line is laid
                 // over them only when there is something to say.
                 if self.notice.is_some() || prompt.is_some() || pointing.is_some() || searching.is_some() {
-                    let right = format!("{pages}  ·  {:.0}%", view.zoom_factor() * 100.0);
+                    let right = format!("{pages}  ·  {}", say::percent_is(percent(view)));
                     let left = prompt
                         .clone()
                         .or(pointing)
@@ -3122,7 +3137,7 @@ impl Reader {
                 progress = info.progress;
                 let pointing = pointed.map(|at| {
                     let page = self.session.book_page_at(at) + 1;
-                    format!("{}   page {page}", pointed_title.clone().unwrap_or_default())
+                    say::title_and_page(pointed_title.as_deref().unwrap_or_default(), page)
                 });
                 let left = prompt
                     .clone()
@@ -3155,8 +3170,8 @@ impl Reader {
                 body: editing.unwrap_or(&annotation.note),
                 editing: editing.is_some(),
                 hint: match editing {
-                    Some(_) => "Enter save  ·  Shift+Enter new line  ·  Esc cancel",
-                    None => "M note  ·  H colour  ·  Del remove  ·  Esc close",
+                    Some(_) => say::KEYS_WRITING.text(),
+                    None => say::KEYS_HIGHLIGHT.text(),
                 },
             };
             draw_sheet(canvas, &*fonts, &theme, self.scale, column, &sheet);
@@ -3230,6 +3245,11 @@ fn chapter_marks(session: &Session) -> Vec<Mark> {
         marks.push(Mark { at, depth, title: entry.title.clone() });
     });
     marks
+}
+
+/// How large fixed pages are shown, in percent of their size on paper.
+fn percent(view: &PageView) -> i32 {
+    (view.zoom_factor() * 100.0).round() as i32
 }
 
 #[cfg(test)]
@@ -4151,7 +4171,7 @@ mod tests {
     fn set_look(reader: &mut Reader, setting: &str, label: &str) {
         paint(reader);
         let look = reader.look.as_ref().expect("the panel is open");
-        let row = look.settings().iter().position(|known| known.label == setting).expect(setting);
+        let row = look.settings().iter().position(|known| known.label.text() == setting).expect(setting);
         let choice = look.settings()[row].choices.iter().position(|known| known.label == label).expect(label);
         let mut points = (0..WINDOW.0).step_by(6).flat_map(|x| (0..WINDOW.1).step_by(6).map(move |y| (x, y)));
         let wanted = LookHit::Choice(row, choice);

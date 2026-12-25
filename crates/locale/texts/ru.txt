@@ -1,0 +1,348 @@
+# Russian. Highlight is «цитата», the reader's own note «заметка», a note of the book «примечание».
+
+@name = Русский
+@plural = slavic
+
+[shared]
+# --- Keys.
+key_space = Пробел
+key_backspace = Backspace
+key_enter = Enter
+key_tab = Tab
+key_shift = Shift
+key_ctrl = Ctrl
+key_esc = Esc
+key_del = Del
+key_home = Home
+key_end = End
+key_pgup = PgUp
+key_pgdn = PgDn
+key_up = Вверх
+key_down = Вниз
+key_left = Влево
+key_right = Вправо
+key_or = или
+key_and = и
+key_wheel = колесо
+
+# --- The help screen.
+help_title = Клавиши и мышь
+help_reading = Чтение
+help_view = Вид
+help_mouse = Мышь
+help_general = Общее
+at_drag = Протягивание мышью
+at_click_highlight = Щелчок по цитате
+at_click_link = Щелчок по ссылке
+at_wheel = Колесо мыши
+do_next_page = Следующая страница
+do_previous_page = Предыдущая страница
+do_scroll = Прокрутить на строку
+do_start_or_end = Начало или конец книги
+do_next_chapter = Следующая глава
+do_previous_chapter = Предыдущая глава
+do_go_back = Вернуться туда, где вы были до перехода
+do_contents = Оглавление
+do_next_tab = Следующая вкладка
+do_go_to_entry = Перейти к выбранному пункту
+do_remove_entry = Удалить выбранную закладку или цитату
+do_pages = Страницы: авто, одна или две
+do_search = Поиск; затем Enter или N — следующее, P — предыдущее
+do_highlight_and_note = Добавить в цитаты и написать заметку
+do_bookmark = Добавить закладку на страницу или удалить её
+do_follow = Перейти по ссылке
+do_help = Эта справка
+do_close = Закрыть или отменить
+do_quit = Выйти
+
+# --- The side panel.
+contents = Оглавление
+bookmarks = Закладки
+highlights = Цитаты
+no_contents = В этой книге нет оглавления.
+highlights_and_notes = Цитаты и заметки
+
+# --- Colours of the page.
+theme_light = Светлая
+theme_sepia = Сепия
+theme_dark = Тёмная
+
+# --- Messages.
+copied = Скопировано
+bookmark_removed = Закладка удалена
+highlight_removed = Цитата удалена
+nothing_to_go_back_to = Возвращаться некуда
+text_in_column = Текст в колонке удобной ширины
+pages_one = Страницы: одна
+pages_two = Страницы: две рядом
+nowhere_to_export = Экспортировать некуда
+exported_to = Экспортировано в файл {file}
+nothing_to_export = Нет цитат, заметок и закладок для экспорта
+cannot_export = Не удалось экспортировать: {error}
+cannot_save = Не удалось сохранить: {error}
+not_found = Не найдено: «{query}»
+pages_there_are = В книге страницы с 1 по {last}; можно ввести и проценты, например 40%
+file_in = {name}  (в папке {folder})
+broken_section = Не удалось показать этот раздел ({error}).
+
+# --- In the file of exported notes.
+before_first_section = До первого раздела
+on_page = стр. {page}
+page_of = {page} из {count}
+note_heading = Заметка:
+
+# --- What went wrong with a file.
+file_missing = такого файла или папки нет
+file_forbidden = недостаточно прав
+disk_full = на диске нет места
+disk_read_only = диск доступен только для чтения
+book_damaged = книга повреждена, или её формат не соответствует имени файла ({detail})
+book_unsupported = книге нужна возможность, которой в cogitata нет ({detail})
+book_locked = книга защищена паролем: укажите его в параметре --password
+book_wrong_password = этот пароль не подходит к книге
+
+[window]
+# --- The help screen.
+help_sidebar = Боковая панель
+help_fixed_pages = Страницы PDF и DjVu
+at_click_arrow = Щелчок по маленькой стрелке
+at_drag_over_text = Протягивание мышью по тексту
+at_double_click = Двойной щелчок
+at_drag_beside_text = Перетаскивание вне текста
+at_top_edge = Указатель у верхнего края
+at_panel_edge = Перетаскивание края панели
+at_pin = Щелчок по булавке
+at_bottom_edge = Указатель у нижнего края
+at_right_button = Правая кнопка мыши
+at_note_number = Указатель на номере примечания
+at_click_note_number = Щелчок по номеру примечания
+at_side_edge = Указатель у бокового края
+at_drop_file = Перетаскивание файла в окно
+do_go_forward = Снова вперёд после возврата
+do_go_to_page_or_share = Перейти к странице по номеру или к месту в процентах (40%)
+do_found_places = Все результаты поиска
+do_open_or_close_part = Оглавление: развернуть или свернуть раздел
+do_fold = Развернуть или свернуть раздел оглавления
+do_appearance = Оформление: тема, размер текста, шрифт, интервал, страницы
+do_menu = Меню: поиск, переход, открытие книги, справка
+do_text_across = Текст во всю ширину окна или в колонке
+do_text_size = Увеличить или уменьшить текст
+do_usual_text_size = Обычный размер текста
+do_colours = Тема: светлая, сепия или тёмная (ночная)
+do_full_screen = Полноэкранный режим
+do_fit = Вписать страницу целиком или по ширине
+do_trim = Обрезать пустые поля: текст займёт всё окно
+do_select_on_page = Выделить его; Ctrl+C — копировать, H — цитата, M — заметка
+do_select_word = Выделить слово
+do_pairs = Развороты: обложка отдельно (как в книге) или с 1-й страницы
+do_zoom = Увеличить или уменьшить масштаб
+do_whole_page = Вернуться к странице целиком
+do_move_page = Сдвинуть страницу
+do_go_to_page = Перейти к странице по номеру
+do_select_text = Выделить текст
+do_highlight = Добавить выделенный текст в цитаты
+do_show_note = Показать заметку к ней
+do_change_highlight = Сменить цвет, добавить заметку или удалить
+do_export = Экспортировать цитаты, заметки и закладки в файл рядом с книгой
+do_show_bar = Показать кнопки: боковая панель, оформление, закладка, меню
+do_resize_panel = Изменить ширину боковой панели
+do_keep_panel = Закрепить боковую панель рядом со страницей
+do_progress_line = Главы на линии прогресса; щелчок — переход
+do_context_menu = Меню для того, что под указателем
+do_note_box = Примечание в рамке; колесо прокручивает его
+do_note_page = Примечание на отдельной странице; Esc — назад
+do_turn_page = Полоса со стрелкой; щелчок по ней листает страницы
+do_open_another = Открыть другую книгу: из недавних или из папки
+do_open_dropped = Открыть его
+help_foot = Esc закрыть
+help_foot_scroll = Esc закрыть  ·  Вверх и Вниз прокрутка
+
+# --- Tooltips.
+bar_sidebar = Оглавление, закладки, цитаты  (T)
+bar_bookmark = Добавить закладку на страницу  (B)
+bar_appearance = Оформление: тема, текст, страницы  (V)
+bar_menu = Меню: поиск, открытие книги, справка  (F10)
+
+# --- Menus.
+search = Поиск
+go_to_page = Перейти к странице
+open_a_book = Открыть книгу
+export_notes = Экспортировать заметки
+full_screen = Полноэкранный режим
+appearance = Оформление
+copy = Копировать
+highlight = Добавить в цитаты
+highlight_with_note = Добавить цитату с заметкой
+search_for_this = Найти этот текст
+change_colour = Сменить цвет
+edit_note = Изменить заметку
+write_note = Написать заметку
+copy_text = Копировать текст
+remove_highlight = Удалить цитату
+follow_link = Перейти по ссылке
+copy_address = Копировать адрес
+remove_bookmark = Удалить закладку
+bookmark_this_page = Добавить закладку на страницу
+back = Назад
+forward = Вперёд
+
+# --- The panel of how the book looks.
+look_theme = Тема
+look_pages = Страницы
+look_zoom = Масштаб
+look_fit = Вписать
+look_margins = Поля
+look_cover = Обложка
+look_text_size = Размер текста
+look_font = Шрифт
+look_line_spacing = Интервал
+look_text_width = Ширина текста
+pages_auto = Авто
+page_one = Одна
+page_two = Две
+fit_page = Целиком
+fit_width = По ширине
+margins_whole = Исходные
+margins_trimmed = Обрезанные
+cover_paired = В паре
+cover_alone = Отдельно
+font_serif = С засечками
+font_sans = Без засечек
+margins_narrow = Узкие
+margins_medium = Средние
+margins_wide = Широкие
+width_narrow = Узкая
+width_full = Полная
+
+# --- Messages.
+cannot_copy = Не удалось скопировать: установите wl-clipboard или xclip
+select_first = Сначала выделите текст мышью
+select_or_click_first = Сначала выделите текст или щёлкните по цитате
+click_highlight_first = Сначала щёлкните по цитате
+page_bookmarked = Закладка добавлена
+untitled = Без названия
+window_too_narrow = Окно слишком узкое, чтобы закрепить панель рядом со страницей
+text_across = Текст во всю ширину окна
+text_across_one_page = Текст во всю ширину окна — когда показана одна страница (D)
+pages_auto_two = Страницы: авто — две, так как окно широкое
+pages_auto_one = Страницы: авто — одна, так как окно высокое
+pages_auto_when_wide = Страницы: авто — две, если хватает ширины окна
+pages_always_one = Страницы: всегда одна
+pages_always_two = Страницы: всегда две
+pages_two_once_wider = Страницы: две, когда окно станет шире или текст мельче
+zoom_is = Масштаб {percent}%
+percent_is = {percent}%
+decimal_point = ,
+fitted_page = Страница целиком
+fitted_page_trimmed = Страница целиком, поля обрезаны
+fitted_width = По ширине страницы
+fitted_width_trimmed = По ширине страницы, поля обрезаны
+margins_shown = Страницы показаны с полями
+margins_none = У этих страниц нет полей, которые можно обрезать
+margins_are_trimmed = Поля обрезаны: текст занимает всё окно
+pairs_as_in_a_book = Развороты как в книге: обложка отдельно, затем 2–3, 4–5
+pairs_from_first = Развороты с первой страницы: 1–2, 3–4
+fitting_is_for_pages = Вписывание — для PDF и DjVu; обычный текст сам подстраивается под окно
+only_for_pdf = Это только для страниц PDF
+pages_up_to = В книге страницы с 1 по {last}
+link_inside = Эта ссылка ведёт на другое место в книге
+external_link = Внешняя ссылка: {address}
+nothing_to_go_forward_to = Вперёд переходить некуда
+
+# --- While something is typed, and what the keys do.
+ask_page = Перейти к странице: {typed}|   (1–{last})   Enter перейти  ·  Esc отмена
+ask_search = Поиск: {typed}|   Enter найти  ·  Esc отмена
+keys_found = «{query}»   Enter или N следующее  ·  P предыдущее  ·  L список  ·  Esc готово
+keys_found_on_page = «{query}»: {number} из {total} на стр. {page}   Enter или N следующее  ·  P предыдущее  ·  L список  ·  Esc готово
+keys_selected = H цитата  ·  M цитата с заметкой  ·  Ctrl+C копировать  ·  Esc отмена
+keys_copy = Ctrl+C копировать
+keys_copy_or_cancel = Ctrl+C копировать  ·  Esc отмена
+keys_writing = Enter сохранить  ·  Shift+Enter новая строка  ·  Esc отмена
+keys_highlight = M заметка  ·  H цвет  ·  Del удалить  ·  Esc закрыть
+nothing_to_look_for = Нечего искать
+not_found_scan = Не найдено: «{query}» (на этой странице нет текста для поиска — возможно, это скан)
+looking_for = Поиск «{query}»…
+places_found = «{query}»: {count} совпадение | «{query}»: {count} совпадения | «{query}»: {count} совпадений
+places_first = «{query}»: первые {count} совпадение | «{query}»: первые {count} совпадения | «{query}»: первые {count} совпадений
+places_so_far = «{query}»: пока {count} совпадение… | «{query}»: пока {count} совпадения… | «{query}»: пока {count} совпадений…
+
+# --- The side panel.
+no_bookmarks = Закладок пока нет.\nНажмите B, чтобы добавить закладку на открытую страницу.
+no_highlights = Цитат пока нет.\nВыделите текст мышью и нажмите H, чтобы добавить его в цитаты, или M, чтобы написать к нему заметку.
+looking = Идёт поиск…
+page_number = Страница {page}
+section_number = Раздел {number}
+title_and_page = {title}   стр. {page}
+
+# --- Notes.
+no_note_yet = Заметки пока нет.
+note = Примечание
+note_scrolls = Примечание  ·  прокрутка колесом и стрелками
+keys_note_page = Esc назад  ·  Enter показать в книге
+
+# --- The screen a book is opened from.
+browse_folders = Обзор папок
+recent_books = Недавние книги
+recently_read = Вы недавно читали
+folder_up = На уровень выше
+missing = файл не найден
+no_recent_books = Здесь появятся книги, которые вы читаете.
+cannot_read_folder = Не удалось прочитать эту папку: {error}
+empty_folder = Здесь нет ни книг, ни папок.
+keys_open_folder = Enter открыть  ·  Backspace на уровень выше  ·  Esc закрыть
+keys_open_recent = Enter открыть  ·  Esc закрыть
+just_now = только что
+yesterday = вчера
+hours_ago = {count} час назад | {count} часа назад | {count} часов назад
+days_ago = {count} день назад | {count} дня назад | {count} дней назад
+weeks_ago = {count} неделю назад | {count} недели назад | {count} недель назад
+months_ago = {count} месяц назад | {count} месяца назад | {count} месяцев назад
+years_ago = {count} год назад | {count} года назад | {count} лет назад
+
+[terminal]
+# --- The help screen.
+help_links_and_search = Ссылки и поиск
+help_side_panel = Боковая панель
+help_marks = Закладки и цитаты
+at_click_page_edge = Щелчок у края страницы
+at_click_progress = Щелчок по линии прогресса
+do_go_to_place = Перейти к странице (или 40%)
+do_step_links = Следующая или предыдущая ссылка на странице
+do_follow_link = Перейти по ссылке
+do_select = Выделить текст (найденное поиском тоже выделяется)
+do_highlight_again = Добавить выделенное в цитаты; ещё раз — другой цвет
+do_show_note_then = Показать заметку к ней; затем H, M или Del
+do_export_marks = Экспортировать цитаты, заметки и закладки в файл рядом с книгой
+do_copy_selection = Копировать выделенный текст
+do_text_across_terminal = Текст во всю ширину терминала или в колонке
+do_column = Колонка шире или уже
+do_usual_width = Обычная ширина
+do_terminal_colours = Тема: как в терминале, светлая, сепия или тёмная
+do_turn_either_way = Предыдущая или следующая страница
+do_go_there = Перейти к этому месту
+do_draw_again = Перерисовать экран
+help_more = Вверх, Вниз: ещё · Esc: закрыть
+help_close = Esc: закрыть
+
+# --- Messages.
+theme_terminal = Терминал
+colours_are = Тема: {theme}
+column_is = Колонка: не более {count} знака | Колонка: не более {count} знаков | Колонка: не более {count} знаков
+text_across_terminal = Текст во всю ширину терминала
+pages_where_they_fit = Страницы: две, если помещаются
+bookmarked = Закладка добавлена. Список закладок: Shift+B
+end_of_book = Дальше листать некуда
+no_links = На этой странице нет ссылок
+keys_link = Enter — перейти по ссылке; Backspace — вернуться
+keys_marked = H: другой цвет · M: заметка · Del: удалить
+keys_just_marked = Цитата добавлена. H: другой цвет · M: заметка · Del: удалить
+select_or_find_first = Сначала выделите текст: мышью или поиском через /
+keys_selection = H: цитата · M: заметка · Ctrl+C: копировать · Esc: снять выделение
+keys_searching = /{query}   N: следующее · P: предыдущее · H: цитата · Esc: закончить
+too_small = Слишком мало места
+ask_words = Поиск:
+ask_place = Перейти к странице:
+ask_note = Заметка:
+note_box = Заметка
+no_bookmarks_here = Закладок пока нет. Закройте панель и нажмите B, чтобы добавить закладку на открытую страницу.
+no_highlights_here = Цитат пока нет. Выделите текст мышью или найдите его через /, затем нажмите H.

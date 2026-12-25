@@ -241,7 +241,7 @@ fn links_are_followed_from_the_keyboard_and_with_the_mouse() {
 
     press(&mut reader, Key::Char(']'));
     press(&mut reader, Key::Tab);
-    assert!(screen(&mut reader)[23].contains("No links on this page."));
+    assert!(screen(&mut reader)[23].contains("No links on this page"));
 }
 
 #[test]
@@ -287,7 +287,7 @@ fn search_then_highlight_and_note() {
     press(&mut reader, Key::Char('/'));
     type_text(&mut reader, "zebra");
     press(&mut reader, Key::Enter);
-    assert!(screen(&mut reader)[23].contains("Not found: zebra"));
+    assert!(screen(&mut reader)[23].contains("\u{201c}zebra\u{201d} not found"));
 }
 
 #[test]

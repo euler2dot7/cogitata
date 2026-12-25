@@ -16,6 +16,9 @@ This is the book reader cogitata with backends for PDF (`crates/pdf`) and DjVu
   (Russian, Ukrainian, Belarusian, Bulgarian, Italian, Spanish, Portuguese, Romanian, Latin,
   English, German, French).
 * Remembers the font size, the theme and where you stopped in every book.
+* Speaks ten languages, that of the system or the one asked for with `--language ru`:
+  English, German, Spanish, French, Indonesian, Italian, Portuguese (Brazil), Russian,
+  Turkish and Chinese (simplified). English where the system's is another.
 * Reads EPUB and FB2 in a terminal as well ([In a terminal](#in-a-terminal)): the same
   place, bookmarks and notes as in the window, in 3 MB of memory. Built with the window,
   or alone as a 0.9 MB program.
@@ -190,6 +193,9 @@ others through a few traits, so any part can be replaced or reused on its own.
                               |
                         cogitata-model           book content, positions, BookSource
 
+   cogitata-locale                                  (what is said to the reader, in every language;
+                                                     used by the front ends, the engine and annotations)
+
    cogitata-epub  ->  cogitata-zip, cogitata-markup, cogitata-css      (a BookSource for EPUB)
    cogitata-fb2   ->  cogitata-zip, cogitata-markup                    (a BookSource for FB2)
    cogitata-pdf   ->  (inflate only)                                   (a BookSource for PDF)
@@ -200,6 +206,7 @@ others through a few traits, so any part can be replaced or reused on its own.
 | Crate | Responsibility | Depends on |
 |---|---|---|
 | `model` | Format-independent content (`Chapter`, `Paragraph`, `Inline`), reading positions (`Locator`) and the `BookSource` trait | nothing |
+| `locale` | Every text of the interface in every language, the names of keys, the forms for numbers; which language the system speaks | `miniz_oxide` |
 | `zip` | Read-only ZIP archives: entries whole, or in parts from any offset (`EntryStream`, with checkpoints in the deflate stream) | `miniz_oxide` (inflate) |
 | `markup` | Tolerant XML / XHTML parser into an arena tree | nothing |
 | `css` | CSS subset: parser, selectors, cascade | nothing |
@@ -209,12 +216,12 @@ others through a few traits, so any part can be replaced or reused on its own.
 | `hyphen` | Hyphenation: syllable rules, and the patterns of TeX for English, German and French | layout (trait only) |
 | `jpeg` | Baseline JPEG photographs decoded straight to a half, a quarter or an eighth of their size: headers, bits and codes, blocks, the scan, colour | nothing |
 | `render` | Painting pages, text and images into a pixel buffer | model, fonts, layout, jpeg, `image` |
-| `annotations` | Highlights and notes: data, collection, storage | model |
+| `annotations` | Highlights and notes: data, collection, storage | model, locale |
 | `bundled-fonts` | The typeface inside the program (Noto Serif: Latin, Greek, Cyrillic) as a `FontLocator` | fonts |
 | `fb2` | `BookSource` for FictionBook 2 (`.fb2`, `.fb2.zip`, `.fbz`), read in a stream: byte source, transcoding, cutting into pieces, sections to chapters, pictures on demand | model, zip, markup |
 | `pdf` | `BookSource` for PDF: objects, cross-reference tables, fonts, page content, reading order, pictures | model, `miniz_oxide` |
 | `djvu` | `BookSource` for DjVu: the container, one module for each coding (`zp`, `jb2`, `iw44`, `bzz`), page drawing, text, bookmarks | model |
-| `engine` | `Session`: navigation, history, zoom, selection, painting | model, fonts, layout, render, annotations |
+| `engine` | `Session`: navigation, history, zoom, selection, painting | model, locale, fonts, layout, render, annotations |
 | `tui` | The terminal front end: cell metrics, a book made for cells, a screen of cells and its escape sequences, input decoding, panel, status, the reader, the terminal itself | engine, `rustix` (terminal mode, waiting for input) |
 | `app` | The program: both composition roots (`gui.rs`, `terminal.rs`), command line, persistence; the window, its input and panels | engine, epub, fb2, hyphen, annotations; with `gui`: pdf, djvu, render, fonts, bundled-fonts, `winit`, `softbuffer`; with `tui`: tui |
 
@@ -230,7 +237,28 @@ others through a few traits, so any part can be replaced or reused on its own.
 | Another place to export notes to | `cogitata_annotations::Exporter` | `NotesFile` in `crates/app/src/export.rs` |
 | Another user interface (GTK, Qt) | drive `cogitata_engine::Session`; one that does not paint pixels reads `Session::pages_in_view` | `crates/app/src/reader.rs`, `crates/tui/src/reader.rs` |
 | Another kind of terminal (a recording, a test, Windows) | `cogitata_tui::Console` | `cogitata_tui::Terminal` |
+| Another language of the interface | a file in `crates/locale/texts` | `ru.txt`; see [Languages](#languages) |
 | Other key bindings | produce `Command` values | `crates/app/src/command.rs` |
+
+### Languages
+
+The texts are in `crates/locale/texts`, a plain file for each language; `en.txt` has the
+notes for translators. To add a language, copy it, translate it and name it by its code
+(`pl.txt`): the file is found by itself.
+
+* **Checked when built.** A text that is missing, unknown, too long for its place, or has
+  another placeholder or number of forms for `{count}` than it should stops the build, with
+  the file and the name of the text. So a translation cannot be half done, and a test
+  finds a text that nothing says any more.
+* **Numbers, not names, at run time.** The build makes a constant or a function of each
+  text (`say::SEARCH`, `say::places_found(query, count)`); looking one up is one step into
+  a table.
+* **Small.** English lies in the program as it is; the other nine are compressed, about
+  3 KB each, and only the one spoken is unpacked, once, in a fraction of a millisecond.
+  A front end built alone has only its own texts.
+
+The help of the command line (`--help`) and its errors are in English, and so are the
+technical details of a damaged book.
 
 ### Design rules followed
 

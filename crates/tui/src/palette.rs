@@ -1,5 +1,6 @@
 //! The colours of the reader, as styles of cells.
 
+use cogitata_locale::{say, Text};
 use cogitata_render::{Color, Theme};
 
 use crate::grid::{Paint, Style};
@@ -7,6 +8,11 @@ use crate::grid::{Paint, Style};
 /// The names of the colour schemes, in the order a key steps through
 /// them. The first leaves the colours to the terminal.
 pub const THEMES: [&str; 4] = ["terminal", "light", "sepia", "dark"];
+
+/// What the reader is told a colour scheme is called.
+pub fn theme_label(index: usize) -> Text {
+    [say::THEME_TERMINAL, say::THEME_LIGHT, say::THEME_SEPIA, say::THEME_DARK][index % THEMES.len()]
+}
 
 /// How each kind of thing on screen is drawn. Parts of the interface ask
 /// for a style by what it is for and never name a colour.

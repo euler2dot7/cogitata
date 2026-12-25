@@ -10,6 +10,7 @@
 //! [`cogitata_model::BookSource`].
 
 mod export;
+mod help;
 mod images;
 mod marker;
 mod note;
@@ -19,8 +20,10 @@ mod search;
 mod session;
 mod settings;
 mod stretch;
+mod trouble;
 
 pub use cogitata_layout::{Hyphenator, NoHyphenation};
+pub use help::{HelpSection, Press};
 pub use note::Excerpt;
 pub use outline::Outline;
 pub use pagemap::BookPages;
@@ -28,6 +31,7 @@ pub use search::{words_around, Found};
 pub use session::{Activation, NoSuchPlace, PageInfo, Session};
 pub use settings::{PageMode, ViewSettings};
 pub use stretch::Stretch;
+pub use trouble::explain;
 
 #[cfg(test)]
 mod tests;

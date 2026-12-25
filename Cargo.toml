@@ -17,6 +17,7 @@ cogitata-fb2 = { path = "crates/fb2" }
 cogitata-pdf = { path = "crates/pdf" }
 cogitata-djvu = { path = "crates/djvu" }
 cogitata-annotations = { path = "crates/annotations" }
+cogitata-locale = { path = "crates/locale" }
 cogitata-jpeg = { path = "crates/jpeg" }
 # Their defaults (font files, picture decoding) are asked for by the crates
 # that need them, so that a terminal-only build goes without.

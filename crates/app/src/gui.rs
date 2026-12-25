@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use cogitata_bundled_fonts::BundledFonts;
 use cogitata_djvu::DjvuBook;
-use cogitata_engine::{PageMode, Session};
+use cogitata_engine::{explain, PageMode, Session};
 use cogitata_fonts::{CachedLocator, Chain, FontBackend, FontLocator, FontNames, FontSet, Fontconfig};
 use cogitata_model::{BookSource, Target};
 use cogitata_pdf::{PdfBook, PdfPages};
@@ -116,7 +116,7 @@ impl Shell {
         size: (u32, u32),
     ) -> Result<Session, Error> {
         let book = open_book(file, self.pdf_as_text, self.system_fonts, &self.password)
-            .map_err(|e| format!("{}: {e}", file.display()))?;
+            .map_err(|e| format!("{}: {}", file.display(), explain(&e)))?;
         let key = self.key_of(file);
         let start = self.store.as_ref().and_then(|store| store.load().books.get(&key).copied());
         let annotations = crate::open_annotations(&key)?;
@@ -181,9 +181,9 @@ impl window::Host for Shell {
                 state.trim = Some(reader.preferences().trim);
                 state.cover = Some(reader.preferences().cover);
                 state.wide = Some(reader.preferences().wide);
-                state.font = Some(reader.preferences().typeface.label().to_lowercase());
-                state.spacing = Some(reader.preferences().spacing.label().to_owned());
-                state.margins = Some(reader.preferences().margins.label().to_lowercase());
+                state.font = Some(reader.preferences().typeface.name().to_owned());
+                state.spacing = Some(reader.preferences().spacing.name().to_owned());
+                state.margins = Some(reader.preferences().margins.name().to_owned());
                 state.sidebar_width = Some(reader.preferences().sidebar_width);
                 state.sidebar_pinned = Some(reader.preferences().sidebar_pinned);
                 state.sidebar_open = reader.sidebar_docked();
@@ -251,17 +251,17 @@ pub fn run(args: Args) -> Result<(), Error> {
         typeface: state
             .font
             .as_deref()
-            .and_then(|name| look::named(&Typeface::ALL, Typeface::label, name))
+            .and_then(|name| look::named(&Typeface::ALL, Typeface::name, name))
             .unwrap_or_default(),
         spacing: state
             .spacing
             .as_deref()
-            .and_then(|name| look::named(&Spacing::ALL, Spacing::label, name))
+            .and_then(|name| look::named(&Spacing::ALL, Spacing::name, name))
             .unwrap_or_default(),
         margins: state
             .margins
             .as_deref()
-            .and_then(|name| look::named(&Margins::ALL, Margins::label, name))
+            .and_then(|name| look::named(&Margins::ALL, Margins::name, name))
             .unwrap_or_default(),
         sidebar_width: state.sidebar_width.unwrap_or(sidebar::DEFAULT_WIDTH),
         sidebar_pinned: state.sidebar_pinned.unwrap_or(false),

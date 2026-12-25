@@ -11,6 +11,7 @@
 use std::rc::Rc;
 
 use cogitata_engine::{words_around, Stretch};
+use cogitata_locale::say;
 use cogitata_model::{PageAim, PageRun, PageSource};
 use cogitata_render::{Canvas, Color, Theme};
 
@@ -393,7 +394,7 @@ impl Paged {
         let needle = fold(query);
         if needle.is_empty() {
             self.search = None;
-            return "Nothing to look for".into();
+            return say::NOTHING_TO_LOOK_FOR.into();
         }
         let page = self.view.current_page();
         self.search =
@@ -440,8 +441,8 @@ impl Paged {
             self.search = None;
         }
         match source.page_text(self.view.current_page()).is_empty() && fresh {
-            true => format!("\u{201c}{query}\u{201d} not found (this page has no text to search: a scan?)"),
-            false => format!("\u{201c}{query}\u{201d} not found"),
+            true => say::not_found_scan(query),
+            false => say::not_found(query),
         }
     }
 
@@ -455,11 +456,7 @@ impl Paged {
         let query = search.query.clone();
         let spot = self.text(source, page).boxes(hit.0, hit.1).first().map_or(0.0, |rect| rect[1]);
         self.view.show_spot(page, spot);
-        format!(
-            "\u{201c}{query}\u{201d}: {} of {count} on page {}   Enter or N next  ·  P previous  ·  L list  ·  Esc done",
-            current + 1,
-            page + 1
-        )
+        say::keys_found_on_page(query, current + 1, count, page + 1)
     }
 
     // ----- Painting --------------------------------------------------------

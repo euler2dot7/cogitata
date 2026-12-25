@@ -1,0 +1,348 @@
+# Turkish. The reader's own note is “not”, a note of the book “dipnot” (“Not” where it may be either).
+
+@name = Türkçe
+@plural = none
+
+[shared]
+# --- Keys.
+key_space = Boşluk
+key_backspace = Backspace
+key_enter = Enter
+key_tab = Tab
+key_shift = Shift
+key_ctrl = Ctrl
+key_esc = Esc
+key_del = Del
+key_home = Home
+key_end = End
+key_pgup = PgUp
+key_pgdn = PgDn
+key_up = Yukarı
+key_down = Aşağı
+key_left = Sol
+key_right = Sağ
+key_or = veya
+key_and = ve
+key_wheel = tekerlek
+
+# --- The help screen.
+help_title = Tuşlar ve fare
+help_reading = Okuma
+help_view = Görüntüleme
+help_mouse = Fare
+help_general = Genel
+at_drag = Fareyle sürükleme
+at_click_highlight = Vurguya tıklama
+at_click_link = Bağlantıya tıklama
+at_wheel = Fare tekerleği
+do_next_page = Sonraki sayfa
+do_previous_page = Önceki sayfa
+do_scroll = Bir satır kaydır
+do_start_or_end = Kitabın başı veya sonu
+do_next_chapter = Sonraki bölüm
+do_previous_chapter = Önceki bölüm
+do_go_back = Atlamadan önceki yere dön
+do_contents = İçindekiler
+do_next_tab = Sonraki sekme
+do_go_to_entry = Seçili ögeye git
+do_remove_entry = Seçili yer imini veya vurguyu kaldır
+do_pages = Sayfalar: otomatik, tek veya iki
+do_search = Ara; ardından Enter veya N sonraki, P önceki
+do_highlight_and_note = Vurgula ve not yaz
+do_bookmark = Bu sayfaya yer imi ekle veya yer imini kaldır
+do_follow = Bağlantıyı aç
+do_help = Bu yardım
+do_close = Kapat veya vazgeç
+do_quit = Çık
+
+# --- The side panel.
+contents = İçindekiler
+bookmarks = Yer imleri
+highlights = Vurgular
+no_contents = Bu kitapta içindekiler listesi yok.
+highlights_and_notes = Vurgular ve notlar
+
+# --- Colours of the page.
+theme_light = Açık
+theme_sepia = Sepya
+theme_dark = Koyu
+
+# --- Messages.
+copied = Kopyalandı
+bookmark_removed = Yer imi kaldırıldı
+highlight_removed = Vurgu kaldırıldı
+nothing_to_go_back_to = Geri dönülecek yer yok
+text_in_column = Metin rahat okunan genişlikte bir sütunda
+pages_one = Sayfalar: tek
+pages_two = Sayfalar: yan yana iki
+nowhere_to_export = Dışa aktarma için uygun bir konum yok
+exported_to = Dışa aktarıldı: {file}
+nothing_to_export = Dışa aktarılacak vurgu, not veya yer imi yok
+cannot_export = Dışa aktarılamadı: {error}
+cannot_save = Kaydedilemedi: {error}
+not_found = “{query}” bulunamadı
+pages_there_are = Sayfalar: 1–{last}; kitabın bir noktasına gitmek için 40% gibi yazın
+file_in = {name}  (klasör: {folder})
+broken_section = Bu bölüm görüntülenemedi ({error}).
+
+# --- In the file of exported notes.
+before_first_section = İlk bölümden önce
+on_page = sayfa {page}
+page_of = {page} / {count}
+note_heading = Not:
+
+# --- What went wrong with a file.
+file_missing = böyle bir dosya veya klasör yok
+file_forbidden = erişim izni yok
+disk_full = disk dolu
+disk_read_only = disk salt okunur
+book_damaged = kitap bozuk veya biçimi dosya adıyla uyuşmuyor ({detail})
+book_unsupported = kitap, cogitata tarafından desteklenmeyen bir özellik gerektiriyor ({detail})
+book_locked = kitap parola korumalı: parolayı --password ile belirtin
+book_wrong_password = bu parola kitabı açmıyor
+
+[window]
+# --- The help screen.
+help_sidebar = Kenar çubuğu
+help_fixed_pages = PDF ve DjVu sayfaları
+at_click_arrow = Küçük oka tıklama
+at_drag_over_text = Metin üzerinde sürükleme
+at_double_click = Çift tıklama
+at_drag_beside_text = Metnin dışında sürükleme
+at_top_edge = İmleç üst kenarda
+at_panel_edge = Çubuğun kenarını sürükleme
+at_pin = Raptiyeye tıklama
+at_bottom_edge = İmleç alt kenarda
+at_right_button = Sağ tıklama
+at_note_number = İmleç dipnot numarasında
+at_click_note_number = Dipnot numarasına tıklama
+at_side_edge = İmleç sol veya sağ kenarda
+at_drop_file = Pencereye dosya bırakma
+do_go_forward = Geri döndükten sonra yeniden ileri git
+do_go_to_page_or_share = Sayfa numarasına git (veya 40%: kitabın o noktasına)
+do_found_places = Bir aramanın tüm sonuçları
+do_open_or_close_part = İçindekiler: bir kısmı aç veya kapat
+do_fold = İçindekilerin bir kısmını aç veya kapat
+do_appearance = Görünüm: tema, metin boyutu, yazı tipi, aralık, sayfalar
+do_menu = Menü: arama, sayfaya gitme, kitap açma, yardım
+do_text_across = Metin tüm pencere genişliğinde veya bir sütunda
+do_text_size = Metni büyüt veya küçült
+do_usual_text_size = Varsayılan metin boyutu
+do_colours = Tema: açık, sepya veya koyu (gece)
+do_full_screen = Tam ekran
+do_fit = Sayfanın tamamını veya genişliğini sığdır
+do_trim = Boş kenarları kırp: metin pencereyi doldurur
+do_select_on_page = Metni seç; Ctrl+C kopyalar, H vurgular, M not ekler
+do_select_word = Bir sözcük seç
+do_pairs = Sayfa çiftleri: kapak tek başına (kitaptaki gibi) veya 1. sayfadan itibaren
+do_zoom = Yakınlaştır veya uzaklaştır
+do_whole_page = Sayfanın tamamına dön
+do_move_page = Sayfayı kaydır
+do_go_to_page = Sayfa numarasına git
+do_select_text = Metin seç
+do_highlight = Seçimi vurgula
+do_show_note = Notunu göster
+do_change_highlight = Rengini değiştir, not ekle veya kaldır
+do_export = Vurguları, notları ve yer imlerini kitabın yanındaki bir dosyaya aktar
+do_show_bar = Düğmeleri göster: kenar çubuğu, görünüm, yer imi, menü
+do_resize_panel = Kenar çubuğunu genişlet veya daralt
+do_keep_panel = Kenar çubuğunu sayfanın yanında açık tut
+do_progress_line = İlerleme çizgisinde bölümler; tıklayınca oraya gidilir
+do_context_menu = İmlecin altındaki öge için menü
+do_note_box = Dipnot bir kutuda; tekerlekle kaydırılır
+do_note_page = Dipnot ayrı bir sayfada; Esc geri döner
+do_turn_page = Oklu bir şerit; tıklayınca sayfa çevrilir
+do_open_another = Başka bir kitap aç: son okunanlardan veya bir klasörden
+do_open_dropped = Dosyayı aç
+help_foot = Esc kapat
+help_foot_scroll = Esc kapat  ·  Yukarı ve Aşağı kaydır
+
+# --- Tooltips.
+bar_sidebar = İçindekiler, yer imleri, vurgular  (T)
+bar_bookmark = Bu sayfaya yer imi ekle  (B)
+bar_appearance = Görünüm: tema, metin, sayfalar  (V)
+bar_menu = Menü: arama, kitap açma, yardım  (F10)
+
+# --- Menus.
+search = Ara
+go_to_page = Sayfaya git
+open_a_book = Kitap aç
+export_notes = Notları dışa aktar
+full_screen = Tam ekran
+appearance = Görünüm
+copy = Kopyala
+highlight = Vurgula
+highlight_with_note = Vurgula ve not ekle
+search_for_this = Bu metni ara
+change_colour = Rengi değiştir
+edit_note = Notu düzenle
+write_note = Not yaz
+copy_text = Metni kopyala
+remove_highlight = Vurguyu kaldır
+follow_link = Bağlantıyı aç
+copy_address = Adresi kopyala
+remove_bookmark = Yer imini kaldır
+bookmark_this_page = Bu sayfaya yer imi ekle
+back = Geri
+forward = İleri
+
+# --- The panel of how the book looks.
+look_theme = Tema
+look_pages = Sayfalar
+look_zoom = Yakınlaştırma
+look_fit = Sığdır
+look_margins = Kenar boşlukları
+look_cover = Kapak
+look_text_size = Metin boyutu
+look_font = Yazı tipi
+look_line_spacing = Satır aralığı
+look_text_width = Metin genişliği
+pages_auto = Otomatik
+page_one = Tek
+page_two = İki
+fit_page = Sayfa
+fit_width = Genişlik
+margins_whole = Tam
+margins_trimmed = Kırpılmış
+cover_paired = Yan yana
+cover_alone = Tek başına
+font_serif = Serifli
+font_sans = Serifsiz
+margins_narrow = Dar
+margins_medium = Orta
+margins_wide = Geniş
+width_narrow = Dar
+width_full = Tam
+
+# --- Messages.
+cannot_copy = Kopyalanamadı: wl-clipboard veya xclip kurun
+select_first = Önce fareyle metin seçin
+select_or_click_first = Önce metin seçin veya bir vurguya tıklayın
+click_highlight_first = Önce bir vurguya tıklayın
+page_bookmarked = Yer imi eklendi
+untitled = Adsız
+window_too_narrow = Pencere, kenar çubuğunu sayfanın yanında tutmak için çok dar
+text_across = Metin tüm pencere genişliğinde
+text_across_one_page = Tek sayfa gösterilirken metin tüm pencere genişliğinde (D)
+pages_auto_two = Sayfalar: otomatik – pencere geniş olduğu için iki
+pages_auto_one = Sayfalar: otomatik – pencere dikey olduğu için tek
+pages_auto_when_wide = Sayfalar: otomatik – pencere yeterince genişse iki
+pages_always_one = Sayfalar: her zaman tek
+pages_always_two = Sayfalar: her zaman iki
+pages_two_once_wider = Sayfalar: pencere genişleyince veya metin küçülünce iki
+zoom_is = Yakınlaştırma: %{percent}
+percent_is = %{percent}
+decimal_point = ,
+fitted_page = Sayfa sığdırıldı
+fitted_page_trimmed = Sayfa sığdırıldı, kenar boşlukları kırpıldı
+fitted_width = Genişlik sığdırıldı
+fitted_width_trimmed = Genişlik sığdırıldı, kenar boşlukları kırpıldı
+margins_shown = Sayfalar kenar boşluklarıyla birlikte
+margins_none = Bu sayfalarda kırpılacak kenar boşluğu yok
+margins_are_trimmed = Kenar boşlukları kırpıldı: metin pencereyi dolduruyor
+pairs_as_in_a_book = Sayfa çiftleri kitaptaki gibi: kapak tek başına, sonra 2–3, 4–5
+pairs_from_first = Sayfa çiftleri ilk sayfadan itibaren: 1–2, 3–4
+fitting_is_for_pages = Sığdırma PDF ve DjVu içindir; metin pencereye kendiliğinden uyar
+only_for_pdf = Bu yalnızca PDF sayfaları içindir
+pages_up_to = Sayfalar: 1–{last}
+link_inside = Bu bağlantı kitabın içindeki bir yere götürüyor
+external_link = Dış bağlantı: {address}
+nothing_to_go_forward_to = İleri gidilecek yer yok
+
+# --- While something is typed, and what the keys do.
+ask_page = Sayfaya git: {typed}|   (1–{last})   Enter git  ·  Esc vazgeç
+ask_search = Ara: {typed}|   Enter bul  ·  Esc vazgeç
+keys_found = “{query}”   Enter veya N sonraki  ·  P önceki  ·  L liste  ·  Esc bitir
+keys_found_on_page = “{query}”: {number} / {total}, sayfa {page}   Enter veya N sonraki  ·  P önceki  ·  L liste  ·  Esc bitir
+keys_selected = H vurgula  ·  M vurgula ve not ekle  ·  Ctrl+C kopyala  ·  Esc vazgeç
+keys_copy = Ctrl+C kopyala
+keys_copy_or_cancel = Ctrl+C kopyala  ·  Esc vazgeç
+keys_writing = Enter kaydet  ·  Shift+Enter yeni satır  ·  Esc vazgeç
+keys_highlight = M not  ·  H renk  ·  Del kaldır  ·  Esc kapat
+nothing_to_look_for = Aranacak bir şey yok
+not_found_scan = “{query}” bulunamadı (bu sayfada aranabilir metin yok: taranmış olabilir)
+looking_for = “{query}” aranıyor…
+places_found = “{query}”: {count} sonuç
+places_first = “{query}”: ilk {count} sonuç
+places_so_far = “{query}”: şimdiye kadar {count} sonuç…
+
+# --- The side panel.
+no_bookmarks = Henüz yer imi yok.\nOkuduğunuz sayfaya yer imi eklemek için B tuşuna basın.
+no_highlights = Henüz vurgu yok.\nMetni fareyle seçin, ardından vurgulamak için H, not eklemek için M tuşuna basın.
+looking = Aranıyor…
+page_number = Sayfa {page}
+section_number = Bölüm {number}
+title_and_page = {title}   sayfa {page}
+
+# --- Notes.
+no_note_yet = Henüz not yok.
+note = Not
+note_scrolls = Not  ·  tekerlek ve ok tuşlarıyla kaydırılır
+keys_note_page = Esc geri dön  ·  Enter kitaptaki yerine git
+
+# --- The screen a book is opened from.
+browse_folders = Klasörlere göz at
+recent_books = Son kitaplar
+recently_read = Son okunanlar
+folder_up = Üst klasör
+missing = bulunamadı
+no_recent_books = Okuduğunuz kitaplar burada listelenecek.
+cannot_read_folder = Bu klasör okunamıyor: {error}
+empty_folder = Burada kitap veya klasör yok.
+keys_open_folder = Enter aç  ·  Backspace üst klasör  ·  Esc kapat
+keys_open_recent = Enter aç  ·  Esc kapat
+just_now = az önce
+yesterday = dün
+hours_ago = {count} saat önce
+days_ago = {count} gün önce
+weeks_ago = {count} hafta önce
+months_ago = {count} ay önce
+years_ago = {count} yıl önce
+
+[terminal]
+# --- The help screen.
+help_links_and_search = Bağlantılar ve arama
+help_side_panel = Kenar çubuğu
+help_marks = Yer imleri ve vurgular
+at_click_page_edge = Sayfa kenarına tıklama
+at_click_progress = İlerleme çizgisine tıklama
+do_go_to_place = Bir sayfaya git (veya 40%)
+do_step_links = Sayfadaki sonraki veya önceki bağlantı
+do_follow_link = Bağlantıyı aç
+do_select = Metin seç (aramanın bulduğu da seçilir)
+do_highlight_again = Seçimi vurgula; başka renk için yeniden
+do_show_note_then = Notunu göster; ardından H, M veya Del
+do_export_marks = Vurguları, notları ve yer imlerini kitabın yanındaki bir dosyaya aktar
+do_copy_selection = Seçimi kopyala
+do_text_across_terminal = Metin tüm terminal genişliğinde veya bir sütunda
+do_column = Sütunu genişlet veya daralt
+do_usual_width = Varsayılan genişlik
+do_terminal_colours = Tema: terminalin renkleri, açık, sepya veya koyu
+do_turn_either_way = Önceki veya sonraki sayfa
+do_go_there = Oraya git
+do_draw_again = Ekranı yeniden çiz
+help_more = Yukarı, Aşağı: devamı · Esc: kapat
+help_close = Esc: kapat
+
+# --- Messages.
+theme_terminal = Terminal
+colours_are = Tema: {theme}
+column_is = Sütun: en fazla {count} karakter
+text_across_terminal = Metin tüm terminal genişliğinde
+pages_where_they_fit = Sayfalar: sığıyorsa iki
+bookmarked = Yer imi eklendi. Yer imleri listesi: Shift+B
+end_of_book = Bu yönde başka sayfa yok
+no_links = Bu sayfada bağlantı yok
+keys_link = Enter bağlantıyı açar; Backspace geri döner
+keys_marked = H: başka renk · M: not · Del: kaldır
+keys_just_marked = Vurgulandı. H: başka renk · M: not · Del: kaldır
+select_or_find_first = Önce metin seçin: fareyle sürükleyin veya / ile arayın
+keys_selection = H: vurgula · M: not · Ctrl+C: kopyala · Esc: seçimi kaldır
+keys_searching = /{query}   N: sonraki · P: önceki · H: vurgula · Esc: bitir
+too_small = Çok küçük
+ask_words = Ara:
+ask_place = Sayfaya git:
+ask_note = Not:
+note_box = Not
+no_bookmarks_here = Henüz yer imi yok. Kenar çubuğunu kapatın ve okuduğunuz sayfaya yer imi eklemek için B tuşuna basın.
+no_highlights_here = Henüz vurgu yok. Metni fareyle seçin veya / ile bulun, ardından H tuşuna basın.

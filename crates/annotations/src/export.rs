@@ -7,6 +7,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use cogitata_locale::say;
+
 use crate::Annotation;
 
 /// Somewhere the notes of a book can be written out to.
@@ -20,7 +22,7 @@ pub trait Exporter {
 pub fn place_of_export(file: &Path) -> String {
     let name = file.file_name().unwrap_or(file.as_os_str()).to_string_lossy();
     match file.parent() {
-        Some(folder) => format!("{name}  (in {})", folder.display()),
+        Some(folder) => say::file_in(name, folder.display()),
         None => name.into_owned(),
     }
 }
@@ -50,32 +52,35 @@ pub fn to_markdown(title: &str, authors: &[String], entries: &[Entry<'_>]) -> Op
     let (bookmarks, highlights): (Vec<_>, Vec<_>) =
         entries.iter().partition(|entry| entry.annotation.is_bookmark());
     if !highlights.is_empty() {
-        out.push_str("\n## Highlights and notes\n");
+        out.push_str(&format!("\n## {}\n", say::HIGHLIGHTS_AND_NOTES));
     }
     let mut section = None;
     for entry in highlights {
         if entry.section != section {
             section = entry.section;
-            out.push_str(&format!("\n### {}\n", escaped(section.unwrap_or("Before the first section"))));
+            out.push_str(&format!(
+                "\n### {}\n",
+                escaped(section.unwrap_or(say::BEFORE_FIRST_SECTION.text()))
+            ));
         }
         out.push('\n');
         for line in lines(&entry.annotation.quote) {
             out.push_str(&format!("> {}\n>\n", escaped(line)));
         }
-        out.push_str(&format!("> — page {}\n", entry.page));
+        out.push_str(&format!("> — {}\n", say::on_page(&entry.page)));
         if entry.annotation.has_note() {
             // The reader's own lines stay lines.
             let note: Vec<String> = lines(&entry.annotation.note).map(escaped).collect();
-            out.push_str(&format!("\n**Note:** {}\n", note.join("\\\n")));
+            out.push_str(&format!("\n**{}** {}\n", say::NOTE_HEADING, note.join("\\\n")));
         }
     }
     if !bookmarks.is_empty() {
-        out.push_str("\n## Bookmarks\n\n");
+        out.push_str(&format!("\n## {}\n\n", say::BOOKMARKS));
     }
     for entry in bookmarks {
         let label = escaped(&entry.annotation.quote);
         let dash = if label.is_empty() { "" } else { " — " };
-        out.push_str(&format!("- {label}{dash}page {}\n", entry.page));
+        out.push_str(&format!("- {label}{dash}{}\n", say::on_page(&entry.page)));
     }
     Some(out)
 }

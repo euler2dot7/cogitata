@@ -213,6 +213,7 @@ dependencies = [
  "cogitata-fb2",
  "cogitata-fonts",
  "cogitata-hyphen",
+ "cogitata-locale",
  "cogitata-model",
  "cogitata-pdf",
  "cogitata-render",
@@ -225,6 +226,7 @@ dependencies = [
 name = "cogitata-annotations"
 version = "0.1.0"
 dependencies = [
+ "cogitata-locale",
  "cogitata-model",
 ]
 
@@ -255,6 +257,7 @@ dependencies = [
  "cogitata-fonts",
  "cogitata-hyphen",
  "cogitata-layout",
+ "cogitata-locale",
  "cogitata-model",
  "cogitata-render",
 ]
@@ -309,6 +312,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cogitata-locale"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide 0.8.9",
+]
+
+[[package]]
 name = "cogitata-markup"
 version = "0.1.0"
 
@@ -346,6 +356,7 @@ dependencies = [
  "cogitata-engine",
  "cogitata-fonts",
  "cogitata-layout",
+ "cogitata-locale",
  "cogitata-model",
  "cogitata-render",
  "rustix 1.1.6",

@@ -62,6 +62,7 @@ compile_error!("cogitata needs a front end: build with the feature `gui`, `tui` 
 use std::process::ExitCode;
 
 use cogitata_annotations::{Annotations, FileStore, MemoryStore};
+use cogitata_locale::Language;
 
 use crate::cli::{Args, Parsed};
 use crate::store::annotations_path;
@@ -73,7 +74,7 @@ fn main() -> ExitCode {
         Ok(Parsed::Help) => print!("{}", cli::usage()),
         Ok(Parsed::Version) => println!("cogitata {}", env!("CARGO_PKG_VERSION")),
         Ok(Parsed::Run(args)) => {
-            if let Err(error) = run(args) {
+            if let Err(error) = choose_language(&args).and_then(|()| run(args)) {
                 eprintln!("cogitata: {error}");
                 return ExitCode::FAILURE;
             }
@@ -84,6 +85,19 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// Speak the language that was asked for, or else the system's.
+fn choose_language(args: &Args) -> Result<(), Error> {
+    let language = match &args.language {
+        Some(code) => Language::named(code).ok_or_else(|| {
+            let codes: Vec<&str> = Language::all().iter().map(|language| language.code).collect();
+            format!("unknown language '{code}' ({})", codes.join(", "))
+        })?,
+        None => Language::of_system(|name| std::env::var(name).ok()),
+    };
+    cogitata_locale::speak(language);
+    Ok(())
 }
 
 /// Open the book in the front end that was asked for, or in the one

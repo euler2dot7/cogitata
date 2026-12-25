@@ -5,6 +5,7 @@ use std::io;
 use std::path::PathBuf;
 
 use cogitata_annotations::{to_markdown, Entry, Exporter};
+use cogitata_locale::say;
 use cogitata_model::{Block, Chapter, Inline, Locator, Position, TocEntry};
 
 use crate::Session;
@@ -31,7 +32,7 @@ impl Session {
                 let page = match self.book().pages() {
                     Some(source) => (source.page_at(&place) + 1).to_string(),
                     // How many there are says how large they are.
-                    None => format!("{} of {}", self.book_page_of(&place) + 1, self.book_pages().count),
+                    None => say::page_of(self.book_page_of(&place) + 1, self.book_pages().count),
                 };
                 Entry { annotation, section, page }
             })

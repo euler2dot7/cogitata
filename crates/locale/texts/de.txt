@@ -1,0 +1,348 @@
+# German. The reader's own note is „Notiz“, a note of the book „Anmerkung“.
+
+@name = Deutsch
+@plural = one
+
+[shared]
+# --- Keys.
+key_space = Leertaste
+key_backspace = Rücktaste
+key_enter = Enter
+key_tab = Tab
+key_shift = Umschalt
+key_ctrl = Strg
+key_esc = Esc
+key_del = Entf
+key_home = Pos1
+key_end = Ende
+key_pgup = Bild auf
+key_pgdn = Bild ab
+key_up = Hoch
+key_down = Runter
+key_left = Links
+key_right = Rechts
+key_or = oder
+key_and = und
+key_wheel = Mausrad
+
+# --- The help screen.
+help_title = Tasten und Maus
+help_reading = Lesen
+help_view = Ansicht
+help_mouse = Maus
+help_general = Allgemein
+at_drag = Mit der Maus ziehen
+at_click_highlight = Klick auf eine Markierung
+at_click_link = Klick auf einen Link
+at_wheel = Mausrad
+do_next_page = Nächste Seite
+do_previous_page = Vorherige Seite
+do_scroll = Zeilenweise scrollen
+do_start_or_end = Anfang oder Ende des Buchs
+do_next_chapter = Nächstes Kapitel
+do_previous_chapter = Vorheriges Kapitel
+do_go_back = Zurück zur Stelle vor dem Sprung
+do_contents = Inhaltsverzeichnis
+do_next_tab = Nächster Reiter
+do_go_to_entry = Zum ausgewählten Eintrag gehen
+do_remove_entry = Ausgewähltes Lesezeichen oder ausgewählte Markierung entfernen
+do_pages = Seiten: automatisch, eine oder zwei
+do_search = Suchen; dann Enter oder N: weiter, P: zurück
+do_highlight_and_note = Markieren und eine Notiz schreiben
+do_bookmark = Lesezeichen für diese Seite setzen oder entfernen
+do_follow = Link folgen
+do_help = Diese Hilfe
+do_close = Schließen oder abbrechen
+do_quit = Beenden
+
+# --- The side panel.
+contents = Inhalt
+bookmarks = Lesezeichen
+highlights = Markierungen
+no_contents = Dieses Buch hat kein Inhaltsverzeichnis.
+highlights_and_notes = Markierungen und Notizen
+
+# --- Colours of the page.
+theme_light = Hell
+theme_sepia = Sepia
+theme_dark = Dunkel
+
+# --- Messages.
+copied = Kopiert
+bookmark_removed = Lesezeichen entfernt
+highlight_removed = Markierung entfernt
+nothing_to_go_back_to = Weiter zurück geht es nicht
+text_in_column = Text in einer Spalte mit angenehmer Breite
+pages_one = Seiten: eine
+pages_two = Seiten: zwei nebeneinander
+nowhere_to_export = Kein Speicherort für den Export vorhanden
+exported_to = Exportiert nach {file}
+nothing_to_export = Keine Markierungen, Notizen oder Lesezeichen zum Exportieren
+cannot_export = Exportieren fehlgeschlagen: {error}
+cannot_save = Speichern fehlgeschlagen: {error}
+not_found = „{query}“ nicht gefunden
+pages_there_are = Das Buch hat die Seiten 1 bis {last}; 40% führt zu dieser Stelle im Buch
+file_in = {name}  (in {folder})
+broken_section = Dieser Abschnitt konnte nicht angezeigt werden ({error}).
+
+# --- In the file of exported notes.
+before_first_section = Vor dem ersten Abschnitt
+on_page = Seite {page}
+page_of = {page} von {count}
+note_heading = Notiz:
+
+# --- What went wrong with a file.
+file_missing = Datei oder Ordner nicht vorhanden
+file_forbidden = keine Berechtigung
+disk_full = der Datenträger ist voll
+disk_read_only = der Datenträger ist schreibgeschützt
+book_damaged = das Buch ist beschädigt oder hat ein anderes Format, als der Dateiname angibt ({detail})
+book_unsupported = das Buch benötigt etwas, das cogitata nicht unterstützt ({detail})
+book_locked = das Buch ist geschützt: Passwort mit --password angeben
+book_wrong_password = dieses Passwort öffnet das Buch nicht
+
+[window]
+# --- The help screen.
+help_sidebar = Seitenleiste
+help_fixed_pages = PDF- und DjVu-Seiten
+at_click_arrow = Klick auf den kleinen Pfeil
+at_drag_over_text = Über Text ziehen
+at_double_click = Doppelklick
+at_drag_beside_text = Neben dem Text ziehen
+at_top_edge = Zeiger am oberen Rand
+at_panel_edge = Rand der Seitenleiste ziehen
+at_pin = Klick auf die Stecknadel
+at_bottom_edge = Zeiger am unteren Rand
+at_right_button = Rechte Maustaste
+at_note_number = Zeiger auf Anmerkungsnummer
+at_click_note_number = Klick auf Anmerkungsnummer
+at_side_edge = Zeiger am seitlichen Rand
+at_drop_file = Datei ins Fenster ziehen
+do_go_forward = Wieder vorwärts, nach dem Zurückgehen
+do_go_to_page_or_share = Zu einer Seite gehen (Seitenzahl oder 40%: so weit ins Buch)
+do_found_places = Alle Fundstellen der Suche
+do_open_or_close_part = Inhalt: Abschnitt auf- oder zuklappen
+do_fold = Abschnitt im Inhaltsverzeichnis auf- oder zuklappen
+do_appearance = Darstellung: Farben, Textgröße, Schrift, Abstand, Seiten
+do_menu = Menü: Suchen, Gehe zu, Buch öffnen, Hilfe
+do_text_across = Text über die ganze Fensterbreite oder in einer Spalte
+do_text_size = Text größer oder kleiner
+do_usual_text_size = Normale Textgröße
+do_colours = Farbschema: hell, sepia oder dunkel (Nacht)
+do_full_screen = Vollbild
+do_fit = Ganze Seite oder Seitenbreite einpassen
+do_trim = Leere Ränder beschneiden: Der Text füllt das Fenster
+do_select_on_page = Text auswählen; Strg+C kopiert, H markiert, M fügt eine Notiz hinzu
+do_select_word = Ein Wort auswählen
+do_pairs = Doppelseiten: Titelseite einzeln (wie im Buch) oder ab Seite 1
+do_zoom = Vergrößern oder verkleinern
+do_whole_page = Zurück zur ganzen Seite
+do_move_page = Seite verschieben
+do_go_to_page = Zu einer bestimmten Seite gehen
+do_select_text = Text auswählen
+do_highlight = Auswahl markieren
+do_show_note = Zugehörige Notiz anzeigen
+do_change_highlight = Farbe ändern, Notiz schreiben oder Markierung entfernen
+do_export = Markierungen, Notizen und Lesezeichen in eine Datei neben dem Buch exportieren
+do_show_bar = Leiste einblenden: Seitenleiste, Darstellung, Lesezeichen, Menü
+do_resize_panel = Seitenleiste breiter oder schmaler machen
+do_keep_panel = Seitenleiste neben der Seite anheften
+do_progress_line = Kapitel auf der Fortschrittslinie; Klick springt dorthin
+do_context_menu = Menü für das Element unter dem Zeiger
+do_note_box = Anmerkung in einem Kasten; das Mausrad scrollt sie
+do_note_page = Anmerkung auf einer eigenen Seite; Esc führt zurück
+do_turn_page = Streifen mit Pfeil; ein Klick darauf blättert um
+do_open_another = Anderes Buch öffnen: zuletzt gelesene oder aus einem Ordner
+do_open_dropped = Datei öffnen
+help_foot = Esc schließen
+help_foot_scroll = Esc schließen  ·  Hoch und Runter scrollen
+
+# --- Tooltips.
+bar_sidebar = Inhalt, Lesezeichen, Markierungen  (T)
+bar_bookmark = Lesezeichen für diese Seite setzen  (B)
+bar_appearance = Darstellung: Farben, Text, Seiten  (V)
+bar_menu = Menü: Suchen, Buch öffnen, Hilfe  (F10)
+
+# --- Menus.
+search = Suchen
+go_to_page = Gehe zu Seite
+open_a_book = Buch öffnen
+export_notes = Notizen exportieren
+full_screen = Vollbild
+appearance = Darstellung
+copy = Kopieren
+highlight = Markieren
+highlight_with_note = Mit Notiz markieren
+search_for_this = Nach diesem Text suchen
+change_colour = Farbe ändern
+edit_note = Notiz bearbeiten
+write_note = Notiz schreiben
+copy_text = Text kopieren
+remove_highlight = Markierung entfernen
+follow_link = Link folgen
+copy_address = Adresse kopieren
+remove_bookmark = Lesezeichen entfernen
+bookmark_this_page = Lesezeichen setzen
+back = Zurück
+forward = Vorwärts
+
+# --- The panel of how the book looks.
+look_theme = Farbschema
+look_pages = Seiten
+look_zoom = Zoom
+look_fit = Einpassen
+look_margins = Ränder
+look_cover = Titelseite
+look_text_size = Textgröße
+look_font = Schrift
+look_line_spacing = Zeilenabstand
+look_text_width = Textbreite
+pages_auto = Auto
+page_one = Eine
+page_two = Zwei
+fit_page = Seite
+fit_width = Breite
+margins_whole = Vollständig
+margins_trimmed = Beschnitten
+cover_paired = Mit Seite 2
+cover_alone = Einzeln
+font_serif = Mit Serifen
+font_sans = Serifenlos
+margins_narrow = Schmal
+margins_medium = Mittel
+margins_wide = Breit
+width_narrow = Schmal
+width_full = Voll
+
+# --- Messages.
+cannot_copy = Kopieren fehlgeschlagen: Bitte wl-clipboard oder xclip installieren
+select_first = Zuerst Text mit der Maus auswählen
+select_or_click_first = Zuerst Text auswählen oder eine Markierung anklicken
+click_highlight_first = Zuerst eine Markierung anklicken
+page_bookmarked = Lesezeichen gesetzt
+untitled = Ohne Titel
+window_too_narrow = Das Fenster ist zu schmal, um die Seitenleiste neben der Seite anzuzeigen
+text_across = Text über die ganze Fensterbreite
+text_across_one_page = Text über die ganze Fensterbreite, wenn eine Seite angezeigt wird (D)
+pages_auto_two = Seiten: automatisch – zwei, da das Fenster breit ist
+pages_auto_one = Seiten: automatisch – eine, da das Fenster hoch ist
+pages_auto_when_wide = Seiten: automatisch – zwei, wenn das Fenster breit genug ist
+pages_always_one = Seiten: immer eine
+pages_always_two = Seiten: immer zwei
+pages_two_once_wider = Seiten: zwei, sobald das Fenster breiter oder der Text kleiner ist
+zoom_is = Zoom {percent} %
+percent_is = {percent} %
+decimal_point = ,
+fitted_page = Ganze Seite
+fitted_page_trimmed = Ganze Seite, Ränder beschnitten
+fitted_width = Seitenbreite
+fitted_width_trimmed = Seitenbreite, Ränder beschnitten
+margins_shown = Vollständige Seiten mit Rändern
+margins_none = Diese Seiten haben keine Ränder zum Beschneiden
+margins_are_trimmed = Ränder beschnitten: Der Text füllt das Fenster
+pairs_as_in_a_book = Doppelseiten wie im Buch: Titelseite einzeln, dann 2–3, 4–5
+pairs_from_first = Doppelseiten ab der ersten Seite: 1–2, 3–4
+fitting_is_for_pages = Einpassen gilt für PDF und DjVu; Text passt sich von selbst an
+only_for_pdf = Das gilt nur für PDF-Seiten
+pages_up_to = Das Buch hat die Seiten 1 bis {last}
+link_inside = Dieser Link führt zu einer Stelle im Buch
+external_link = Externer Link: {address}
+nothing_to_go_forward_to = Weiter vorwärts geht es nicht
+
+# --- While something is typed, and what the keys do.
+ask_page = Gehe zu Seite: {typed}|   (1–{last})   Enter anzeigen  ·  Esc abbrechen
+ask_search = Suchen: {typed}|   Enter suchen  ·  Esc abbrechen
+keys_found = „{query}“   Enter oder N weiter  ·  P zurück  ·  L Liste  ·  Esc fertig
+keys_found_on_page = „{query}“: {number} von {total} auf Seite {page}   Enter oder N weiter  ·  P zurück  ·  L Liste  ·  Esc fertig
+keys_selected = H markieren  ·  M mit Notiz markieren  ·  Strg+C kopieren  ·  Esc abbrechen
+keys_copy = Strg+C kopieren
+keys_copy_or_cancel = Strg+C kopieren  ·  Esc abbrechen
+keys_writing = Enter speichern  ·  Umschalt+Enter neue Zeile  ·  Esc abbrechen
+keys_highlight = M Notiz  ·  H Farbe  ·  Entf entfernen  ·  Esc schließen
+nothing_to_look_for = Kein Suchtext eingegeben
+not_found_scan = „{query}“ nicht gefunden (diese Seite hat keinen durchsuchbaren Text: ein Scan?)
+looking_for = Suche nach „{query}“…
+places_found = „{query}“: {count} Fundstelle | „{query}“: {count} Fundstellen
+places_first = „{query}“: die erste {count} Fundstelle | „{query}“: die ersten {count} Fundstellen
+places_so_far = „{query}“: bisher {count} Fundstelle… | „{query}“: bisher {count} Fundstellen…
+
+# --- The side panel.
+no_bookmarks = Noch keine Lesezeichen.\nB drücken, um für die aktuelle Seite ein Lesezeichen zu setzen.
+no_highlights = Noch keine Markierungen.\nText mit der Maus auswählen, dann H drücken, um ihn zu markieren, oder M, um eine Notiz hinzuzufügen.
+looking = Suche läuft…
+page_number = Seite {page}
+section_number = Abschnitt {number}
+title_and_page = {title}   Seite {page}
+
+# --- Notes.
+no_note_yet = Noch keine Notiz.
+note = Anmerkung
+note_scrolls = Anmerkung  ·  scrollen mit Mausrad und Pfeiltasten
+keys_note_page = Esc zurück  ·  Enter zur Stelle im Buch
+
+# --- The screen a book is opened from.
+browse_folders = Ordner durchsuchen
+recent_books = Zuletzt gelesene Bücher
+recently_read = Zuletzt gelesen
+folder_up = Übergeordneter Ordner
+missing = nicht gefunden
+no_recent_books = Hier erscheinen die Bücher, die Sie lesen.
+cannot_read_folder = Dieser Ordner kann nicht gelesen werden: {error}
+empty_folder = Hier gibt es keine Bücher und keine Ordner.
+keys_open_folder = Enter öffnen  ·  Rücktaste übergeordneter Ordner  ·  Esc schließen
+keys_open_recent = Enter öffnen  ·  Esc schließen
+just_now = gerade eben
+yesterday = gestern
+hours_ago = vor {count} Stunde | vor {count} Stunden
+days_ago = vor {count} Tag | vor {count} Tagen
+weeks_ago = vor {count} Woche | vor {count} Wochen
+months_ago = vor {count} Monat | vor {count} Monaten
+years_ago = vor {count} Jahr | vor {count} Jahren
+
+[terminal]
+# --- The help screen.
+help_links_and_search = Links und Suche
+help_side_panel = Seitenleiste
+help_marks = Lesezeichen und Markierungen
+at_click_page_edge = Klick auf den Seitenrand
+at_click_progress = Klick auf Lesefortschritt
+do_go_to_place = Zu einer Seite gehen (oder 40%)
+do_step_links = Nächster oder vorheriger Link auf der Seite
+do_follow_link = Link folgen
+do_select = Text auswählen (Gefundenes wird ebenfalls ausgewählt)
+do_highlight_again = Auswahl markieren; erneut drücken: andere Farbe
+do_show_note_then = Zugehörige Notiz anzeigen; dann H, M oder Entf
+do_export_marks = Markierungen, Notizen und Lesezeichen in eine Datei neben dem Buch exportieren
+do_copy_selection = Auswahl kopieren
+do_text_across_terminal = Text über die ganze Terminalbreite oder in einer Spalte
+do_column = Spalte breiter oder schmaler
+do_usual_width = Normale Breite
+do_terminal_colours = Farbschema: wie im Terminal, hell, sepia oder dunkel
+do_turn_either_way = Vorherige oder nächste Seite
+do_go_there = Zu dieser Stelle gehen
+do_draw_again = Neu zeichnen
+help_more = Hoch, Runter: mehr · Esc: schließen
+help_close = Esc: schließen
+
+# --- Messages.
+theme_terminal = Terminal
+colours_are = Farbschema: {theme}
+column_is = Spalte: höchstens {count} Zeichen | Spalte: höchstens {count} Zeichen
+text_across_terminal = Text über die ganze Terminalbreite
+pages_where_they_fit = Seiten: zwei, wenn der Platz reicht
+bookmarked = Lesezeichen gesetzt. Umschalt+B zeigt alle Lesezeichen
+end_of_book = Weiter geht es in diesem Buch nicht
+no_links = Keine Links auf dieser Seite
+keys_link = Enter folgt dem Link; Rücktaste führt zurück
+keys_marked = H: andere Farbe · M: Notiz · Entf: entfernen
+keys_just_marked = Markiert. H: andere Farbe · M: Notiz · Entf: entfernen
+select_or_find_first = Zuerst Text auswählen: mit der Maus oder durch Suchen mit /
+keys_selection = H: markieren · M: Notiz · Strg+C: kopieren · Esc: Auswahl aufheben
+keys_searching = /{query}   N: weiter · P: zurück · H: markieren · Esc: beenden
+too_small = Zu klein
+ask_words = Suchen:
+ask_place = Gehe zu Seite:
+ask_note = Notiz:
+note_box = Notiz
+no_bookmarks_here = Noch keine Lesezeichen. Seitenleiste schließen und B drücken, um für die aktuelle Seite ein Lesezeichen zu setzen.
+no_highlights_here = Noch keine Markierungen. Text mit der Maus auswählen oder mit / suchen, dann H drücken.

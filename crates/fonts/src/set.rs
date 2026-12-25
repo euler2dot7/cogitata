@@ -154,8 +154,9 @@ struct State {
     face_by_source: HashMap<FontSource, Option<u16>>,
     /// The configured face for each key (`None`: could not be loaded).
     primary: HashMap<FontKey, Option<u16>>,
-    /// Faces loaded to cover characters the primary faces lack.
-    fallbacks: Vec<u16>,
+    /// Faces loaded to cover characters the primary faces lack, and
+    /// whether each was found for bold text.
+    fallbacks: Vec<(bool, u16)>,
     characters: [Option<Box<CharCache>>; KEY_COUNT],
     glyphs: FastMap<GlyphKey, Option<Rc<GlyphBitmap>>>,
 }
@@ -277,8 +278,12 @@ impl<L: FontLocator> FontSet<L> {
                 let glyph = state.faces[face as usize].font.glyph_id(ch);
                 (glyph.0 != 0).then_some((face, glyph))
             };
+            let known = |state: &State, bold: bool| {
+                let faces = state.fallbacks.iter().filter(|fallback| fallback.0 == bold);
+                faces.into_iter().find_map(|&(_, face)| lookup(state, face))
+            };
             let found = lookup(state, primary)
-                .or_else(|| state.fallbacks.clone().into_iter().find_map(|face| lookup(state, face)))
+                .or_else(|| known(state, key.bold))
                 .or_else(|| {
                     // Ask the system for any font that has this character.
                     let query = FontQuery {
@@ -288,11 +293,13 @@ impl<L: FontLocator> FontSet<L> {
                         covering: Some(ch),
                     };
                     let face = self.load(state, &query)?;
-                    if !state.fallbacks.contains(&face) {
-                        state.fallbacks.push(face);
+                    if !state.fallbacks.contains(&(key.bold, face)) {
+                        state.fallbacks.push((key.bold, face));
                     }
                     lookup(state, face)
-                });
+                })
+                // Of the wrong weight, but better than nothing.
+                .or_else(|| known(state, !key.bold));
             // Nothing has it: use the primary face's "missing glyph" box.
             let (face, glyph) = found.unwrap_or((primary, GlyphId(0)));
             let data = &state.faces[face as usize];
@@ -474,6 +481,19 @@ mod tests {
         assert!(fonts.glyph(key, 20.0, ' ', 0).is_none());
         // Second request is served from the cache: same allocation.
         assert!(Rc::ptr_eq(&glyph, &fonts.glyph(key, 20.0, 'W', 0).unwrap()));
+    }
+
+    #[test]
+    fn a_face_found_for_bold_text_is_not_used_for_regular_text() {
+        let (Some(fresh), Some(used)) = (fonts(), fonts()) else { return };
+        let regular = FontKey::regular(Family::Serif);
+        let source = |fonts: &FontSet, key: FontKey| {
+            let face = fonts.resolve(key, '\u{4e2d}')?.face;
+            let state = fonts.state.borrow();
+            state.face_by_source.iter().find(|known| *known.1 == Some(face)).map(|known| known.0.clone())
+        };
+        source(&used, FontKey { bold: true, ..regular });
+        assert_eq!(source(&used, regular), source(&fresh, regular));
     }
 
     #[test]

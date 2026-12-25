@@ -12,6 +12,7 @@
 //! while it is open.
 
 use cogitata_fonts::{FontBackend, FontKey};
+use cogitata_locale::say;
 use cogitata_render::{draw_text, Canvas, Color, Theme};
 
 use crate::chrome::{border, elide, surface, wrap, UI_BOLD, UI_FONT};
@@ -66,22 +67,20 @@ impl Tab {
 
     fn label(self) -> &'static str {
         match self {
-            Tab::Contents => "Contents",
-            Tab::Bookmarks => "Bookmarks",
-            Tab::Highlights => "Highlights",
-            Tab::Search => "Search",
+            Tab::Contents => say::CONTENTS.text(),
+            Tab::Bookmarks => say::BOOKMARKS.text(),
+            Tab::Highlights => say::HIGHLIGHTS.text(),
+            Tab::Search => say::SEARCH.text(),
         }
     }
 
     /// Shown instead of an empty list: says how to fill it.
     fn empty_hint(self) -> &'static str {
         match self {
-            Tab::Contents => "This book has no table of contents.",
-            Tab::Bookmarks => "No bookmarks yet.\nPress B to bookmark the page you are reading.",
-            Tab::Highlights => {
-                "No highlights yet.\nDrag over text to select it, then press H to highlight it or M to add a note."
-            }
-            Tab::Search => "Looking for it…",
+            Tab::Contents => say::NO_CONTENTS.text(),
+            Tab::Bookmarks => say::NO_BOOKMARKS.text(),
+            Tab::Highlights => say::NO_HIGHLIGHTS.text(),
+            Tab::Search => say::LOOKING.text(),
         }
     }
 

@@ -1,0 +1,392 @@
+# What cogitata says to its reader, in English: the texts all others are
+# translations of.
+#
+#   name = text             a text
+#   name <=20 = text        ... that has room for 20 characters at most
+#                           (a Chinese one counts as two)
+#   {word}                  something put in: a name, a number
+#   one | many              forms for {count}, as many as the language has
+#   \n                      a new line
+#
+# The sections say which front end a text is for. A translation has the
+# same names, in any order, without the room and the notes.
+
+@name = English
+@plural = one
+
+[shared]
+# --- Names of keys, as they are printed on keyboards or usually written
+# in the language. Shown alone and joined: "Shift+Del", "Up or Down".
+key_space = Space
+key_backspace = Backspace
+key_enter = Enter
+key_tab = Tab
+key_shift = Shift
+key_ctrl = Ctrl
+key_esc = Esc
+key_del = Del
+key_home = Home
+key_end = End
+key_pgup = PgUp
+key_pgdn = PgDn
+# The four arrow keys.
+key_up = Up
+key_down = Down
+key_left = Left
+key_right = Right
+# Between two keys: "F or F11", "+ and -", and in "Ctrl+wheel" (of a mouse).
+key_or = or
+key_and = and
+key_wheel = wheel
+
+# --- The help screen: headings of its parts.
+help_title = Keys and mouse
+help_reading = Reading
+help_view = View
+help_mouse = Mouse
+help_general = General
+# What is done with the mouse, in the narrow column of keys.
+at_drag <=26 = Drag
+at_click_highlight <=26 = Click a highlight
+at_click_link <=26 = Click a link
+at_wheel <=26 = Wheel
+# What each key does.
+do_next_page = Next page
+do_previous_page = Previous page
+do_scroll = Scroll a line
+do_start_or_end = Start or end of the book
+do_next_chapter = Next chapter
+do_previous_chapter = Previous chapter
+do_go_back = Back to where you were before a jump
+do_contents = Table of contents
+do_next_tab = Next tab
+do_go_to_entry = Go to the selected entry
+do_remove_entry = Remove the selected bookmark or highlight
+do_pages = Pages: automatic, one or two
+do_search = Search; then Enter or N next, P previous
+do_highlight_and_note = Highlight and write a note
+do_bookmark = Bookmark this page, or remove its bookmark
+do_follow = Follow it
+do_help = This help
+do_close = Close or cancel
+do_quit = Quit
+
+# --- Names of the lists in the side panel (its tabs, side by side: short).
+contents <=14 = Contents
+bookmarks <=14 = Bookmarks
+highlights <=14 = Highlights
+no_contents = This book has no table of contents.
+# A heading, also in the file that notes are exported to.
+highlights_and_notes = Highlights and notes
+
+# --- Colours of the page.
+theme_light <=12 = Light
+theme_sepia <=12 = Sepia
+theme_dark <=12 = Dark
+
+# --- Messages, in the line at the bottom of the window: one line each.
+copied = Copied
+bookmark_removed = Bookmark removed
+highlight_removed = Highlight removed
+nothing_to_go_back_to = Nothing to go back to
+text_in_column = Text in a column of comfortable width
+pages_one = Pages: one
+pages_two = Pages: two side by side
+nowhere_to_export = There is nowhere to export to
+exported_to = Exported to {file}
+nothing_to_export = No highlights, notes or bookmarks to export
+cannot_export = Could not export: {error}
+cannot_save = Could not save: {error}
+# {query}: the words that were looked for.
+not_found = “{query}” not found
+# A page number was typed that the book does not have. "40%" is what else
+# can be typed: a share of the book.
+pages_there_are = There are pages 1 to {last}; 40% goes so far into the book
+# A file and the folder it is in.
+file_in = {name}  (in {folder})
+# In place of a chapter that is damaged.
+broken_section = This section could not be displayed ({error}).
+
+# --- In the file that notes are exported to.
+before_first_section = Before the first section
+on_page = page {page}
+page_of = {page} of {count}
+# Before a note of the reader's own.
+note_heading = Note:
+
+# --- What went wrong with a file, after its name or after "Could not save:".
+file_missing = there is no such file or folder
+file_forbidden = no permission
+disk_full = the disk is full
+disk_read_only = the disk is read-only
+# {detail} is technical and stays in English.
+book_damaged = the book is damaged, or not of the kind its name says ({detail})
+book_unsupported = the book needs something that cogitata cannot do ({detail})
+book_locked = the book is locked: give its password with --password
+book_wrong_password = this password does not open the book
+
+[window]
+# --- The help screen of the window.
+help_sidebar = Sidebar
+help_fixed_pages = PDF and DjVu pages
+at_click_arrow <=30 = Click the small arrow
+at_drag_over_text <=30 = Drag over text
+at_double_click <=30 = Double click
+at_drag_beside_text <=30 = Drag beside the text
+at_top_edge <=30 = Move to the top edge
+at_panel_edge <=30 = Drag the panel's edge
+at_pin <=30 = Click the pin
+at_bottom_edge <=30 = Move to the bottom edge
+at_right_button <=30 = Right button
+at_note_number <=30 = Pointer on a note's number
+at_click_note_number <=30 = Click a note's number
+at_side_edge <=30 = Move to the left or right edge
+at_drop_file <=30 = Drop a file on the window
+do_go_forward = Forward again, after going back
+do_go_to_page_or_share = Go to a page by its number (or 40%: so far into the book)
+do_found_places = All the places found by a search
+do_open_or_close_part = Contents: open a part, or close it
+do_fold = Open or close a part of the contents
+do_appearance = Appearance: colours, text size, font, spacing, pages
+do_menu = Menu: search, go to, open a book, help
+do_text_across = Text across the whole window, or in a column
+do_text_size = Larger or smaller text
+do_usual_text_size = Default text size
+do_colours = Colours: light, sepia or dark (night)
+do_full_screen = Full screen
+do_fit = Fit the whole page, or its width
+do_trim = Trim the empty margins: the text fills the window
+do_select_on_page = Select it; Ctrl+C copies, H highlights, M notes
+do_select_word = Select a word
+# Two pages side by side: the cover (page 1) stands alone, or beside page 2.
+do_pairs = Pairs: cover alone (as in a book), or from page 1
+do_zoom = Zoom in or out
+do_whole_page = Back to the whole page
+do_move_page = Move the page
+do_go_to_page = Go to a page by its number
+do_select_text = Select text
+do_highlight = Highlight the selection
+do_show_note = Show its note
+do_change_highlight = Recolour, annotate or remove it
+do_export = Export highlights, notes and bookmarks to a file beside the book
+do_show_bar = Show the bar: panel, appearance, bookmark, menu
+do_resize_panel = Make the side panel wider or narrower
+do_keep_panel = Keep the side panel open beside the page
+do_progress_line = Chapters on the progress line; click to go
+do_context_menu = A menu for what is under the pointer
+do_note_box = The note in a box; the wheel moves it
+do_note_page = The note on a page of its own; Esc returns
+do_turn_page = A band with an arrow; click it to turn the page
+do_open_another = Open another book: those read before, or from a folder
+do_open_dropped = Open it
+help_foot = Esc close
+help_foot_scroll = Esc close  ·  Up and Down scroll
+
+# --- Tooltips of the buttons in the bar, with their keys.
+bar_sidebar = Contents, bookmarks, highlights  (T)
+bar_bookmark = Bookmark this page  (B)
+bar_appearance = Appearance: colours, text, pages  (V)
+bar_menu = Menu: search, open a book, help  (F10)
+
+# --- Choices of the menus: short.
+search <=24 = Search
+go_to_page <=24 = Go to page
+open_a_book <=24 = Open a book
+export_notes <=24 = Export notes
+full_screen <=24 = Full screen
+appearance <=24 = Appearance
+copy <=30 = Copy
+highlight <=30 = Highlight
+highlight_with_note <=30 = Highlight with a note
+search_for_this <=30 = Search for this text
+change_colour <=30 = Change the colour
+edit_note <=30 = Edit the note
+write_note <=30 = Write a note
+copy_text <=30 = Copy the text
+remove_highlight <=30 = Remove the highlight
+follow_link <=30 = Follow the link
+copy_address <=30 = Copy the address
+remove_bookmark <=30 = Remove the bookmark
+bookmark_this_page <=30 = Bookmark this page
+# Through the places jumped from, as in a web browser.
+back <=20 = Back
+forward <=20 = Forward
+
+# --- The panel of how the book looks. First the settings, at the left ...
+look_theme <=16 = Theme
+look_pages <=16 = Pages
+look_zoom <=16 = Zoom
+look_fit <=16 = Fit
+look_margins <=16 = Margins
+look_cover <=16 = Cover
+look_text_size <=16 = Text size
+look_font <=16 = Font
+look_line_spacing <=16 = Line spacing
+look_text_width <=16 = Text width
+# ... then their values, on narrow buttons side by side: one word each if
+# possible. Of "Pages" (how many side by side):
+pages_auto <=10 = Auto
+page_one <=10 = One
+page_two <=10 = Two
+# Of "Fit" (the whole page in the window, or its width):
+fit_page <=12 = Page
+fit_width <=12 = Width
+# Of "Margins" of a PDF page (whole as printed, or cut off):
+margins_whole <=12 = Whole
+margins_trimmed <=12 = Trimmed
+# Of "Cover" (in a pair with page 2, or alone):
+cover_paired <=12 = In a pair
+cover_alone <=12 = Alone
+# Of "Font" (with serifs, without them):
+font_serif <=14 = Serif
+font_sans <=14 = Sans
+# Of "Margins" of a text:
+margins_narrow <=10 = Narrow
+margins_medium <=10 = Medium
+margins_wide <=10 = Wide
+# Of "Text width" (a narrow column, or the full window):
+width_narrow <=12 = Narrow
+width_full <=12 = Full
+
+# --- Messages, in the line at the bottom of the window: one line each.
+cannot_copy = Could not copy: install wl-clipboard or xclip
+select_first = Select text with the mouse first
+select_or_click_first = Select text or click a highlight first
+click_highlight_first = Click a highlight first
+page_bookmarked = Page bookmarked
+untitled = Untitled
+window_too_narrow = The window is too narrow to keep the panel beside the page
+text_across = Text across the whole window
+text_across_one_page = Text across the whole window, when one page is shown (D)
+pages_auto_two = Pages: automatic - two, as the window is wide
+pages_auto_one = Pages: automatic - one, as the window is tall
+pages_auto_when_wide = Pages: automatic, two when the window is wide enough
+pages_always_one = Pages: always one
+pages_always_two = Pages: always two
+pages_two_once_wider = Pages: two, once the window is wider or the text smaller
+zoom_is = Zoom {percent}%
+# The same share alone, and the point in "1.4", as the language writes them.
+percent_is = {percent}%
+decimal_point = .
+fitted_page = Fit page
+fitted_page_trimmed = Fit page, margins trimmed
+fitted_width = Fit width
+fitted_width_trimmed = Fit width, margins trimmed
+margins_shown = Whole pages, with their margins
+margins_none = These pages have no margins to trim
+margins_are_trimmed = Margins trimmed: the text fills the window
+pairs_as_in_a_book = Pairs as in a book: the cover alone, then 2-3, 4-5
+pairs_from_first = Pairs from the first page: 1-2, 3-4
+fitting_is_for_pages = Fitting the page is for PDF and DjVu; text fits by itself
+only_for_pdf = That is for PDF pages
+pages_up_to = There are pages 1 to {last}
+link_inside = That link leads to a place in the book
+external_link = External link: {address}
+nothing_to_go_forward_to = Nothing to go forward to
+
+# --- While something is typed into that line. The "|" after {typed} is
+# the cursor; keep it.
+ask_page = Go to page: {typed}|   (1–{last})   Enter go  ·  Esc cancel
+ask_search = Search: {typed}|   Enter find  ·  Esc cancel
+# What the keys do now. Letters in capitals are keys: keep them.
+keys_found = “{query}”   Enter or N next  ·  P previous  ·  L list  ·  Esc done
+keys_found_on_page = “{query}”: {number} of {total} on page {page}   Enter or N next  ·  P previous  ·  L list  ·  Esc done
+keys_selected = H highlight  ·  M highlight with a note  ·  Ctrl+C copy  ·  Esc cancel
+keys_copy = Ctrl+C copy
+keys_copy_or_cancel = Ctrl+C copy  ·  Esc cancel
+keys_writing = Enter save  ·  Shift+Enter new line  ·  Esc cancel
+keys_highlight = M note  ·  H colour  ·  Del remove  ·  Esc close
+nothing_to_look_for = Nothing to look for
+not_found_scan = “{query}” not found (this page has no text to search: a scan?)
+# How many places a search found.
+looking_for = Looking for “{query}”…
+places_found = “{query}”: {count} place | “{query}”: {count} places
+places_first = “{query}”: the first {count} place | “{query}”: the first {count} places
+places_so_far = “{query}”: {count} place so far… | “{query}”: {count} places so far…
+
+# --- The side panel.
+no_bookmarks = No bookmarks yet.\nPress B to bookmark the page you are reading.
+no_highlights = No highlights yet.\nDrag over text to select it, then press H to highlight it or M to add a note.
+looking = Looking for it…
+# The name of a bookmark that has no text.
+page_number = Page {page}
+section_number = Section {number}
+# After the title of a chapter: the page it is on.
+title_and_page = {title}   page {page}
+
+# --- A note of the book, or one of the reader's own.
+no_note_yet = No note yet.
+note <=20 = Note
+note_scrolls = Note  ·  the wheel and the arrow keys move it
+keys_note_page = Esc back  ·  Enter its place in the book
+
+# --- The screen a book is opened from.
+browse_folders = Browse folders
+recent_books = Recent books
+recently_read = Recently read
+# To the folder this one is in.
+folder_up = Up
+missing <=20 = not found
+no_recent_books = The books you read will be listed here.
+cannot_read_folder = This folder cannot be read: {error}
+empty_folder = No books and no folders here.
+keys_open_folder = Enter open  ·  Backspace up  ·  Esc close
+keys_open_recent = Enter open  ·  Esc close
+# When a book was last read.
+just_now = just now
+yesterday = yesterday
+hours_ago = {count} hour ago | {count} hours ago
+days_ago = {count} day ago | {count} days ago
+weeks_ago = {count} week ago | {count} weeks ago
+months_ago = {count} month ago | {count} months ago
+years_ago = {count} year ago | {count} years ago
+
+[terminal]
+# --- The help screen of the terminal reader.
+help_links_and_search = Links and search
+help_side_panel = Side panel
+help_marks = Marks
+at_click_page_edge <=26 = Click a page edge
+at_click_progress <=26 = Click the progress line
+do_go_to_place = Go to a page (or 40%)
+do_step_links = Next or previous link on the page
+do_follow_link = Follow the link
+do_select = Select text (what a search finds is selected too)
+do_highlight_again = Highlight the selection; again for another colour
+do_show_note_then = Show its note; then H, M or Del
+do_export_marks = Export all marks to a file beside the book
+do_copy_selection = Copy the selection
+do_text_across_terminal = Text across the whole terminal, or in a column
+do_column = Wider or narrower column
+do_usual_width = The usual width
+do_terminal_colours = Colours: the terminal's, light, sepia or dark
+do_turn_either_way = Previous or next page
+do_go_there = Go there
+do_draw_again = Draw again
+help_more = Up, Down: more · Esc: close
+help_close = Esc: close
+
+# --- Messages in the last line of the terminal: one line each.
+# The colours of the terminal itself, as one of the colours to choose.
+theme_terminal = Terminal
+colours_are = Colours: {theme}
+column_is = Column: {count} letter at most | Column: {count} letters at most
+text_across_terminal = Text across the whole terminal
+pages_where_they_fit = Pages: two where they fit
+bookmarked = Bookmarked. Shift+B lists the bookmarks
+end_of_book = That is as far as the book goes
+no_links = No links on this page
+keys_link = Enter follows the link; Backspace comes back
+keys_marked = H: another colour · M: note · Del: remove
+keys_just_marked = Highlighted. H: another colour · M: note · Del: remove
+select_or_find_first = Select text first: drag over it, or find it with /
+keys_selection = H: highlight · M: note · Ctrl+C: copy · Esc: clear
+keys_searching = /{query}   N: next · P: previous · H: highlight · Esc: end
+too_small <=20 = Too small
+# Before what is being typed.
+ask_words = Search:
+ask_place = Go to page:
+ask_note = Note:
+note_box = Note
+no_bookmarks_here = No bookmarks yet. Close this and press B to bookmark the page you are reading.
+no_highlights_here = No highlights yet. Select text with the mouse, or find it with /, then press H.
