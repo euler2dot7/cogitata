@@ -23,7 +23,7 @@ usage: emulator.sh start  DEVICE            start it and wait until it is ready
        emulator.sh shot   DEVICE FILE.png   save a picture of its screen
        emulator.sh rotate DEVICE 0|1        0 portrait, 1 landscape
        emulator.sh status                   say which of the two run
-DEVICE is phone or tablet.
+DEVICE is phone, tablet or old (Android 4.3).
 TEXT
 }
 
@@ -36,7 +36,9 @@ choose() {
     case "$device" in
         phone) port=5570 ;;
         tablet) port=5572 ;;
-        *) die "unknown device '$device' (phone or tablet)" ;;
+        # Android 4.3 on a small tablet of its time, 800 by 1280: the oldest the app is built for.
+        old) port=5574 ;;
+        *) die "unknown device '$device' (phone, tablet or old)" ;;
     esac
     avd="cogitata_$device"
     serial="emulator-$port"

@@ -203,6 +203,17 @@ fn place(words: &str) -> Option<Locator> {
 
 /// Speak the language of the device, and give the texts of the interface.
 /// `fonts`: the folder where the reader's own font files are kept.
+/// Android before 5.0 has no `dl_iterate_phdr` on ARM, and the library
+/// would not be loaded there for want of it: Rust's standard library
+/// names it, to put names to the trace of a fault. Here it finds
+/// nothing. A fault is caught all the same (on ARM that goes by another
+/// way); only its trace has no names, and none is shown anyway.
+#[cfg(target_arch = "arm")]
+#[no_mangle]
+pub extern "C" fn dl_iterate_phdr(_each: *const c_void, _data: *mut c_void) -> i32 {
+    0
+}
+
 #[no_mangle]
 pub unsafe extern "system" fn Java_it_golovchenko_cogitata_Core_init(
     env: Env,
