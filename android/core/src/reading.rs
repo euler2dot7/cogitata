@@ -128,6 +128,9 @@ pub struct Reading {
     /// The reader last moved the pages under the finger: painting them
     /// waits for no page.
     moving: bool,
+    /// How far the strip of scrolled text has been moved in all, in
+    /// pixels: less than was asked where the book begins and ends.
+    pub(crate) travel: f64,
     /// The pages of a book of text were all counted when last asked.
     counted: bool,
     /// The line along the foot of the view: how far the reader is, and
@@ -209,6 +212,7 @@ impl Reading {
             drawer: None,
             again: None,
             moving: false,
+            travel: 0.0,
             counted: session.pages_counted(),
             stem: stem.to_owned(),
             session,
@@ -456,8 +460,21 @@ impl Reading {
             ask::MOVE => changed(match &mut self.fixed {
                 Some(pages) => pages.move_by(&mut self.session, x, y),
                 // Scrolled text goes up and down with the finger, and nowhere else.
-                None => self.session.scroll_by(-y),
+                None => {
+                    let went = self.session.scroll_distance(-y);
+                    self.travel += f64::from(went);
+                    went != 0.0
+                }
             }),
+            ask::STRIP => {
+                let to = id as f64 / 100.0;
+                if self.fixed.is_none() && to.is_finite() {
+                    let went = self.session.scroll_distance((to - self.travel) as f32);
+                    self.travel += f64::from(went);
+                }
+                // (Painted wherever it came to rest: that is the answer.)
+                Outcome::Changed
+            }
             ask::LARGER => {
                 let factor = id as f32 / 1000.0;
                 changed(

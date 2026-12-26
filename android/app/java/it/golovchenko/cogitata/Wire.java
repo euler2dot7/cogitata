@@ -56,6 +56,8 @@ final class Wire {
         static final int END_SEARCH = 23;
         /** The book is put aside for now (another app is in front): what was drawn to be at hand is let go, and drawn again when the page is painted again. */
         static final int REST = 24;
+        /** Move the strip of scrolled text to where its travel (`field::TRAVEL`) is `id` hundredths of a pixel, as near as the book goes; the page is painted after it in any case. This is how the app has pictures of the strip painted where it wants them. */
+        static final int STRIP = 25;
 
         // What came of it: the lowest byte of the answer.
         /** Nothing to show for it. */
@@ -198,7 +200,11 @@ final class Wire {
         static final int SELECTION = 12;
         /** How far a tap at a side moves a strip (scrolled text, or fixed pages on one), in pixels; 0 where pages are turned. */
         static final int STEP = 13;
-        static final int COUNT = 14;
+        /** The rows of the picture through which a strip of text shows, whole: the first and how many, "top rows". A picture taken with the strip moved on by as many rows goes on where this one ends, so the app can keep pictures and move them itself instead of having one painted for every frame. Empty where there is no such strip. */
+        static final int WINDOW = 14;
+        /** How far the strip has been moved in all since the book was opened, in pixels: where a picture of it belongs among others. */
+        static final int TRAVEL = 15;
+        static final int COUNT = 16;
     }
 
     static final class Flag {

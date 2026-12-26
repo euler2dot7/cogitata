@@ -32,6 +32,7 @@ final class Desk implements OpenBook, Portraits {
     private final HandlerThread thread;
     /** Bitmaps of the size of the view that are not shown now. */
     private final ArrayDeque<Bitmap> spare = new ArrayDeque<>();
+    private Runnable settler;
     private Watcher watcher;
 
     // The worker's own; nothing else reads or writes these.
@@ -170,6 +171,7 @@ final class Desk implements OpenBook, Portraits {
     /** The view has another size, or the reader chose another look. */
     @Override
     public void view(String view, int w, int h) {
+        settle();
         work.post(() -> {
             if (book == 0) {
                 return;
@@ -181,9 +183,39 @@ final class Desk implements OpenBook, Portraits {
         });
     }
 
+    @Override
+    public void settler(Runnable settle) {
+        settler = settle;
+    }
+
+    /** What is asked next is asked of the book as the reader sees it: the strip is put there first. */
+    private void settle() {
+        if (settler != null) {
+            settler.run();
+        }
+    }
+
+    @Override
+    public void strip(double to) {
+        work.post(() -> {
+            if (book == 0) {
+                return;
+            }
+            if (Log.isLoggable(TAG, Log.DEBUG)) {
+                Log.d(TAG, "strip to " + to);
+            }
+            if (Core.act(book, Core.STRIP, 0, 0, Math.round(to * 100.0)) < 0) {
+                broke();
+                return;
+            }
+            paint(true);
+        });
+    }
+
     /** Ask something of the book. A page that changed is painted before `then` is told. */
     @Override
     public void act(int what, float x, float y, long id, Came then) {
+        settle();
         work.post(() -> {
             if (book == 0) {
                 return;
@@ -206,6 +238,7 @@ final class Desk implements OpenBook, Portraits {
 
     @Override
     public void find(String words, boolean forward, Runnable then) {
+        settle();
         work.post(() -> {
             if (book == 0) {
                 return;
@@ -240,6 +273,7 @@ final class Desk implements OpenBook, Portraits {
 
     @Override
     public void note(long id, String note, Runnable then) {
+        settle();
         work.post(() -> {
             if (book != 0) {
                 Core.note(book, id, Core.bytes(note));
@@ -274,6 +308,9 @@ final class Desk implements OpenBook, Portraits {
             }
             if (book == 0) {
                 return;
+            }
+            if (Log.isLoggable(TAG, Log.DEBUG)) {
+                Log.d(TAG, "moved by " + x + " " + y);
             }
             long came = Core.act(book, Core.MOVE, x, y, 0);
             if (came < 0) {
@@ -389,6 +426,7 @@ final class Desk implements OpenBook, Portraits {
 
     @Override
     public void rest() {
+        settle();
         work.post(() -> {
             if (book != 0 && Core.act(book, Core.REST, 0, 0, 0) < 0) {
                 broke();
@@ -403,6 +441,11 @@ final class Desk implements OpenBook, Portraits {
     }
 
     private void paint() {
+        paint(false);
+    }
+
+    /** `answer`: the picture was asked for as one of the strip, and is given as such. */
+    private void paint(boolean answer) {
         if (book == 0 || width <= 0 || height <= 0) {
             return;
         }
@@ -424,10 +467,12 @@ final class Desk implements OpenBook, Portraits {
             return;
         }
         screen.post(() -> {
-            if (watcher != null) {
-                watcher.shown(page, state);
-            } else {
+            if (watcher == null) {
                 give(page);
+            } else if (answer) {
+                watcher.stripped(page, state);
+            } else {
+                watcher.shown(page, state);
             }
         });
         if (state.work && !working) {

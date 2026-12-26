@@ -113,6 +113,8 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
         root = new FrameLayout(this);
         page = new PageView(this);
         page.setHand(this);
+        page.setSpare(desk::give);
+        desk.settler(page::settleNow);
         ambient.brightness();
         ambient.rotation();
         root.addView(page, match());
@@ -282,14 +284,23 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
     // ----- The desk tells ---------------------------------------------------
 
     @Override
+    public void stripped(Bitmap next, State now) {
+        shown(next, now, true);
+    }
+
+    @Override
     public void shown(Bitmap next, State now) {
+        shown(next, now, false);
+    }
+
+    private void shown(Bitmap next, State now, boolean answer) {
         boolean first = state == null;
         if (first && Log.isLoggable(OpenBook.TAG, Log.DEBUG)) {
             Log.d(OpenBook.TAG, "first page " + (SystemClock.uptimeMillis() - started) + " ms after the screen was made");
         }
         boolean recoloured = first || now.paper != state.paper;
         state = now;
-        desk.give(page.show(next, now));
+        page.show(next, now, answer);
         if (!now.place.equals(book.place)) {
             // The place is kept a moment after the reader stops turning pages, not at every page.
             page.removeCallbacks(keepPlace);
@@ -565,6 +576,11 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
     @Override
     public void moved(float dx, float dy) {
         desk.move(dx, dy);
+    }
+
+    @Override
+    public void strip(double to) {
+        desk.strip(to);
     }
 
     @Override

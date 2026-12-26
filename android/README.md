@@ -126,7 +126,8 @@ The shell (`app/java/it/golovchenko/cogitata`):
 - **`PageView`** is the page and the hand on it; `Lists` and `LookSheet` are the panel and the
   sheet. They show what they are told, and say what the hand did.
 - What decides and needs no Android class is by itself and tested without a device:
-  `Catalogue` (the order of the books), `Zones` (what a tap means), `ToolsPlace`,
+  `Catalogue` (the order of the books), `Zones` (what a tap means), `Strip` (which pictures of
+  scrolled text are kept while it moves, and where each is shown), `ToolsPlace`,
   `StatusLine`, `State`, and the rules of `Shelf`.
 - The texts are the desktop's (`crates/locale`); `T` has them by the numbers of `Wire`.
 - Text is set in the device's fonts (`core/src/fonts.rs`): Noto Serif, and a sans serif.

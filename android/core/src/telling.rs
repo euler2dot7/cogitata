@@ -116,6 +116,12 @@ impl Reading {
             None => 0.0,
         };
         set(field::STEP, step.to_string());
+        // (Pages that are pictures are painted as they move: they have no such window yet.)
+        let window = self.session.strip_window().filter(|_| fixed.is_none());
+        set(field::WINDOW, window.map(|(top, rows)| format!("{top} {rows}")).unwrap_or_default());
+        // (Nothing is not written as a little less than nothing.)
+        let travel = if self.travel.abs() < 0.005 { 0.0 } else { self.travel };
+        set(field::TRAVEL, format!("{travel:.2}"));
         record(&fields)
     }
 

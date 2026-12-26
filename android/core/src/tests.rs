@@ -285,6 +285,46 @@ fn text_is_set_in_as_many_columns_as_the_reader_wants() {
     assert_eq!(told(&mut reading, field::PLACE), before, "through all of it the reader is where they were");
 }
 
+/// N9, D35: the core says through which rows of the picture the strip of
+/// scrolled text shows, and how far the strip has really been moved, so
+/// that the app can keep pictures of it and move them itself.
+#[test]
+fn the_core_says_where_a_picture_of_the_strip_belongs() {
+    let folder = book("strip");
+    let file = folder.join("book.fb2");
+    let scrolled = View::parse("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 1 0").unwrap();
+    let mut reading = Reading::open(&file, "book.fb2", None, scrolled, None, "", false).unwrap();
+    let window: Vec<u32> =
+        told(&mut reading, field::WINDOW).split(' ').map(|number| number.parse().unwrap()).collect();
+    assert!(
+        window.len() == 2 && window[0] >= 1 && window[1] > 400 && window[0] + window[1] < 640,
+        "{window:?}"
+    );
+    assert_eq!(told(&mut reading, field::TRAVEL), "0.00");
+    // The finger moves the strip up by a window: the picture then goes on where the first ended.
+    let rows = window[1] as f32;
+    assert_eq!(reading.act(ask::MOVE, 0.0, -rows, 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::TRAVEL), format!("{rows:.2}"));
+    // Asked back further than the book begins, it goes back as far as it came, and says so.
+    assert_eq!(reading.act(ask::MOVE, 0.0, 1.0e7, 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::TRAVEL), "0.00");
+    assert_eq!(reading.act(ask::MOVE, 0.0, 50.0, 0), Outcome::Nothing);
+    assert_eq!(told(&mut reading, field::TRAVEL), "0.00");
+    // Moved to a place on the strip by its name: there, however it was moved before; at
+    // the book's beginning where less is asked; and the picture is wanted in any case.
+    assert_eq!(reading.act(ask::STRIP, 0.0, 0.0, 2 * i64::from(window[1]) * 100), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::TRAVEL), format!("{:.2}", 2.0 * rows));
+    assert_eq!(reading.act(ask::STRIP, 0.0, 0.0, 12_345), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::TRAVEL), "123.45");
+    assert_eq!(reading.act(ask::STRIP, 0.0, 0.0, -500_000), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::TRAVEL), "0.00");
+    // Pages that are turned have no strip; nor, for now, have pages that are pictures.
+    reading.set_view(View::parse("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 0 0").unwrap());
+    assert_eq!(told(&mut reading, field::WINDOW), "");
+    let mut sheets = sheets("360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 1 0");
+    assert_eq!(told(&mut sheets, field::WINDOW), "");
+}
+
 #[test]
 fn what_is_no_book_is_refused_in_words() {
     let folder = book("refused");

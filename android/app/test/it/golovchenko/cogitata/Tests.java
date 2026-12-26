@@ -23,6 +23,7 @@ public final class Tests {
         LookTests.all();
         StateTests.all();
         TouchTests.all();
+        StripTests.all();
         System.out.println("== " + passed + " passed, " + failed + " failed");
         if (failed > 0) {
             System.exit(1);

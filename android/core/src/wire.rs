@@ -114,6 +114,12 @@ numbers! {
         /// was drawn to be at hand is let go, and drawn again when the
         /// page is painted again.
         REST = 24,
+        /// Move the strip of scrolled text to where its travel
+        /// (`field::TRAVEL`) is `id` hundredths of a pixel, as near as the
+        /// book goes; the page is painted after it in any case. This is
+        /// how the app has pictures of the strip painted where it wants
+        /// them.
+        STRIP = 25,
     }
 }
 
@@ -200,6 +206,16 @@ numbers! {
         /// How far a tap at a side moves a strip (scrolled text, or
         /// fixed pages on one), in pixels; 0 where pages are turned.
         STEP = 13,
+        /// The rows of the picture through which a strip of text shows,
+        /// whole: the first and how many, "top rows". A picture taken
+        /// with the strip moved on by as many rows goes on where this one
+        /// ends, so the app can keep pictures and move them itself
+        /// instead of having one painted for every frame. Empty where
+        /// there is no such strip.
+        WINDOW = 14,
+        /// How far the strip has been moved in all since the book was
+        /// opened, in pixels: where a picture of it belongs among others.
+        TRAVEL = 15,
     }
 }
 

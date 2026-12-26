@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
@@ -51,6 +52,9 @@ final class PageView extends View {
         /** Fixed pages were moved under the finger, by pixels. */
         void moved(float dx, float dy);
 
+        /** A picture of the strip of scrolled text is wanted, taken at a place on it. */
+        void strip(double to);
+
         /** Fixed pages are wanted larger (or smaller) by a factor, around a point. */
         void larger(float factor, float x, float y);
 
@@ -59,6 +63,11 @@ final class PageView extends View {
 
         /** A finger moved along the left edge: so much brighter (a share of the height; less than 0 is darker). */
         void brighter(float by);
+    }
+
+    /** Takes pictures that are no longer shown. */
+    interface Spare {
+        void give(Bitmap page);
     }
 
     /** How long a glide takes, in milliseconds: long enough for the eye to follow the line it was on. */
@@ -84,6 +93,17 @@ final class PageView extends View {
     private Hand hand;
     private Bitmap page;
     private State state;
+    /**
+     * Scrolled text while it moves: pictures of it a window apart, which are moved here. The
+     * text is painted once for every screen it goes, not once for every frame. `page` is
+     * not shown, and not ours, while this is.
+     */
+    private Strip<Bitmap> strip;
+    /** Pages that were thrown, or glide after a tap, are still going. */
+    private boolean gliding;
+    /** Where a picture that is no longer shown goes, to be painted on again. */
+    private Spare spare;
+    private final Rect from = new Rect(), to = new Rect();
     /** What the screen keeps for itself below the page, and at its sides. */
     private int below, atLeft, atRight;
     /** What stands beside the page number: the time, and how full the battery is. */
@@ -161,7 +181,7 @@ final class PageView extends View {
                     }
                 } else if (moves() && hand != null) {
                     // Like paper under the hand: it goes where the finger goes.
-                    hand.moved(-dx, -dy);
+                    carry(-dx, -dy);
                 }
                 return true;
             }
@@ -172,6 +192,7 @@ final class PageView extends View {
                     thrownX = thrownY = 0;
                     thrown.fling(0, 0, Math.round(vx), Math.round(vy), Integer.MIN_VALUE, Integer.MAX_VALUE,
                             Integer.MIN_VALUE, Integer.MAX_VALUE);
+                    gliding = true;
                     postInvalidateOnAnimation();
                 }
                 return true;
@@ -217,6 +238,16 @@ final class PageView extends View {
         this.hand = hand;
     }
 
+    void setSpare(Spare spare) {
+        this.spare = spare;
+    }
+
+    private void give(Bitmap picture) {
+        if (spare != null && picture != null) {
+            spare.give(picture);
+        }
+    }
+
     /** What the screen keeps for itself at the left, the right and below. */
     void setKept(int left, int right, int below) {
         this.atLeft = left;
@@ -232,18 +263,135 @@ final class PageView extends View {
         }
     }
 
-    /** Show a page; the one shown before comes back, to be painted on again. */
-    Bitmap show(Bitmap next, State now) {
+    /**
+     * Show a page; the one shown before goes back, to be painted on again. `answer`: it is
+     * a picture of the strip that was asked for.
+     */
+    void show(Bitmap next, State now, boolean answer) {
+        gestures.setIsLongpressEnabled(!now.fixedPages);
+        boolean fits = next.getWidth() == getWidth() && next.getHeight() == getHeight();
+        if (strip != null && fits && now.windowRows > 0) {
+            // A picture of the strip: it is kept where it belongs. The one of the place the
+            // strip stopped at ends the moving, and is the page again.
+            for (Bitmap gone : strip.came(next, now, answer)) {
+                give(gone);
+            }
+            if (strip.settled()) {
+                Strip.Piece<Bitmap> last = strip.resting();
+                for (Strip.Piece<Bitmap> piece : strip.pieces()) {
+                    if (piece != last) {
+                        give(piece.picture);
+                    }
+                }
+                strip = null;
+                page = last.picture;
+                state = last.state;
+            } else {
+                state = strip.top().state;
+                pump();
+            }
+            invalidate();
+            return;
+        }
+        // (Text that is not scrolled any more, or a view of another size: no strip.)
+        dropStrip(next);
         Bitmap before = page;
         page = next;
         state = now;
-        gestures.setIsLongpressEnabled(!now.fixedPages);
         if (!pinching) {
             // What the fingers asked for is painted now: no more stretching.
             stretch = 1f;
         }
         invalidate();
-        return before == next ? null : before;
+        if (before != next) {
+            give(before);
+        }
+    }
+
+    /** Let go of the pictures of the strip, but for one. */
+    private void dropStrip(Bitmap but) {
+        if (strip == null) {
+            return;
+        }
+        for (Strip.Piece<Bitmap> piece : strip.pieces()) {
+            if (piece.picture != but) {
+                give(piece.picture);
+            }
+        }
+        strip = null;
+        gliding = false;
+    }
+
+    /** Whether scrolled text is moved here, by pictures of it, and not painted anew as it moves. */
+    private boolean slides() {
+        if (hand == null || state == null || !state.moves || state.fixedPages || state.windowRows <= 0) {
+            return false;
+        }
+        return strip != null || page != null && page.getWidth() == getWidth() && page.getHeight() == getHeight();
+    }
+
+    /**
+     * What is read is moved, by the hand or by having been thrown: `dy` as the finger goes,
+     * down being more than nothing. Scrolled text is moved here; fixed pages by the core.
+     */
+    private void carry(float dx, float dy) {
+        if (!slides()) {
+            if (hand != null) {
+                hand.moved(dx, dy);
+            }
+            return;
+        }
+        if (strip == null) {
+            strip = new Strip<>(page, state);
+            page = null;
+        }
+        double went = strip.move(-dy);
+        if (Math.abs(went + dy) > 0.5 && !thrown.isFinished()) {
+            // The book ends here: what was thrown stops.
+            thrown.forceFinished(true);
+        }
+        state = strip.top().state;
+        pump();
+        invalidate();
+    }
+
+    /** Have the picture taken that the strip wants next, if it wants one. */
+    private void pump() {
+        double at = strip.wanted();
+        if (!Double.isNaN(at) && hand != null) {
+            hand.strip(at);
+        }
+    }
+
+    /** The strip has stopped moving: the picture of where it stopped is the page from then on. */
+    private void rest() {
+        if (strip != null && !strip.settling() && hand != null) {
+            hand.strip(strip.settle());
+        }
+    }
+
+    /**
+     * Something is about to be asked of the book: the strip is put where the reader sees it
+     * first, so that a tap, a search or a bookmark means that place.
+     */
+    void settleNow() {
+        if (strip != null) {
+            thrown.forceFinished(true);
+            gliding = false;
+            rest();
+        }
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (strip != null) {
+            // Pictures of another size are no strip: the one in view stays until the new page comes.
+            Strip.Piece<Bitmap> top = strip.top();
+            dropStrip(top.picture);
+            page = top.picture;
+            state = top.state;
+        }
     }
 
     State state() {
@@ -268,12 +416,13 @@ final class PageView extends View {
         if (!thrown.isFinished()) {
             int rest = thrown.getFinalY() - thrown.getCurrY();
             thrown.forceFinished(true);
-            if (hand != null && rest != 0) {
-                hand.moved(0f, rest);
+            if (rest != 0) {
+                carry(0f, rest);
             }
         }
         thrownX = thrownY = 0;
         thrown.startScroll(0, 0, 0, Math.round(dy), GLIDE);
+        gliding = true;
         postInvalidateOnAnimation();
     }
 
@@ -281,11 +430,15 @@ final class PageView extends View {
     @Override
     public void computeScroll() {
         if (thrown.isFinished() || !thrown.computeScrollOffset()) {
+            if (gliding) {
+                gliding = false;
+                rest();
+            }
             return;
         }
         int x = thrown.getCurrX(), y = thrown.getCurrY();
         if (hand != null && moves() && (x != thrownX || y != thrownY)) {
-            hand.moved(x - thrownX, y - thrownY);
+            carry(x - thrownX, y - thrownY);
         }
         thrownX = x;
         thrownY = y;
@@ -375,11 +528,20 @@ final class PageView extends View {
                 hand.turn(dx < 0);
             }
         }
+        int ended = event.getActionMasked();
+        if ((ended == MotionEvent.ACTION_UP || ended == MotionEvent.ACTION_CANCEL) && thrown.isFinished()) {
+            // The finger let go of the strip without throwing it: it has stopped.
+            rest();
+        }
         return true;
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
+        if (strip != null) {
+            strip(canvas);
+            return;
+        }
         if (page == null || state == null) {
             return;
         }
@@ -418,6 +580,34 @@ final class PageView extends View {
             handle(canvas, state.fromX, state.fromY, true);
             handle(canvas, state.toX, state.toY, false);
         }
+    }
+
+    /**
+     * Scrolled text that moves: the pictures of the strip, each where it belongs, seen
+     * through the window the text has. Around it, the margins of the picture the top of the
+     * view is in, with the line that says how far the reader is.
+     */
+    private void strip(Canvas canvas) {
+        Strip.Piece<Bitmap> top = strip.top();
+        state = top.state;
+        int first = state.windowTop, rows = state.windowRows, w = getWidth(), h = getHeight();
+        canvas.drawColor(state.paper);
+        from.set(0, 0, w, first);
+        canvas.drawBitmap(top.picture, from, from, null);
+        from.set(0, first + rows, w, h);
+        canvas.drawBitmap(top.picture, from, from, null);
+        canvas.save();
+        canvas.clipRect(0, first, w, first + rows);
+        from.set(0, first, w, first + rows);
+        for (Strip.Piece<Bitmap> piece : strip.pieces()) {
+            int y = first + (int) Math.rint(piece.at - strip.place());
+            if (y > first - rows && y < first + rows && !piece.picture.isRecycled()) {
+                to.set(0, y, w, y + rows);
+                canvas.drawBitmap(piece.picture, from, to, null);
+            }
+        }
+        canvas.restore();
+        foot(canvas);
     }
 
     /** The line under the page: the time and the battery, the page number, the pages left in this part. */

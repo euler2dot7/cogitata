@@ -29,6 +29,13 @@ final class State {
     final int fromX, fromY, toX, toY;
     /** How far a tap at a side moves scrolled text, in pixels; 0 where pages are turned. */
     final int step;
+    /**
+     * The rows of the picture through which a strip of scrolled text shows: the first, and
+     * how many. No rows where there is no such strip.
+     */
+    final int windowTop, windowRows;
+    /** How far the strip has been moved in all, in pixels: where this picture belongs on it. */
+    final double travel;
 
     /** From the record the core gives: its fields stand where {@link Wire.Field} says. */
     State(String record) {
@@ -61,6 +68,17 @@ final class State {
         firstPage = (int) number(at(f, Wire.Field.FIRST_PAGE), 0f);
         left = (int) number(at(f, Wire.Field.LEFT), 0f);
         step = Math.max(0, (int) number(at(f, Wire.Field.STEP), 0f));
+        String window = at(f, Wire.Field.WINDOW);
+        long[] rows = numbers(window, 2);
+        windowTop = window.isEmpty() ? 0 : (int) Math.max(0, rows[0]);
+        windowRows = window.isEmpty() ? 0 : (int) Math.max(0, rows[1]);
+        double moved;
+        try {
+            moved = Double.parseDouble(at(f, Wire.Field.TRAVEL));
+        } catch (NumberFormatException e) {
+            moved = 0;
+        }
+        travel = Double.isNaN(moved) || Double.isInfinite(moved) ? 0 : moved;
         String ends = at(f, Wire.Field.SELECTION);
         long[] end = numbers(ends, 4);
         boolean chosen = !ends.isEmpty();

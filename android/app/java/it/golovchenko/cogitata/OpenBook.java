@@ -18,6 +18,13 @@ interface OpenBook {
         /** A page was painted; `state` says where the reader is. */
         void shown(Bitmap page, State state);
 
+        /**
+         * The picture that was asked for with {@link OpenBook#strip} was painted: one for
+         * every asking, in the order they were asked. (Other pictures come by themselves -
+         * when the pages have been counted, say - and are no answer to anything.)
+         */
+        void stripped(Bitmap page, State state);
+
         /** The book cannot be used any more. */
         void broken();
     }
@@ -55,6 +62,18 @@ interface OpenBook {
 
     /** Ask something of the book. A page that changed is painted before `then` is told. */
     void act(int what, float x, float y, long id, Came then);
+
+    /**
+     * Have a picture taken with the strip of scrolled text moved to a place ({@code State.travel}),
+     * as near as the book goes. It always comes, and says where it was taken.
+     */
+    void strip(double to);
+
+    /**
+     * Whoever moves pictures of the strip itself is told before anything else is asked of the
+     * book, so that it can first have the strip put where the reader sees it.
+     */
+    void settler(Runnable settle);
 
     void find(String words, boolean forward, Runnable then);
 
