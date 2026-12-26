@@ -163,7 +163,9 @@ final class Wire {
         static final int OTHER_APPS = 63;
         static final int BOOKS = 64;
         static final int SCROLLING = 65;
-        static final int COUNT = 66;
+        static final int ONE = 66;
+        static final int TWO = 67;
+        static final int COUNT = 68;
     }
 
     static final class Field {
@@ -252,7 +254,9 @@ final class Wire {
         static final int FIT_WIDTH = 15;
         /** 1: what is read is scrolled as one strip - the text of a book, or its pages one after another - not turned page by page. */
         static final int SCROLL = 16;
-        static final int COUNT = 17;
+        /** How many columns the text of a book is set in, side by side: 0 as many as are comfortable to read, 1 one, 2 two wherever two fit. */
+        static final int COLUMNS = 17;
+        static final int COUNT = 18;
     }
 
     /** The formats of books: what each is called, and which endings of a file's name say it. */

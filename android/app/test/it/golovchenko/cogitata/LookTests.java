@@ -8,12 +8,12 @@ final class LookTests {
     private LookTests() {}
 
     static void all() {
-        check("R7 R25 the look at first", () -> same("-1 18.0 1 1 0 false true true false false 0 false -1.0",
+        check("R7 R25 the look at first", () -> same("-1 18.0 1 1 0 false true true false false 0 0 false -1.0",
                 words(new Fakes.Room().shelf().look())));
         check("R7 R25 the look is there after the app is started again", () -> {
             Fakes.Room room = new Fakes.Room();
             room.shelf().keep(other());
-            same("3 21.5 2 0 2 true false false true true 2 true 0.37", words(room.shelf().look()));
+            same("3 21.5 2 0 2 true false false true true 2 2 true 0.37", words(room.shelf().look()));
         });
         check("R7 R25 the look can be put back to what it was at first", () -> {
             Fakes.Room room = new Fakes.Room();
@@ -28,9 +28,11 @@ final class LookTests {
             for (int i = 0; i < old.length; i += 2) {
                 room.kept.values.put((String) old[i], old[i + 1]);
             }
-            // (That version knew nothing of scrolling: pages are turned, as it turned them.)
+            // (That version knew nothing of scrolling, or of columns: pages are turned, as it
+            // turned them, and the text has as many columns as are comfortable.)
             Shelf.Look then = other();
             then.scroll = false;
+            then.columns = 0;
             same(words(then), words(room.shelf().look()));
             // Kept anew it is text, and says the same.
             room.shelf().keep(room.shelf().look());
@@ -44,7 +46,17 @@ final class LookTests {
             room.kept.values.put("size", "");
             room.kept.values.put("hyphens", "perhaps");
             room.kept.values.put("ragged", 1);
-            same("-1 18.0 2 0 2 false true false true true 2 true 0.37", words(room.shelf().look()));
+            same("-1 18.0 2 0 2 false true false true true 2 2 true 0.37", words(room.shelf().look()));
+        });
+        check("R29 a number of columns that there is not is the nearest that there is", () -> {
+            Fakes.Room room = new Fakes.Room();
+            room.shelf().keep(other());
+            room.kept.values.put("columns", "7");
+            same(2, room.shelf().look().columns);
+            room.kept.values.put("columns", "-3");
+            same(0, room.shelf().look().columns);
+            room.kept.values.put("columns", "many");
+            same(0, room.shelf().look().columns);
         });
         check("R7 the theme of the system is light by day and dark by night; a chosen one stays", () -> {
             Shelf.Look look = new Shelf.Look();
@@ -79,6 +91,10 @@ final class LookTests {
             same("0", new Shelf.Look().line(1, 1, 1f, 1f, false, new int[4]).split(" ")[Wire.Line.SCROLL]);
             same("1", other().line(1, 1, 1f, 1f, false, new int[4]).split(" ")[Wire.Line.SCROLL]);
         });
+        check("R29 text is set in as many columns as are comfortable at first; the reader's choice is told", () -> {
+            same("0", new Shelf.Look().line(1, 1, 1f, 1f, false, new int[4]).split(" ")[Wire.Line.COLUMNS]);
+            same("2", other().line(1, 1, 1f, 1f, false, new int[4]).split(" ")[Wire.Line.COLUMNS]);
+        });
         check("R7 the line for the core has the dark theme by night", () -> same("2",
                 new Shelf.Look().line(1, 1, 1f, 1f, true, new int[4]).split(" ")[Wire.Line.THEME]));
         check("R7 a size that is no whole number keeps its part", () -> {
@@ -101,6 +117,7 @@ final class LookTests {
         look.trim = false;
         look.fitWidth = true;
         look.scroll = true;
+        look.columns = 2;
         look.taps = 2;
         look.locked = true;
         look.brightness = 0.37f;
@@ -110,6 +127,6 @@ final class LookTests {
     private static String words(Shelf.Look look) {
         return look.theme + " " + look.size + " " + look.spacing + " " + look.margins + " " + look.typeface + " "
                 + look.ragged + " " + look.hyphens + " " + look.trim + " " + look.fitWidth + " " + look.scroll + " "
-                + look.taps + " " + look.locked + " " + look.brightness;
+                + look.columns + " " + look.taps + " " + look.locked + " " + look.brightness;
     }
 }

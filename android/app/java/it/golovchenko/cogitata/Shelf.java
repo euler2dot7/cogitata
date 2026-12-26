@@ -77,6 +77,8 @@ final class Shelf implements Library {
         boolean fitWidth;
         /** The text of a book is one strip that moves under the finger; else its pages are turned. */
         boolean scroll;
+        /** The columns of text side by side: 0 as many as are comfortable, 1 one, 2 two wherever they fit. */
+        int columns;
         /** Which sides turn forward: 0 the right one, 1 both, 2 the left one. */
         int taps;
         /** The picture stays as it is when the phone is turned. */
@@ -132,6 +134,7 @@ final class Shelf implements Library {
             n[Wire.Line.TRIM] = trim ? 1 : 0;
             n[Wire.Line.FIT_WIDTH] = fitWidth ? 1 : 0;
             n[Wire.Line.SCROLL] = scroll ? 1 : 0;
+            n[Wire.Line.COLUMNS] = columns;
             StringBuilder line = new StringBuilder();
             for (float number : n) {
                 // Whole numbers without a point: they are sizes and choices.
@@ -417,6 +420,7 @@ final class Shelf implements Library {
         look.trim = is("trim", look.trim);
         look.fitWidth = is("fitWidth", look.fitWidth);
         look.scroll = is("scroll", look.scroll);
+        look.columns = Math.max(0, Math.min(2, whole("columns", look.columns)));
         look.taps = whole("taps", look.taps);
         look.locked = is("locked", look.locked);
         look.brightness = number("brightness", look.brightness);
@@ -435,6 +439,7 @@ final class Shelf implements Library {
         kept.put("trim", String.valueOf(look.trim));
         kept.put("fitWidth", String.valueOf(look.fitWidth));
         kept.put("scroll", String.valueOf(look.scroll));
+        kept.put("columns", String.valueOf(look.columns));
         kept.put("taps", String.valueOf(look.taps));
         kept.put("locked", String.valueOf(look.locked));
         kept.put("brightness", String.valueOf(look.brightness));

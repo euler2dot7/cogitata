@@ -258,6 +258,10 @@ numbers! {
         /// 1: what is read is scrolled as one strip - the text of a book,
         /// or its pages one after another - not turned page by page.
         SCROLL = 16,
+        /// How many columns the text of a book is set in, side by side:
+        /// 0 as many as are comfortable to read, 1 one, 2 two wherever
+        /// two fit.
+        COLUMNS = 17,
     }
 }
 
@@ -330,6 +334,8 @@ pub const TEXTS: &[(&str, Text)] = &[
     ("OTHER_APPS", say::OTHER_APPS),
     ("BOOKS", say::BOOKS),
     ("SCROLLING", say::LOOK_SCROLLING),
+    ("ONE", say::PAGE_ONE),
+    ("TWO", say::PAGE_TWO),
 ];
 
 /// The texts of the interface in the language spoken, in the order of

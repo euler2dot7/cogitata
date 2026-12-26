@@ -62,6 +62,9 @@ pub struct View {
     /// What is read is scrolled as one strip - the text of a book, or
     /// its pages one after another - not turned.
     pub scroll: bool,
+    /// The columns the text of a book is set in: 0 as many as are
+    /// comfortable to read, 1 one, 2 two wherever two fit.
+    pub columns: usize,
 }
 
 impl View {
@@ -98,6 +101,7 @@ impl View {
             trim: at(line::TRIM) >= 1.0,
             fit_width: at(line::FIT_WIDTH) >= 1.0,
             scroll: at(line::SCROLL) >= 1.0,
+            columns: (at(line::COLUMNS).max(0.0) as usize).min(2),
         })
     }
 
@@ -122,14 +126,16 @@ impl View {
         }
     }
 
-    /// One page or two. Text is the session's to judge: two columns where
-    /// both are comfortable to read. Pages that are pictures lie side by
+    /// One page or two. Text is the session's to judge, unless the reader
+    /// has chosen: two columns where both are comfortable to read - or
+    /// always one, or two wherever two fit at all, as on a tablet held
+    /// upright. Pages that are pictures lie side by
     /// side only on a wide screen turned on its side, like an open book;
     /// upright, or on a phone, one page is as large as it can be.
     fn pages(&self, fixed: bool) -> PageMode {
         let wide = self.width > self.height && self.height as f32 / self.density >= TWO_PAGES_FROM;
         match (fixed, wide) {
-            (false, _) => PageMode::Auto,
+            (false, _) => [PageMode::Auto, PageMode::One, PageMode::Two][self.columns],
             (true, true) => PageMode::Two,
             (true, false) => PageMode::One,
         }
@@ -174,7 +180,7 @@ mod tests {
 
     #[test]
     fn a_view_is_a_line_of_numbers_and_nothing_else() {
-        let view = View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48 0 1 0 0 0").unwrap();
+        let view = View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48 0 1 0 0 0 0").unwrap();
         assert_eq!((view.width, view.height, view.theme, view.typeface), (1080, 2400, 2, 1));
         let settings = view.settings(false);
         assert_eq!((settings.font_px, settings.line_height), (47.25, 1.5));
@@ -186,35 +192,45 @@ mod tests {
         assert_eq!(view.page_area(), (0, 96, 1080, (2400.0 - 96.0 - 34.0 * 2.625 - 48.0) as u32));
         // Pictures of pages: two on a tablet on its side, else one.
         let pages = |line: &str| View::parse(line).unwrap().settings(true).pages;
-        assert_eq!(pages("2560 1600 2 0 18 0 0 0 0 0 0 0 0 1 0 0 0"), PageMode::Two);
-        assert_eq!(pages("1600 2560 2 0 18 0 0 0 0 0 0 0 0 1 0 0 0"), PageMode::One);
+        assert_eq!(pages("2560 1600 2 0 18 0 0 0 0 0 0 0 0 1 0 0 0 0"), PageMode::Two);
+        assert_eq!(pages("1600 2560 2 0 18 0 0 0 0 0 0 0 0 1 0 0 0 0"), PageMode::One);
         assert_eq!(
-            pages("2400 1080 2.625 0 18 0 0 0 0 0 0 0 0 1 0 0 0"),
+            pages("2400 1080 2.625 0 18 0 0 0 0 0 0 0 0 1 0 0 0 0"),
             PageMode::One,
             "a phone on its side"
         );
         assert_eq!(view.settings(false).pages, PageMode::Auto);
+        // R29: the columns of text are the session's to judge, or as the reader chose - upright
+        // too. Pictures of pages are not text: the choice is not for them.
+        let upright = |columns: u8| format!("1200 2000 1.75 0 18 0 0 0 0 0 0 0 0 1 0 0 0 {columns}");
+        let chosen = |columns: u8, fixed: bool| View::parse(&upright(columns)).unwrap().settings(fixed).pages;
+        assert_eq!(
+            [chosen(0, false), chosen(1, false), chosen(2, false)],
+            [PageMode::Auto, PageMode::One, PageMode::Two]
+        );
+        assert_eq!([chosen(1, true), chosen(2, true)], [PageMode::One, PageMode::One]);
         for bad in
-            ["", "1080 2400", "a b c d e f g h i j k l m n o p q", "0 0 1 0 18 0 0 0 0 0 0 0 0 1 0 0 0"]
+            ["", "1080 2400", "a b c d e f g h i j k l m n o p q r", "0 0 1 0 18 0 0 0 0 0 0 0 0 1 0 0 0 0"]
         {
             assert_eq!(View::parse(bad), None, "{bad}");
         }
         // What is out of range is brought into it, not refused.
-        let odd = View::parse("100 100 99 9 900 9 9 9 -5 NaN 0 0 7 0 1 0 0").unwrap();
+        let odd = View::parse("100 100 99 9 900 9 9 9 -5 NaN 0 0 7 0 1 0 0 9").unwrap();
         assert_eq!((odd.theme, odd.text_size, odd.spacing, odd.margins, odd.density), (3, 40.0, 2, 2, 8.0));
         assert_eq!((odd.typeface, odd.ragged, odd.hyphens, odd.trim), (2, true, false, true));
+        assert_eq!(odd.columns, 2);
         assert_eq!(THEMES[3].background, Color(0, 0, 0));
         // How pictures of pages are fitted: whole, or as wide as the view; too few numbers are no view.
         assert_eq!(
             (view.fit(), view.arrangement().trim, view.arrangement().cover),
             (Zoom::FitPage, false, false)
         );
-        let wide = View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48 0 1 1 1 0").unwrap();
+        let wide = View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48 0 1 1 1 0 0").unwrap();
         assert_eq!((wide.fit(), wide.arrangement().trim), (Zoom::FitWidth, true));
         assert_eq!(View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48 0 1 1 1"), None, "a number is missing");
         // Scrolled or turned; and where the line of progress is: above what the screen keeps at its foot.
         assert!(
-            !wide.scroll && View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48 0 1 1 1 1").unwrap().scroll
+            !wide.scroll && View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48 0 1 1 1 1 0").unwrap().scroll
         );
         assert_eq!(wide.progress_line(), (2.625, 2400 - 48));
         assert_eq!(odd.insets, [0.0; 4]);

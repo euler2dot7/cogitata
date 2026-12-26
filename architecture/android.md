@@ -13,7 +13,7 @@ reader needs, and the eight improvements R18–R25, chosen from a list of what a
 by day. Then: a book scrolled as one strip, not only turned page by page (R26), and, with a
 tablet of their own connected: the pages of a PDF scrolled one after another too (R28). And,
 having tried that on the tablet: the scrolling of a PDF stopped for a moment between two pages
-and was not smooth (N8).
+and was not smooth (N8). And: two columns for a book of text on a screen held upright (R29).
 
 ### Functional requirements
 
@@ -47,6 +47,7 @@ and was not smooth (N8).
 | R26 | read a book of text as one strip that moves under the finger and goes on when thrown, chapter after chapter, instead of turning its pages | important |
 | R27 | see along the foot of the page how far into the book they are, and where its chapters begin, as on the desktop | useful |
 | R28 | read the pages of a PDF or DjVu one after another on one strip too, whole pages as well, instead of turning them | important |
+| R29 | choose how many columns the text of a book stands in: as many as are comfortable, always one, or two wherever two fit - on a tablet held upright too | useful |
 
 Not in this version: highlights, selection and links on the pages of a PDF or DjVu; a list of
 all places a search found; a password that is remembered.
@@ -86,7 +87,7 @@ The customer gave no numbers. These are **assumptions**, to be confirmed or chan
 | UC2 | Read | R2, R6, R8, R12, R18, R19, R20, R24, R26, R27, R28 |
 | UC3 | Go to a place | R5, R6, R9, R11 |
 | UC6 | Mark the text | R14, R15, R21 |
-| UC4 | Change the look | R7, R25 |
+| UC4 | Change the look | R7, R25, R29 |
 | UC5 | Enlarge a page | R10, R23 |
 
 **UC1, main scenario.** 1. The reader starts the app. 2. The app shows the library, or, if a
@@ -149,6 +150,9 @@ is back (D30).
 | UC3 | A page number beyond the last | Nothing happens | core tests |
 | UC4 | A file chosen as the reader's font is not a font | It is passed over; the device's serif stands in | `fonts.rs` test |
 | UC4 | The reader leaves the chooser of fonts without choosing | The font stays | not tested |
+| UC4 | Two columns are chosen where two do not fit: a phone held upright, or text set large (a column would be less than 16 times the text size wide) | The text stays in one column; the choice is kept, and holds as soon as two fit | core test T35; `test.sh` T34 (phone) |
+| UC4 | Two columns are chosen, and the text is scrolled | Scrolled text is one strip; the sheet does not offer columns while it is | core test T35; `test.sh` T34 |
+| UC4 | A number of columns was kept that there is not | The nearest that there is | `LookTests`; `view.rs` test |
 | UC5 | Pages wanted smaller than fitted, or larger than can be drawn | They stay fitted; they are as large as the engine draws a page | core tests |
 | UC5 | A PDF without text is read as text | A notice says its pages are scanned pictures | not tested on Android (the desktop's rule) |
 | UC6 | No other app takes words (no dictionary is installed) | The button for other apps is not shown | not tested |
@@ -239,6 +243,7 @@ These are done first.
 | D30 | A canvas keeps its pixels in the order its owner asks for (`render::PixelOrder`); the core paints straight in the order of an Android bitmap, and the drawn pages are kept in it | Painted as for a window and then put in order, every pixel was gone through twice: on the tablet (2.4 million pixels, 120 pictures a second) a picture took 9.5 ms, and 5.3 ms without the second pass. The frame there is 8.3 ms | A bitmap in the window's order: Android has none without alpha before the colours. Converting on the Java side: the same second pass |
 | D31 | There is one reading screen (`singleTask`): a book opened while another is open takes its place. When the app is no longer in front the core lets go of the drawn pages, the chapter laid out ahead and the decoded pictures (`ask::REST`), and the shell of its spare picture | Found on the tablet: a book opened from outside lay on top of the one open, each with its pages and pictures (170 MB with two). Behind another app the memory is wanted elsewhere, and what was let go is made again in the time of one page | Keep everything while the app lives: quicker by one page when the reader comes back, and the first app Android ends when memory is short |
 | D33 | The pages of a PDF or DjVu are drawn by a second thread, which has the book open a second time and does nothing else (`core/drawer.rs`). The engine says which page is wanted and takes it back drawn (`PageView::wanted`, `keep`); while the pages are moved, they are painted without waiting for one (`paint_drawn`), and a page turned or gone to is still shown whole at once | On the tablet a page takes about 100 ms to draw. Drawn in a quiet moment on the worker that paints, it held the strip still for that long, once for every page that came into view: 98–113 ms between two pictures, against 11 ms otherwise. The two threads share nothing of the book, so there is no lock, and the formats stay as they are. It costs 1–4 MB for the second opening | One open book for both threads, under a lock: the formats keep what they have read without locks, and every question of the reading (the text of a page, a link, the place) would wait for the page being drawn. Drawing a page a piece at a time between pictures: a scanned page is one picture, decoded in one go. The shell keeps the drawn pages and moves them itself: the page's place on the screen would be worked out twice, in Java and in the engine |
+| D34 | How many columns the text stands in is the session's rule (`engine::PageMode`: `Auto`, `One`, `Two`), as in the window; the app only sends the reader's choice (`line::COLUMNS`), in a row named "Pages" with the window's words | A tablet held upright is too narrow for the two comfortable columns the engine chooses by itself (20 times the text size each), and wide enough for two that the reader asks for (16 times). One rule and one set of words for the window and the app; no new text to translate | A rule of the app's own for when two columns fit: two rules for one thing. A name of its own for the row ("Columns"): clearer beside "Show as: Pages, Text" of a PDF read as text, but a new text in ten languages for one row |
 | D32 | The worker that paints the book in view runs with the priority of what is shown (`THREAD_PRIORITY_DISPLAY`); the one that makes covers for the library with the usual one | On the tablet a painting at the usual priority took up to 25 ms now and then, while its median was 10 ms: the worker was kept waiting. The page under a finger is part of what is shown | The usual priority for both |
 
 The parts, and what each may reach (`core/tests/layers.rs` keeps it so):
@@ -343,8 +348,10 @@ Layout of the folder:
 | T28 | UC2, R28, D28, D29 | In a PDF choose "Scrolling"; draw the pages half a screen up; throw them on, and back | Two pages are in view, one under the other; they go on and come back; no painting waits for a page to be drawn |
 | T29 | D31 | With the PDF scrolled, go to the home screen; come back | The app holds less memory behind the home screen; back, the book is where it was |
 | T30 | D31 | With a book open, open another from outside the app | There is one reading screen, and the new book is in it |
-| T32 | N8, D33 | In a PDF with "Scrolling", draw the pages slowly over more than a page, twice | The app has a thread that draws pages; no wait between two pictures is longer than 50 ms (three frames of the emulator's screen) |
+| T32 | N8, D33 | In a PDF with "Scrolling", draw the pages slowly over more than a page, twice | The app has a thread that draws pages; at most two waits between two pictures are longer than 50 ms (three frames of the emulator's screen), and none is longer than 250 ms: an emulator is late now and then by itself, and a page drawn on the painting thread would be late at every page |
 | T33 | N8, D33 | In the core, with a book of sheets whose pages are drawn only when the test lets them: move the strip to pages that are not drawn; let them be drawn one by one; go to a page; go to the page that is being drawn; put the book aside; the same with a book that cannot be opened a second time | The picture comes at once, with paper for the pages; each page is shown when it is drawn, the one the reader goes towards first; a page gone to is whole at once, and one that is being drawn is waited for; without the second opening the pages are drawn by the reading itself |
+| T34 | UC4, R29, D34 | In a book of text, with the text scrolled look for the row "Pages"; with pages turned choose Two, then One, then Auto | Scrolled, there is no such row. On the tablet (800 points wide) Two shows two pages in the line under the page ("42–43 / 299"), One and Auto one; on the phone (411 points) Two leaves one |
+| T35 | UC4, R29, D34 | In the core, a book of text in the view of a tablet held upright: no choice, two columns, a tap, one column, text too large for two, a phone, scrolled; then the tablet on its side | One column by itself; two when chosen, with more pages and the place kept, and a tap turns both; one by name, and where two do not fit, and scrolled; on its side two by itself and one by name |
 | T31 | D30 | In the core: paint a page of pictures, a page of text with marks, and a note, as for a window and in Android's order | The same picture, each pixel in its order, every one opaque |
 
 ## 5. Where each requirement is, and how it was tested
@@ -373,6 +380,7 @@ Layout of the folder:
 | R27 | `engine/progress.rs` (`ProgressLine`, `marks`, `read`), `core/reading.rs` (`paint`), `core/view.rs` (`progress_line`) | engine test; core tests; `test.sh` T27 |
 | R28, D28, D29 | `engine/pageview.rs` (`set_continuous`, `turns_pages`, `step_distance`, `draw_ahead`, `forget_old`, `paint_around`), `core/pages.rs` (`of`, `set_view`, `moves`, `step_distance`, `LIMITS`), `core/telling.rs` (`state`: the step), `shell/LookSheet.java` | engine tests (whole pages on a strip; the page drawn ahead is the one the reader goes towards; a painting leaves nothing of the picture before); core test (`fixed_pages_are_scrolled_one_after_another`); `test.sh` T28; by hand on a tablet (section 6) |
 | N8, D33 | `engine/pageview.rs` (`Wanted`, `Finished`, `wanted`, `keep`, `shows`, `paint_drawn`), `core/drawer.rs` (`Drawer`), `core/reading.rs` (`paint_pages`, `take_drawn`, `ask_ahead`, `quiet`, `draw_beside`), `core/pages.rs` (`paint`) | engine tests (a page drawn elsewhere is painted as one drawn here; a page that comes back late, twice or not at all does no harm); core test T33 (`pages_are_drawn_beside_the_reading_while_they_are_moved`); `test.sh` T32; measured on a tablet (section 6) |
+| R29, D34 | `engine/session.rs` (`spread`), `core/wire.rs` (`line::COLUMNS`), `core/view.rs` (`columns`, `pages`), `shell/Shelf.java` (`Look.columns`, `line`, `look`, `keep`), `shell/LookSheet.java` (`fill`) | `view.rs` test; core test T35 (`text_is_set_in_as_many_columns_as_the_reader_wants`); `LookTests`; `test.sh` T34 |
 | D30 | `render/canvas.rs` (`PixelOrder`, `Canvas::new_as`), `engine/pageview.rs` (`order`), `core/reading.rs` (`paint_as`, `paint_note_as`), `core/bridge.rs` (`with_pixels`, `ANDROID`) | render test (a canvas in another order holds the same picture); engine test; core test (T31); the pictures of `test.sh` looked at |
 | D31, D32 | `shell/AndroidManifest.xml`, `shell/ReaderActivity.java` (`onNewIntent`, `onStop`, `onStart`), `shell/Desk.java` (`rest`, `show`, its thread), `core/reading.rs` (`act`: `ask::REST`), `engine/session/scroll.rs` (`rest`), `engine/pageview.rs` (`forget_drawn`) | engine tests (a book put aside is as it was; pages let go are drawn again); `test.sh` T29, T30; D32 measured on a tablet only |
 | N5 | no dependency but the SDK's own classes; `android/build.sh` | `core/tests/layers.rs`; the list of files in the APK |
@@ -384,7 +392,7 @@ Layout of the folder:
 ## 6. What was measured
 
 On the emulators (Android 14, x86_64, on the build machine), 26 December 2026, after D28–D33.
-`test.sh` passed its 64 checks on the phone and on the tablet (both run at once, so the times
+`test.sh` passed its 70 checks on the phone and on the tablet (both run at once, so the times
 are a little longer than those of one alone).
 
 | Requirement | Assumed limit | Measured |
