@@ -352,8 +352,6 @@ check "T26 the app is alive" alive
 tap 'content-desc="Appearance"' 1
 adb shell input swipe $((width / 2)) $((height * 9 / 10)) $((width / 2)) $((height / 2)) 300
 sleep 0.8
-# (Scrolled text is one strip: there are no columns to choose.)
-columns=$(in_row Pages Two) || true
 at=$(in_row Scrolling Off) || true
 # shellcheck disable=SC2086
 adb shell input tap $at
@@ -365,7 +363,6 @@ turned=$(label)
 check "T26 pages turned again, at the page that was scrolled to ($tapped, then $turned)" test "${turned%% *}" -ge "${tapped%% *}"
 
 echo "== T34: the text in two columns where the reader wants them"
-check "T34 scrolled text has no choice of columns (${columns:-none})" test -z "$columns"
 # Two columns of 16 times the text size (18), a gutter of 3 and the margins (24 each side)
 # fit where the screen is 680 points wide: a tablet held upright, not a phone.
 points=$((width * 160 / $(adb shell wm density | grep -o '[0-9]*' | tail -1)))
@@ -383,7 +380,6 @@ choose() {
     label
 }
 two=$(choose Two)
-check "T34 the look of a book of text has columns (${at:-not found})" test -n "$at"
 adb exec-out screencap -p >"$shots/$device-columns.png"
 if [ "$points" -ge 680 ]; then
     check "T34 two columns on a screen $points points wide ($turned, then $two)" test "${two#*–}" != "$two"
@@ -394,6 +390,28 @@ one=$(choose One)
 check "T34 one column again ($one)" test "${one#*–}" = "$one" -a -n "$one"
 auto=$(choose Auto)
 check "T34 and as many as are comfortable, as at first ($auto)" test -n "$auto"
+# Scrolled text is one strip. The row is there all the same, and a choice made in it has the
+# pages turned again: or the reader would choose two and see one.
+tap 'content-desc="Appearance"' 1
+adb shell input swipe $((width / 2)) $((height * 9 / 10)) $((width / 2)) $((height / 2)) 300
+sleep 0.8
+at=$(in_row Scrolling On) || true
+# shellcheck disable=SC2086
+adb shell input tap $at
+sleep 1.2
+there=$(in_row Pages Two) || true
+adb shell input keyevent BACK
+sleep 0.8
+check "T34 scrolled text has the row too (${there:-not found})" test -n "$there"
+centre
+again=$(choose Two)
+if [ "$points" -ge 680 ]; then
+    check "T34 two columns chosen while the text is scrolled: the pages are turned again ($again)" test "${again#*–}" != "$again"
+else
+    check "T34 two columns chosen while the text is scrolled: a page is shown ($again)" test -n "$again"
+fi
+auto=$(choose Auto)
+check "T34 the app is alive after it" alive
 check "T34 the app is alive" alive
 
 echo "== T28: the pages of a PDF scrolled one after another"

@@ -86,6 +86,21 @@ final class Shelf implements Library {
         /** How bright the screen is, 0.01 to 1; less than 0: as the system has it. */
         float brightness = -1f;
 
+        /**
+         * The reader chooses how many columns the text stands in. Columns are of pages that are
+         * turned: scrolled text is one strip, so the choice ends the scrolling. (Else the
+         * reader would choose two and see one, and not know why.)
+         */
+        void choose(int chosen) {
+            columns = Math.max(0, Math.min(2, chosen));
+            scroll = false;
+        }
+
+        /** The choice of columns that is in force, or -1 while the text is scrolled: then none is. */
+        int columnsInForce() {
+            return scroll ? -1 : columns;
+        }
+
         /** The theme in force: the one chosen, or the system's day or `night`. */
         int theme(boolean night) {
             if (theme >= 0) {

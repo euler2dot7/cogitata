@@ -120,11 +120,11 @@ final class LookSheet extends ScrollView {
         // or pages that are turned.
         row(T.SCROLLING, choices(names(T.ON, T.OFF), look.scroll ? 0 : 1, Chosen.PAGE,
                 choice -> look.scroll = choice == 0));
-        if (!fixed && !look.scroll) {
+        if (!fixed) {
             // Columns of text side by side: as many as are comfortable, one, or two wherever
-            // they fit - on a tablet held upright too. (Scrolled text is one strip.)
-            row(T.PAGES, choices(names(T.AUTO, T.ONE, T.TWO), look.columns, Chosen.PAGE,
-                    choice -> look.columns = choice));
+            // they fit - on a tablet held upright too. Scrolled text is one strip: none is
+            // marked then, and one that is chosen has the pages turned again.
+            row(T.PAGES, choices(names(T.AUTO, T.ONE, T.TWO), look.columnsInForce(), Chosen.PAGE, look::choose));
         }
         if (pdf) {
             row(T.SHOW_AS, choices(names(T.PAGES, T.TEXT), book.asText ? 1 : 0, Chosen.SHOW_AS,

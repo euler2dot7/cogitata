@@ -35,7 +35,7 @@ test plan, and what was measured.
 - **Look:** theme (as the system, light, sepia, dark, black), brightness, text size, typeface
   (serif, sans, or font files of the reader's own), line spacing, margins, justified or ragged
   text, hyphenation, scrolling, one column of text or two (two also on a tablet held upright,
-  where they fit), which side of the screen turns the page (for the right hand, for one
+  where they fit; choosing either ends scrolling), which side of the screen turns the page (for the right hand, for one
   thumb, for the left hand), and whether the screen turns with the device. Two fingers on a
   page of text change its size.
 - **Marks:** hold a word, then draw the selection out by its two handles. Highlight in four

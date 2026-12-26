@@ -48,6 +48,20 @@ final class LookTests {
             room.kept.values.put("ragged", 1);
             same("-1 18.0 2 0 2 false true false true true 2 2 true 0.37", words(room.shelf().look()));
         });
+        check("R29 scrolled text has no columns: none is in force, and one that is chosen turns the pages again", () -> {
+            Shelf.Look look = new Shelf.Look();
+            same(0, look.columnsInForce());
+            look.scroll = true;
+            look.columns = 2;
+            same(-1, look.columnsInForce());
+            look.choose(2);
+            same("false 2 2", look.scroll + " " + look.columns + " " + look.columnsInForce());
+            // Scrolled again, the choice is kept for when the pages are turned.
+            look.scroll = true;
+            same("-1 2", look.columnsInForce() + " " + look.columns);
+            look.choose(9);
+            same(2, look.columns);
+        });
         check("R29 a number of columns that there is not is the nearest that there is", () -> {
             Fakes.Room room = new Fakes.Room();
             room.shelf().keep(other());

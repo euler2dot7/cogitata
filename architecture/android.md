@@ -151,7 +151,7 @@ is back (D30).
 | UC4 | A file chosen as the reader's font is not a font | It is passed over; the device's serif stands in | `fonts.rs` test |
 | UC4 | The reader leaves the chooser of fonts without choosing | The font stays | not tested |
 | UC4 | Two columns are chosen where two do not fit: a phone held upright, or text set large (a column would be less than 16 times the text size wide) | The text stays in one column; the choice is kept, and holds as soon as two fit | core test T35; `test.sh` T34 (phone) |
-| UC4 | Two columns are chosen, and the text is scrolled | Scrolled text is one strip; the sheet does not offer columns while it is | core test T35; `test.sh` T34 |
+| UC4 | The text is scrolled when the reader chooses a number of columns | Scrolled text is one strip, so no choice is marked in the row; one that is made turns scrolling off, and the pages are turned again. (At first the row was hidden while the text was scrolled: the customer, who reads scrolled, did not find it) | `LookTests`; core test T35; `test.sh` T34 |
 | UC4 | A number of columns was kept that there is not | The nearest that there is | `LookTests`; `view.rs` test |
 | UC5 | Pages wanted smaller than fitted, or larger than can be drawn | They stay fitted; they are as large as the engine draws a page | core tests |
 | UC5 | A PDF without text is read as text | A notice says its pages are scanned pictures | not tested on Android (the desktop's rule) |
@@ -350,7 +350,7 @@ Layout of the folder:
 | T30 | D31 | With a book open, open another from outside the app | There is one reading screen, and the new book is in it |
 | T32 | N8, D33 | In a PDF with "Scrolling", draw the pages slowly over more than a page, twice | The app has a thread that draws pages; at most two waits between two pictures are longer than 50 ms (three frames of the emulator's screen), and none is longer than 250 ms: an emulator is late now and then by itself, and a page drawn on the painting thread would be late at every page |
 | T33 | N8, D33 | In the core, with a book of sheets whose pages are drawn only when the test lets them: move the strip to pages that are not drawn; let them be drawn one by one; go to a page; go to the page that is being drawn; put the book aside; the same with a book that cannot be opened a second time | The picture comes at once, with paper for the pages; each page is shown when it is drawn, the one the reader goes towards first; a page gone to is whole at once, and one that is being drawn is waited for; without the second opening the pages are drawn by the reading itself |
-| T34 | UC4, R29, D34 | In a book of text, with the text scrolled look for the row "Pages"; with pages turned choose Two, then One, then Auto | Scrolled, there is no such row. On the tablet (800 points wide) Two shows two pages in the line under the page ("42–43 / 299"), One and Auto one; on the phone (411 points) Two leaves one |
+| T34 | UC4, R29, D34 | In a book of text choose Two, then One, then Auto; scroll the text, and choose Two again | On the tablet (800 points wide) Two shows two pages in the line under the page ("42–43 / 299"), One and Auto one; on the phone (411 points) Two leaves one. Scrolled, the row is there too, and Two turns the pages again |
 | T35 | UC4, R29, D34 | In the core, a book of text in the view of a tablet held upright: no choice, two columns, a tap, one column, text too large for two, a phone, scrolled; then the tablet on its side | One column by itself; two when chosen, with more pages and the place kept, and a tap turns both; one by name, and where two do not fit, and scrolled; on its side two by itself and one by name |
 | T31 | D30 | In the core: paint a page of pictures, a page of text with marks, and a note, as for a window and in Android's order | The same picture, each pixel in its order, every one opaque |
 
@@ -380,7 +380,7 @@ Layout of the folder:
 | R27 | `engine/progress.rs` (`ProgressLine`, `marks`, `read`), `core/reading.rs` (`paint`), `core/view.rs` (`progress_line`) | engine test; core tests; `test.sh` T27 |
 | R28, D28, D29 | `engine/pageview.rs` (`set_continuous`, `turns_pages`, `step_distance`, `draw_ahead`, `forget_old`, `paint_around`), `core/pages.rs` (`of`, `set_view`, `moves`, `step_distance`, `LIMITS`), `core/telling.rs` (`state`: the step), `shell/LookSheet.java` | engine tests (whole pages on a strip; the page drawn ahead is the one the reader goes towards; a painting leaves nothing of the picture before); core test (`fixed_pages_are_scrolled_one_after_another`); `test.sh` T28; by hand on a tablet (section 6) |
 | N8, D33 | `engine/pageview.rs` (`Wanted`, `Finished`, `wanted`, `keep`, `shows`, `paint_drawn`), `core/drawer.rs` (`Drawer`), `core/reading.rs` (`paint_pages`, `take_drawn`, `ask_ahead`, `quiet`, `draw_beside`), `core/pages.rs` (`paint`) | engine tests (a page drawn elsewhere is painted as one drawn here; a page that comes back late, twice or not at all does no harm); core test T33 (`pages_are_drawn_beside_the_reading_while_they_are_moved`); `test.sh` T32; measured on a tablet (section 6) |
-| R29, D34 | `engine/session.rs` (`spread`), `core/wire.rs` (`line::COLUMNS`), `core/view.rs` (`columns`, `pages`), `shell/Shelf.java` (`Look.columns`, `line`, `look`, `keep`), `shell/LookSheet.java` (`fill`) | `view.rs` test; core test T35 (`text_is_set_in_as_many_columns_as_the_reader_wants`); `LookTests`; `test.sh` T34 |
+| R29, D34 | `engine/session.rs` (`spread`), `core/wire.rs` (`line::COLUMNS`), `core/view.rs` (`columns`, `pages`), `shell/Shelf.java` (`Look.columns`, `choose`, `columnsInForce`, `line`, `look`, `keep`), `shell/LookSheet.java` (`fill`) | `view.rs` test; core test T35 (`text_is_set_in_as_many_columns_as_the_reader_wants`); `LookTests`; `test.sh` T34 |
 | D30 | `render/canvas.rs` (`PixelOrder`, `Canvas::new_as`), `engine/pageview.rs` (`order`), `core/reading.rs` (`paint_as`, `paint_note_as`), `core/bridge.rs` (`with_pixels`, `ANDROID`) | render test (a canvas in another order holds the same picture); engine test; core test (T31); the pictures of `test.sh` looked at |
 | D31, D32 | `shell/AndroidManifest.xml`, `shell/ReaderActivity.java` (`onNewIntent`, `onStop`, `onStart`), `shell/Desk.java` (`rest`, `show`, its thread), `core/reading.rs` (`act`: `ask::REST`), `engine/session/scroll.rs` (`rest`), `engine/pageview.rs` (`forget_drawn`) | engine tests (a book put aside is as it was; pages let go are drawn again); `test.sh` T29, T30; D32 measured on a tablet only |
 | N5 | no dependency but the SDK's own classes; `android/build.sh` | `core/tests/layers.rs`; the list of files in the APK |
@@ -392,7 +392,7 @@ Layout of the folder:
 ## 6. What was measured
 
 On the emulators (Android 14, x86_64, on the build machine), 26 December 2026, after D28–D33.
-`test.sh` passed its 70 checks on the phone and on the tablet (both run at once, so the times
+`test.sh` passed its 71 checks on the phone and on the tablet (both run at once, so the times
 are a little longer than those of one alone).
 
 | Requirement | Assumed limit | Measured |
