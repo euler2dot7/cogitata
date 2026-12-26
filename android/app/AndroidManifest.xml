@@ -5,6 +5,17 @@
     <!-- No permission is asked for: books are opened through the system's
          own file chooser, or handed over by another app. -->
 
+    <!-- But for systems that have no such chooser: no chooser of folders
+         before Android 5.0, none of files before 4.4. There, and only
+         there, the app reads the shared storage itself, to list the books
+         of a folder, and (before 4.4) writes the notes it exports into it. -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="20" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="18" />
+
     <!-- To offer selected words to the apps that take words (a dictionary,
          a translator), the app has to be allowed to see which there are. -->
     <queries>

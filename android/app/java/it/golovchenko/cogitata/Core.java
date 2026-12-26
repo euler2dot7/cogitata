@@ -2,7 +2,6 @@ package it.golovchenko.cogitata;
 
 import android.graphics.Bitmap;
 
-import java.nio.charset.StandardCharsets;
 
 /**
  * The core of cogitata, in Rust (android/core): the only door to it.
@@ -65,12 +64,15 @@ final class Core extends Wire.Numbers {
     /** Between the fields of a record, and between records. */
     static final String FIELD = Wire.FIELD, RECORD = Wire.RECORD;
 
+    /** (By its name: the class that has it ready came with Android 4.4.) */
+    private static final java.nio.charset.Charset UTF_8 = java.nio.charset.Charset.forName("UTF-8");
+
     static byte[] bytes(String text) {
-        return (text == null ? "" : text).getBytes(StandardCharsets.UTF_8);
+        return (text == null ? "" : text).getBytes(UTF_8);
     }
 
     static String text(byte[] bytes) {
-        return bytes == null ? "" : new String(bytes, StandardCharsets.UTF_8);
+        return bytes == null ? "" : new String(bytes, UTF_8);
     }
 
     /** The records of a list, each cut into its fields. */

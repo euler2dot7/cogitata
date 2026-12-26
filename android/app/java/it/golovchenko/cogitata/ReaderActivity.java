@@ -8,11 +8,11 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.text.TextUtils;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 
@@ -106,10 +106,7 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
         desk = Parts.desk(this);
         desk.watch(this);
 
-        if (Build.VERSION.SDK_INT >= 28) {
-            getWindow().getAttributes().layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-        }
+        Newer.underCutOut(this);
         root = new FrameLayout(this);
         page = new PageView(this);
         page.setHand(this);
@@ -119,10 +116,13 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
         ambient.rotation();
         root.addView(page, match());
         setContentView(root);
-        root.setOnApplyWindowInsetsListener((view, insets) -> {
-            kept(insets);
-            return insets;
-        });
+        if (Newer.SYSTEM >= 21) {
+            Edges.follow(root, space, this::kept);
+        } else {
+            // A system that does not say what it keeps of the screen: the height of its bar is known.
+            space.old(this);
+            kept(false);
+        }
         page.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r - l != or - ol || b - t != ob - ot) {
                 resized();
@@ -147,9 +147,7 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
             book = Shelf.fresh(uri.toString(), Links.nameOf(getContentResolver(), uri));
         }
         // A file handed over by another app is ours for now only, unless it lets us keep the way to it.
-        try {
-            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        } catch (Exception e) {
+        if (!Newer.keep(this, uri)) {
             lent = "content".equals(uri.getScheme());
         }
         return true;
@@ -159,8 +157,7 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
         return new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
     }
 
-    private void kept(WindowInsets insets) {
-        boolean other = space.take(insets);
+    private void kept(boolean other) {
         page.setKept(space.cut[0], space.cut[2], space.cut[3]);
         bars.spaced();
         search.spaced();
@@ -205,8 +202,8 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         Intent now = getIntent();
-        boolean same = java.util.Objects.equals(intent.getDataString(), now.getDataString())
-                && java.util.Objects.equals(intent.getStringExtra(BOOK), now.getStringExtra(BOOK));
+        boolean same = TextUtils.equals(intent.getDataString(), now.getDataString())
+                && TextUtils.equals(intent.getStringExtra(BOOK), now.getStringExtra(BOOK));
         if (!same) {
             setIntent(intent);
             recreate();

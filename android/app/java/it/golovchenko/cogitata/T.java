@@ -17,7 +17,7 @@ final class T extends Wire.Texts {
         if (texts != null) {
             return;
         }
-        String locale = context.getResources().getConfiguration().getLocales().get(0).toLanguageTag();
+        String locale = Newer.language(context);
         String fonts = Parts.library(context).fonts().getPath();
         String[] given = Core.text(Core.init(Core.bytes(locale), Core.bytes(fonts))).split(Core.RECORD, -1);
         String[] all = new String[COUNT];

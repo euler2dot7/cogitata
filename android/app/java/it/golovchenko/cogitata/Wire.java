@@ -167,7 +167,9 @@ final class Wire {
         static final int SCROLLING = 65;
         static final int ONE = 66;
         static final int TWO = 67;
-        static final int COUNT = 68;
+        static final int FOLDER_UP = 68;
+        static final int EMPTY_FOLDER = 69;
+        static final int COUNT = 70;
     }
 
     static final class Field {

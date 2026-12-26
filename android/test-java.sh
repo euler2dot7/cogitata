@@ -7,7 +7,7 @@
 # comes to use them is an error. The tests are in android/app/test and need no library.
 set -euo pipefail
 
-free=(Catalogue Folders Library Shelf State StatusLine Store Strip ToolsPlace Wire Zones)
+free=(Catalogue Folders IconPath Library PathList Shelf State StatusLine Store Strip ToolsPlace Wire Zones)
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [ -f android/test-java.sh ] || { echo "test-java.sh: this has to be android/test-java.sh of the repository" >&2; exit 1; }

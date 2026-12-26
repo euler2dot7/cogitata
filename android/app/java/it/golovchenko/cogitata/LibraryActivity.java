@@ -1,5 +1,6 @@
 package it.golovchenko.cogitata;
 
+import android.net.Uri;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -114,7 +115,7 @@ public final class LibraryActivity extends Activity {
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent, view, position, id) -> read(books.get(position)));
         list.setOnItemLongClickListener((parent, view, position, id) -> {
-            PopupMenu menu = new PopupMenu(this, view, Gravity.END);
+            PopupMenu menu = new PopupMenu(this, view);
             menu.getMenu().add(T.of(T.REMOVE_FROM_LIST));
             menu.setOnMenuItemClickListener(item -> {
                 shelf.remove(books.get(position));
@@ -137,10 +138,10 @@ public final class LibraryActivity extends Activity {
         LinearLayout open = new LinearLayout(this);
         open.setGravity(Gravity.CENTER_VERTICAL);
         open.setBackground(Ui.pressable(p.link, p.paper, Ui.dp(this, 28)));
-        open.setElevation(Ui.dp(this, 6));
+        Newer.lift(open, Ui.dp(this, 6));
         open.setPadding(Ui.dp(this, 18), 0, Ui.dp(this, 24), 0);
         ImageView folder = new ImageView(this);
-        folder.setImageResource(R.drawable.ic_open);
+        folder.setImageDrawable(Icon.of(this, R.drawable.ic_open));
         folder.setColorFilter(p.paper);
         open.addView(folder, new LinearLayout.LayoutParams(Ui.dp(this, 24), Ui.dp(this, 24)));
         TextView words = Ui.line(this, T.of(T.OPEN_A_BOOK), 15f, p.paper);
@@ -215,10 +216,14 @@ public final class LibraryActivity extends Activity {
 
     /** Let the reader choose a file with the system's own chooser: no permission is needed for that. */
     private void choose() {
-        Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        if (!Newer.choosesFiles()) {
+            // A system without a chooser of files: ours, among the files it lets the app read.
+            PathChooser.show(this, p, PathList.BOOK, file -> startActivity(
+                    new Intent(Intent.ACTION_VIEW, Uri.fromFile(file), this, ReaderActivity.class)));
+            return;
+        }
         try {
-            startActivityForResult(choose, CHOOSE);
+            startActivityForResult(Newer.fileWanted(false), CHOOSE);
         } catch (Exception e) {
             // A device without a file chooser: nothing can be opened from here.
         }
@@ -226,10 +231,15 @@ public final class LibraryActivity extends Activity {
 
     /** Let the reader choose a folder: all the books in it are listed, now and when more come into it. */
     private void folder() {
-        Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        if (!Newer.choosesFolders()) {
+            PathChooser.show(this, p, PathList.FOLDER, folder -> {
+                shelf.addFolder(Uri.fromFile(folder).toString());
+                look();
+            });
+            return;
+        }
         try {
-            startActivityForResult(choose, FOLDER);
+            startActivityForResult(Newer.folderWanted(), FOLDER);
         } catch (Exception e) {
             // No chooser of folders on this device.
         }
@@ -244,12 +254,8 @@ public final class LibraryActivity extends Activity {
             startActivity(new Intent(Intent.ACTION_VIEW, data.getData(), this, ReaderActivity.class)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
         } else if (request == FOLDER) {
-            try {
-                getContentResolver().takePersistableUriPermission(data.getData(),
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            } catch (Exception e) {
-                // Without it the folder is ours until the app ends: its books are listed all the same.
-            }
+            // (Without it the folder is ours until the app ends: its books are listed all the same.)
+            Newer.keep(this, data.getData());
             shelf.addFolder(data.getData().toString());
             look();
         }
@@ -327,18 +333,18 @@ public final class LibraryActivity extends Activity {
             ImageView cover = new ImageView(c);
             cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
             cover.setBackground(Ui.box(Ui.mix(p.paper, p.ink, 0.07f), Ui.dp(c, 3)));
-            cover.setClipToOutline(true);
+            Newer.clip(cover);
             // A fine line around it: a page of the paper's own colour would not be seen.
             GradientDrawable edge = Ui.box(0, Ui.dp(c, 3));
             edge.setStroke(Math.max(1, Ui.dp(c, 1) / 2), Ui.mix(p.paper, p.ink, 0.22f));
-            cover.setForeground(edge);
+            Newer.over(cover, edge);
             Bitmap picture = picture(book);
             if (picture != null) {
                 cover.setImageBitmap(picture);
             } else {
                 cover.setScaleType(ImageView.ScaleType.CENTER);
                 boolean pages = book.fixed();
-                cover.setImageResource(pages ? R.drawable.ic_page : R.drawable.ic_book);
+                cover.setImageDrawable(Icon.of(c, pages ? R.drawable.ic_page : R.drawable.ic_book));
                 cover.setColorFilter(p.muted);
             }
             row.addView(cover, new LinearLayout.LayoutParams(Ui.dp(c, 52), Ui.dp(c, 78)));

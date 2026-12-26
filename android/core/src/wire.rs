@@ -352,6 +352,8 @@ pub const TEXTS: &[(&str, Text)] = &[
     ("SCROLLING", say::LOOK_SCROLLING),
     ("ONE", say::PAGE_ONE),
     ("TWO", say::PAGE_TWO),
+    ("FOLDER_UP", say::FOLDER_UP),
+    ("EMPTY_FOLDER", say::EMPTY_FOLDER),
 ];
 
 /// The texts of the interface in the language spoken, in the order of

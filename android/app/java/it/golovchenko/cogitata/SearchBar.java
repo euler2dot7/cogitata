@@ -101,6 +101,6 @@ final class SearchBar {
     }
 
     private InputMethodManager keys() {
-        return stage.screen().getSystemService(InputMethodManager.class);
+        return (InputMethodManager) stage.screen().getSystemService(Context.INPUT_METHOD_SERVICE);
     }
 }

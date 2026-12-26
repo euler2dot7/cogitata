@@ -9,8 +9,6 @@ import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 
-import java.util.function.Consumer;
-import java.util.function.LongConsumer;
 
 /**
  * What the reader is asked in a box of its own: a password, a page, the
@@ -28,19 +26,28 @@ final class Dialogs {
                 .setOnCancelListener(d -> gone.run()).show();
     }
 
+    /** Told what the reader typed. (Interfaces of our own: Java's came to Android with 7.0.) */
+    interface Typed {
+        void words(String typed);
+    }
+
+    interface Number {
+        void number(long typed);
+    }
+
     /** Ask for the password of a book. `none`: the reader has none to give. */
-    static void password(Activity screen, String why, Consumer<String> typed, Runnable none) {
+    static void password(Activity screen, String why, Typed typed, Runnable none) {
         EditText field = new EditText(screen);
         // (Not `setSingleLine`: it would show the password as it is typed.)
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         show(new AlertDialog.Builder(screen).setTitle(why).setView(padded(field))
-                .setPositiveButton(android.R.string.ok, (d, w) -> typed.accept(field.getText().toString()))
+                .setPositiveButton(android.R.string.ok, (d, w) -> typed.words(field.getText().toString()))
                 .setNegativeButton(android.R.string.cancel, (d, w) -> none.run())
                 .setOnCancelListener(d -> none.run()).create(), field);
     }
 
     /** Ask which page to go to, of so many. */
-    static void page(Activity screen, int pages, LongConsumer typed) {
+    static void page(Activity screen, int pages, Number typed) {
         EditText field = new EditText(screen);
         field.setInputType(InputType.TYPE_CLASS_NUMBER);
         field.setHint("1\u2013" + pages);
@@ -48,7 +55,7 @@ final class Dialogs {
         show(new AlertDialog.Builder(screen).setTitle(T.of(T.GO_TO_PAGE)).setView(padded(field))
                 .setPositiveButton(android.R.string.ok, (d, w) -> {
                     try {
-                        typed.accept(Long.parseLong(field.getText().toString().trim()));
+                        typed.number(Long.parseLong(field.getText().toString().trim()));
                     } catch (NumberFormatException e) {
                         // Nothing typed: nowhere to go.
                     }
@@ -56,7 +63,7 @@ final class Dialogs {
     }
 
     /** Ask for the words of a note, from those `written` before. `gone`: the box is away, written or not. */
-    static void note(Activity screen, String written, Consumer<String> typed, Runnable gone) {
+    static void note(Activity screen, String written, Typed typed, Runnable gone) {
         EditText field = new EditText(screen);
         field.setText(written);
         field.setSelection(written.length());
@@ -66,7 +73,7 @@ final class Dialogs {
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         AlertDialog dialog = new AlertDialog.Builder(screen)
                 .setTitle(T.of(written.isEmpty() ? T.WRITE_NOTE : T.EDIT_NOTE)).setView(padded(field))
-                .setPositiveButton(android.R.string.ok, (d, w) -> typed.accept(field.getText().toString()))
+                .setPositiveButton(android.R.string.ok, (d, w) -> typed.words(field.getText().toString()))
                 .setNegativeButton(android.R.string.cancel, null).create();
         dialog.setOnDismissListener(d -> gone.run());
         show(dialog, field);

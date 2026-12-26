@@ -24,6 +24,7 @@ public final class Tests {
         StateTests.all();
         TouchTests.all();
         StripTests.all();
+        OldTests.all();
         System.out.println("== " + passed + " passed, " + failed + " failed");
         if (failed > 0) {
             System.exit(1);

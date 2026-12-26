@@ -36,11 +36,16 @@ esac
 ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
 ANDROID_HOME=${ANDROID_HOME%/}
 NDK=${NDK:-$ANDROID_HOME/ndk/28.2.13676358}
+# Devices of 32 bits are built for Android 4.3, which the NDK of today no longer serves (it
+# begins at 5.0): an older one does it, r23. Without it those two are left out.
+NDK_OLD=${NDK_OLD:-$ANDROID_HOME/ndk/23.1.7779620}
 BUILD_TOOLS=${BUILD_TOOLS:-$ANDROID_HOME/build-tools/36.0.0}
-ABIS=${ABIS:-arm64-v8a x86_64}
+ABIS=${ABIS:-arm64-v8a x86_64 armeabi-v7a x86}
 NATIVE_LIBS=${NATIVE_LIBS:-compressed}
 VERSION_CODE=${VERSION_CODE:-1}
-min_sdk=26
+min_sdk=18
+# What a library is built for: devices of 64 bits came with Android 5.0.
+min_sdk_64=21
 target_sdk=34
 platform=$ANDROID_HOME/platforms/android-$target_sdk
 android_jar=$platform/android.jar
@@ -68,10 +73,31 @@ rust_target() {
     case $1 in
         arm64-v8a) echo aarch64-linux-android ;;
         x86_64) echo x86_64-linux-android ;;
-        *) die "unknown ABI '$1' (arm64-v8a, x86_64)" ;;
+        armeabi-v7a) echo armv7-linux-androideabi ;;
+        x86) echo i686-linux-android ;;
+        *) die "unknown ABI '$1' (arm64-v8a, x86_64, armeabi-v7a, x86)" ;;
+    esac
+}
+# The compiler that links a library: its name is not the target's on ARM of 32 bits.
+clang_of() {
+    case $1 in
+        arm64-v8a) echo "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android$min_sdk_64-clang" ;;
+        x86_64) echo "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android$min_sdk_64-clang" ;;
+        armeabi-v7a) echo "$NDK_OLD/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi$min_sdk-clang" ;;
+        x86) echo "$NDK_OLD/toolchains/llvm/prebuilt/linux-x86_64/bin/i686-linux-android$min_sdk-clang" ;;
     esac
 }
 for abi in $ABIS; do rust_target "$abi" >/dev/null; done
+if [ ! -d "$NDK_OLD" ]; then
+    kept=
+    for abi in $ABIS; do
+        case $abi in
+            armeabi-v7a | x86) say "no NDK r23 in $NDK_OLD (set NDK_OLD): $abi, for Android before 5.0, is left out" ;;
+            *) kept="$kept $abi" ;;
+        esac
+    done
+    ABIS=${kept# }
+fi
 
 mkdir -p "$tmp" "$out"
 
@@ -91,19 +117,33 @@ install_rust() {
     touch "$build/rust/ready"
 }
 
+# The targets of 32 bits came later than the toolchain: they are added to it when they are wanted.
+want_targets() {
+    local abi target
+    for abi in $ABIS; do
+        target=$(rust_target "$abi")
+        [ -d "$build/rust/rustup/toolchains/stable-x86_64-unknown-linux-gnu/lib/rustlib/$target" ] && continue
+        say "adding the Rust target $target"
+        RUSTUP_HOME=$build/rust/rustup CARGO_HOME=$build/rust/cargo "$build/rust/cargo/bin/rustup" \
+            target add "$target"
+    done
+}
+
 build_rust() {
     install_rust
+    want_targets
     local bin=$build/rust/rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin
-    local llvm=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
+    local llvm
     [ -x "$bin/cargo" ] || die "no cargo in $bin (remove $build/rust/ready to install it again)"
-    [ -d "$llvm" ] || die "no NDK in $NDK (set NDK)"
+    [ -d "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin" ] || die "no NDK in $NDK (set NDK)"
     local offline=--offline
     if [ "${ONLINE:-}" = 1 ]; then offline=; fi
     rm -rf ./android/build/tmp/lib ./android/build/tmp/core-dir
     local abi target clang lower
     for abi in $ABIS; do
         target=$(rust_target "$abi")
-        clang=$llvm/$target$min_sdk-clang
+        clang=$(clang_of "$abi")
+        llvm=$(dirname "$clang")
         [ -x "$clang" ] || die "no $clang"
         lower=${target//-/_}
         say "Rust for $abi"
@@ -142,8 +182,11 @@ rm -rf "$tmp/assets"
 mkdir -p "$tmp/assets"
 cp "$root/LICENSE" "$tmp/assets/LICENSE.txt"
 cp "$root/crates/hyphen/patterns/LICENCES.txt" "$tmp/assets/hyphenation-patterns.txt"
+# (The vector drawings are kept as they are for every system: left to itself the packer keeps
+# them whole only for Android 5.0 and later, which draws them itself, and gives older systems
+# empty ones. The app draws them itself, `Icon`, and needs them whole everywhere.)
 "$BUILD_TOOLS/aapt2" link -I "$android_jar" --manifest "$app/AndroidManifest.xml" \
-    --min-sdk-version $min_sdk --target-sdk-version $target_sdk \
+    --min-sdk-version $min_sdk --target-sdk-version $target_sdk --no-version-vectors \
     --version-code "$VERSION_CODE" --version-name "$version_name" \
     -A "$tmp/assets" --java "$tmp/gen" -o "$tmp/base.apk" "$tmp/res.zip"
 
@@ -214,13 +257,14 @@ for abi in $ABIS; do
         grep -vE "$plain" "$tmp/apk/$abi.list" | zip -q -9 -X -D "$tmp/apk/$abi.zip" -@
     )
     "$BUILD_TOOLS/zipalign" $pages -f 4 "$tmp/apk/$abi.zip" "$tmp/apk/$abi-aligned.apk"
-    # From Android 7 on, v2 is the only signature that is needed.
+    # From Android 7 on, v2 is the only signature that is needed; before it the old one, of
+    # the files in the package one by one, is the only one that is read.
     "$BUILD_TOOLS/apksigner" $quiet sign --ks "$keystore" --ks-key-alias androiddebugkey \
-        --ks-pass pass:android --key-pass pass:android \
-        --v1-signing-enabled false --v2-signing-enabled true \
+        --ks-pass pass:android --key-pass pass:android --min-sdk-version $min_sdk \
+        --v1-signing-enabled true --v2-signing-enabled true \
         --v3-signing-enabled false --v4-signing-enabled false \
         --out "$apk" "$tmp/apk/$abi-aligned.apk"
-    "$BUILD_TOOLS/apksigner" $quiet verify "$apk" || die "the signature of $apk is not valid"
+    "$BUILD_TOOLS/apksigner" $quiet verify --min-sdk-version $min_sdk "$apk" || die "the signature of $apk is not valid"
     "$BUILD_TOOLS/zipalign" -c $pages 4 "$apk" >/dev/null || die "$apk is not aligned"
     say "$apk: $(stat -c %s "$apk") bytes, native library $NATIVE_LIBS"
     unzip -lv "$apk"

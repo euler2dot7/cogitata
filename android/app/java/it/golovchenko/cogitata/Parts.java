@@ -10,7 +10,16 @@ final class Parts {
         Context app = context.getApplicationContext();
         return new Shelf(new PrefStore(app.getSharedPreferences("shelf", Context.MODE_PRIVATE)),
                 new PrefStore(app.getSharedPreferences("places", Context.MODE_PRIVATE)),
-                new TreeFolders(app.getContentResolver()), app.getFilesDir());
+                folders(app), app.getFilesDir());
+    }
+
+    /**
+     * The folders of books: trees of documents the reader opened with the system's chooser,
+     * or, where the system has no such chooser (before Android 5.0), plain folders of the
+     * shared storage.
+     */
+    private static Folders folders(Context app) {
+        return Newer.choosesFolders() ? new TreeFolders(app.getContentResolver()) : new FileFolders();
     }
 
     /** The desk a screen has its open book on, with a worker of its own. */

@@ -7,8 +7,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
-import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -161,7 +159,7 @@ final class Bars {
         section.setText(state.section);
         section.setVisibility(state.section.isEmpty() ? View.GONE : View.VISIBLE);
         label.setText(state.label);
-        bookmark.setImageResource(state.bookmarked ? R.drawable.ic_bookmark_on : R.drawable.ic_bookmark);
+        bookmark.setImageDrawable(Icon.of(bookmark.getContext(), state.bookmarked ? R.drawable.ic_bookmark_on : R.drawable.ic_bookmark));
         bookmark.setContentDescription(T.of(state.bookmarked ? T.REMOVE_BOOKMARK : T.BOOKMARK_THIS_PAGE));
         if (!dragging) {
             slider.setProgress(Math.round(state.share * slider.getMax()));
@@ -201,36 +199,13 @@ final class Bars {
     }
 
     /** Show or hide the system's own bars. The page lies under them either way, so it never jumps. */
-    @SuppressWarnings("deprecation")
     private void system(boolean shown) {
         Window window = stage.screen().getWindow();
         boolean dark = stage.palette().dark;
-        if (Build.VERSION.SDK_INT >= 30) {
-            window.setDecorFitsSystemWindows(false);
-            WindowInsetsController bars = window.getInsetsController();
-            if (bars == null) {
-                return;
-            }
-            // Hidden, they come for a moment when a finger is drawn in from the edge.
-            bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            bars.setSystemBarsAppearance(dark ? 0 : light, light);
-            if (shown) {
-                bars.show(WindowInsets.Type.systemBars());
-            } else {
-                bars.hide(WindowInsets.Type.systemBars());
-            }
-            return;
+        if (Newer.SYSTEM >= 30) {
+            Edges.bars(window, shown, dark);
+        } else {
+            Newer.bars(window, shown, dark);
         }
-        int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-        if (!shown) {
-            flags |= View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
-        } else if (!dark) {
-            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-        }
-        window.getDecorView().setSystemUiVisibility(flags);
     }
 }

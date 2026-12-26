@@ -46,7 +46,7 @@ final class Lists extends LinearLayout {
         this.chosen = chosen;
         setOrientation(VERTICAL);
         setBackgroundColor(p.surface);
-        setElevation(Ui.dp(context, 8));
+        Newer.lift(this, Ui.dp(context, 8));
         setPadding(0, above, 0, below);
 
         LinearLayout head = new LinearLayout(context);

@@ -3,6 +3,7 @@ package it.golovchenko.cogitata;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.view.Gravity;
@@ -69,8 +70,8 @@ final class LookSheet extends ScrollView {
         this.chosen = chosen;
         this.most = most;
         setBackground(Ui.box(p.surface, Ui.dp(context, 18)));
-        setElevation(Ui.dp(context, 10));
-        setClipToOutline(true);
+        Newer.lift(this, Ui.dp(context, 10));
+        Newer.clip(this);
         rows = new LinearLayout(context);
         rows.setOrientation(LinearLayout.VERTICAL);
         rows.setPadding(Ui.dp(context, 18), Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 12) + below);
@@ -216,6 +217,7 @@ final class LookSheet extends ScrollView {
         private final int theme;
         private final boolean on;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF round = new RectF();
 
         Swatch(Context context, int theme, boolean on) {
             super(context);
@@ -230,9 +232,10 @@ final class LookSheet extends ScrollView {
             int[] day = THEMES[Math.max(0, theme)], night = THEMES[theme < 0 ? 2 : theme];
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(day[0]);
-            canvas.drawArc(cx - r, cy - r, cx + r, cy + r, 90, 180, true, paint);
+            round.set(cx - r, cy - r, cx + r, cy + r);
+            canvas.drawArc(round, 90, 180, true, paint);
             paint.setColor(night[0]);
-            canvas.drawArc(cx - r, cy - r, cx + r, cy + r, 270, 180, true, paint);
+            canvas.drawArc(round, 270, 180, true, paint);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(Ui.dp(getContext(), on ? 2.5f : 1f));
             paint.setColor(on ? p.link : p.line);

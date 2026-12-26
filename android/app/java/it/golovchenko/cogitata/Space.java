@@ -1,7 +1,6 @@
 package it.golovchenko.cogitata;
 
-import android.os.Build;
-import android.view.WindowInsets;
+import android.content.Context;
 
 /** What the system keeps of the screen for itself: bars at the top and bottom, and a camera's cut-out. */
 final class Space {
@@ -9,23 +8,23 @@ final class Space {
     /** The cut-out: left, top, right, bottom. */
     final int[] cut = new int[4];
 
-    /** Take what the system keeps now. Returns whether the cut-out is another one than before. */
-    @SuppressWarnings("deprecation")
-    boolean take(WindowInsets insets) {
-        above = insets.getSystemWindowInsetTop();
-        below = insets.getSystemWindowInsetBottom();
-        int[] now = new int[4];
-        if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
-            now[0] = insets.getDisplayCutout().getSafeInsetLeft();
-            now[1] = insets.getDisplayCutout().getSafeInsetTop();
-            now[2] = insets.getDisplayCutout().getSafeInsetRight();
-            now[3] = insets.getDisplayCutout().getSafeInsetBottom();
-        }
+    /** The cut-out is this now. Returns whether it is another one than before. */
+    boolean cut(int[] now) {
         boolean other = false;
         for (int i = 0; i < 4; i++) {
             other |= now[i] != cut[i];
             cut[i] = now[i];
         }
         return other;
+    }
+
+    /**
+     * On a system that does not tell what it keeps (before Android 5.0): the bar at the top
+     * is as high as the system says its bar is, and nothing is kept below.
+     */
+    void old(Context context) {
+        int height = context.getResources().getIdentifier("status_bar_height", "dimen", "android");
+        above = height > 0 ? context.getResources().getDimensionPixelSize(height) : 0;
+        below = 0;
     }
 }

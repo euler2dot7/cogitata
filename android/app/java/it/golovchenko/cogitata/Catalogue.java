@@ -10,9 +10,9 @@ final class Catalogue {
 
     /** The last read first; among those never opened, and when asked, by what they are called. */
     static void order(List<Shelf.Book> books, boolean byName) {
-        books.sort((a, b) -> {
+        java.util.Collections.sort(books, (a, b) -> {
             if (!byName && a.opened != b.opened) {
-                return Long.compare(b.opened, a.opened);
+                return b.opened < a.opened ? -1 : 1;
             }
             return a.shown().compareToIgnoreCase(b.shown());
         });

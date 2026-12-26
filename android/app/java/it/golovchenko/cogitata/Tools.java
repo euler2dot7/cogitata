@@ -3,6 +3,7 @@ package it.golovchenko.cogitata;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -37,7 +38,7 @@ final class Tools {
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(Ui.box(stage.palette().surface, Ui.dp(c, 22)));
-        card.setElevation(Ui.dp(c, 6));
+        Newer.lift(card, Ui.dp(c, 6));
         card.setPadding(Ui.dp(c, 6), Ui.dp(c, 2), Ui.dp(c, 6), Ui.dp(c, 2));
         if (mark == 0) {
             card.addView(uses());
@@ -62,7 +63,7 @@ final class Tools {
         LinearLayout uses = new LinearLayout(c);
         uses.setGravity(Gravity.CENTER);
         uses.addView(Ui.icon(c, R.drawable.ic_copy, p.ink, T.of(T.COPY), v -> selected(words -> {
-            ClipboardManager clipboard = c.getSystemService(ClipboardManager.class);
+            ClipboardManager clipboard = (ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
             clipboard.setPrimaryClip(ClipData.newPlainText(stage.book().title, words));
         })));
         uses.addView(Ui.icon(c, R.drawable.ic_search, p.ink, T.of(T.SEARCH_FOR_THIS), v -> selected(search)));
@@ -71,8 +72,7 @@ final class Tools {
             c.startActivity(Intent.createChooser(send, null));
         })));
         // Apps that take words: a dictionary, a translator.
-        Intent take = new Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain");
-        List<ResolveInfo> others = c.getPackageManager().queryIntentActivities(take, 0);
+        List<ResolveInfo> others = c.getPackageManager().queryIntentActivities(Newer.wordsTaken(), 0);
         if (!others.isEmpty()) {
             uses.addView(Ui.icon(c, R.drawable.ic_more, p.ink, T.of(T.OTHER_APPS), v -> others(v, others)));
         }
@@ -87,10 +87,7 @@ final class Tools {
         for (ResolveInfo other : others) {
             menu.getMenu().add(other.loadLabel(apps)).setOnMenuItemClickListener(item -> {
                 selected(words -> {
-                    Intent hand = new Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
-                            .putExtra(Intent.EXTRA_PROCESS_TEXT, words)
-                            .putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
-                            .setClassName(other.activityInfo.packageName, other.activityInfo.name);
+                    Intent hand = Newer.wordsFor(words, other.activityInfo.packageName, other.activityInfo.name);
                     try {
                         c.startActivity(hand);
                     } catch (Exception e) {

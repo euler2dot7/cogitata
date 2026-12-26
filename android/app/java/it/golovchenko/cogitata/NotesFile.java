@@ -1,5 +1,7 @@
 package it.golovchenko.cogitata;
 
+import java.io.File;
+import android.os.Environment;
 import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
@@ -28,8 +30,19 @@ final class NotesFile {
                 return;
             }
             notes = text;
-            Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("text/markdown").putExtra(Intent.EXTRA_TITLE, stage.state().title + " - notes.md");
+            String name = stage.state().title + " - notes.md";
+            if (!Newer.choosesFiles()) {
+                // A system without a chooser of places: among the documents of the shared storage.
+                File folder = new File(Environment.getExternalStorageDirectory(), "Documents");
+                folder.mkdirs();
+                File file = new File(folder, name.replace('/', '_'));
+                save(Uri.fromFile(file));
+                if (file.length() > 0) {
+                    stage.tell(file.getPath());
+                }
+                return;
+            }
+            Intent save = Newer.placeWanted("text/markdown", name);
             try {
                 screen.startActivityForResult(save, request);
             } catch (Exception e) {

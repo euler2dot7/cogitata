@@ -24,7 +24,7 @@ final class NoteSheet {
         LinearLayout sheet = new LinearLayout(c);
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setBackground(Ui.box(p.paper, Ui.dp(c, 16)));
-        sheet.setElevation(Ui.dp(c, 12));
+        Newer.lift(sheet, Ui.dp(c, 12));
         int side = Ui.dp(c, 22);
         ImageView words = new ImageView(c);
         words.setImageBitmap(paper);

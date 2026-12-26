@@ -24,10 +24,14 @@ final class OwnFonts {
 
     /** Let the reader choose font files of their own: one, or the four faces of a family. */
     void choose() {
-        Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        if (!Newer.choosesFiles()) {
+            // A system without a chooser of files: ours, and one file at a time.
+            PathChooser.show(stage.screen(), stage.palette(), PathList.FONT,
+                    file -> take(new Intent().setData(Uri.fromFile(file))));
+            return;
+        }
         try {
-            stage.screen().startActivityForResult(choose, request);
+            stage.screen().startActivityForResult(Newer.fileWanted(true), request);
         } catch (Exception e) {
             // No file chooser on this device: the font stays what it was.
         }

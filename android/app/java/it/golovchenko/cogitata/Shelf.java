@@ -243,7 +243,7 @@ final class Shelf implements Library {
                 }
             }
         }
-        books.removeIf(other -> other.id.equals(book.id));
+        without(books, book.id);
         books.add(book);
         write(books);
     }
@@ -251,7 +251,7 @@ final class Shelf implements Library {
     @Override
     public void remove(Book book) {
         List<Book> books = books();
-        books.removeIf(other -> other.id.equals(book.id));
+        without(books, book.id);
         write(books);
         places.remove(book.id);
         Set<String> removed = links("removed");
@@ -302,7 +302,20 @@ final class Shelf implements Library {
     }
 
     private void links(String name, Set<String> links) {
-        kept.put(name, String.join(Wire.RECORD, links));
+        StringBuilder all = new StringBuilder();
+        for (String link : links) {
+            all.append(all.length() > 0 ? Wire.RECORD : "").append(link);
+        }
+        kept.put(name, all.toString());
+    }
+
+    /** Take the book of an id out of a list. */
+    private static void without(List<Book> books, String id) {
+        for (java.util.Iterator<Book> each = books.iterator(); each.hasNext();) {
+            if (each.next().id.equals(id)) {
+                each.remove();
+            }
+        }
     }
 
     @Override

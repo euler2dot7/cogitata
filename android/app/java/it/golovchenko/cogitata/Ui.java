@@ -4,8 +4,8 @@ import android.content.Context;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
-import android.content.res.ColorStateList;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.StateListDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.View;
@@ -38,14 +38,19 @@ final class Ui {
 
         /** The colours of the page before a book says its own, by day or by night. */
         static Palette of(Context context) {
-            int paper = context.getColor(R.color.paper), ink = context.getColor(R.color.ink);
-            return new Palette(paper, ink, mix(paper, ink, 0.55f), context.getColor(R.color.accent),
-                    mix(paper, context.getColor(R.color.accent), 0.3f));
+            int paper = colour(context, R.color.paper), ink = colour(context, R.color.ink);
+            return new Palette(paper, ink, mix(paper, ink, 0.55f), colour(context, R.color.accent),
+                    mix(paper, colour(context, R.color.accent), 0.3f));
         }
     }
 
     /** The highlighters, as bright as the theme lets them be seen in a row of dots. */
     static final int[] MARKERS = {0xFFE8C93A, 0xFF7CC576, 0xFF6FA8E8, 0xFFE58BB4};
+
+    @SuppressWarnings("deprecation")
+    private static int colour(Context context, int name) {
+        return context.getResources().getColor(name);
+    }
 
     static int mix(int from, int to, float share) {
         int r = Math.round((from >> 16 & 0xFF) + ((to >> 16 & 0xFF) - (from >> 16 & 0xFF)) * share);
@@ -80,7 +85,7 @@ final class Ui {
     /** A button that is a picture: 48 points to the finger, with a name for those who cannot see it. */
     static ImageView icon(Context context, int picture, int colour, String name, View.OnClickListener tapped) {
         ImageView view = new ImageView(context);
-        view.setImageResource(picture);
+        view.setImageDrawable(Icon.of(context, picture));
         view.setColorFilter(colour, PorterDuff.Mode.SRC_IN);
         int pad = dp(context, 12);
         view.setPadding(pad, pad, pad, pad);
@@ -93,13 +98,21 @@ final class Ui {
     }
 
     /** What a finger leaves on what it presses. */
-    static RippleDrawable ripple(int colour, boolean round) {
+    static Drawable ripple(int colour, boolean round) {
         GradientDrawable mask = new GradientDrawable();
         mask.setColor(0xFFFFFFFF);
         if (round) {
             mask.setShape(GradientDrawable.OVAL);
         }
-        return new RippleDrawable(ColorStateList.valueOf(colour & 0x00FFFFFF | 0x30000000), null, mask);
+        int faint = colour & 0x00FFFFFF | 0x30000000;
+        if (Newer.SYSTEM >= 21) {
+            return Ripples.of(faint, null, mask);
+        }
+        // Before Android 5.0 there is no ripple: what is pressed is shaded while it is.
+        mask.setColor(faint);
+        StateListDrawable pressed = new StateListDrawable();
+        pressed.addState(new int[] {android.R.attr.state_pressed}, mask);
+        return pressed;
     }
 
     static GradientDrawable box(int colour, float radius) {
@@ -110,8 +123,14 @@ final class Ui {
     }
 
     /** A box with a ripple over it: a button with words. */
-    static RippleDrawable pressable(int colour, int ink, float radius) {
-        GradientDrawable mask = box(0xFFFFFFFF, radius);
-        return new RippleDrawable(ColorStateList.valueOf(ink & 0x00FFFFFF | 0x30000000), box(colour, radius), mask);
+    static Drawable pressable(int colour, int ink, float radius) {
+        if (Newer.SYSTEM >= 21) {
+            return Ripples.of(ink & 0x00FFFFFF | 0x30000000, box(colour, radius), box(0xFFFFFFFF, radius));
+        }
+        StateListDrawable pressed = new StateListDrawable();
+        int shade = colour == 0 ? ink & 0x00FFFFFF | 0x30000000 : mix(colour, ink, 0.2f);
+        pressed.addState(new int[] {android.R.attr.state_pressed}, box(shade, radius));
+        pressed.addState(new int[0], box(colour, radius));
+        return pressed;
     }
 }

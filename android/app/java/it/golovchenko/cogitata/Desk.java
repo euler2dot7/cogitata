@@ -8,8 +8,6 @@ import android.os.HandlerThread;
 import android.os.Process;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
-import android.system.Os;
-import android.system.OsConstants;
 import android.util.Log;
 
 import java.io.File;
@@ -115,7 +113,8 @@ final class Desk implements OpenBook, Portraits {
         }
         file = context.getContentResolver().openFileDescriptor(uri, "r");
         String direct = "/proc/self/fd/" + file.getFd();
-        boolean plain = OsConstants.S_ISREG(Os.fstat(file.getFileDescriptor()).st_mode) && readable(direct);
+        // (A system before Android 5.0 cannot say what kind of file it is: the book is copied.)
+        boolean plain = Newer.SYSTEM >= 21 && Handles.plain(file) && readable(direct);
         if (Log.isLoggable(TAG, Log.DEBUG)) {
             Log.d(TAG, plain && !lent ? "the book is read where it is" : "the book is copied first");
         }
@@ -136,9 +135,9 @@ final class Desk implements OpenBook, Portraits {
             }
         }
         // The book read last is not copied again: its copy is as long as the book and no older.
-        android.system.StructStat is = Os.fstat(file.getFileDescriptor());
-        boolean same = !lent && copy.length() == is.st_size && is.st_size > 0
-                && copy.lastModified() / 1000 >= is.st_mtime;
+        // (Before Android 5.0 only its length is known: as long is taken for the same.)
+        long[] is = Newer.SYSTEM >= 21 ? Handles.lengthAndTime(file) : new long[] {file.getStatSize(), 0};
+        boolean same = !lent && copy.length() == is[0] && is[0] > 0 && copy.lastModified() / 1000 >= is[1];
         if (same) {
             file.close();
         } else {
