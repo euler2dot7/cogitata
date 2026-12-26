@@ -3,9 +3,12 @@
     <!-- The list of books: light by day. -->
     <style name="App" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/paper</item>
-        <item name="android:statusBarColor">@color/paper</item>
-        <item name="android:navigationBarColor">@color/paper</item>
+        <!-- Paper where the system's signs on it can be made dark; a shade of its own
+             where they are white whatever is asked (colors.xml of each version). -->
+        <item name="android:statusBarColor">@color/bar_top</item>
+        <item name="android:navigationBarColor">@color/bar_foot</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
         <item name="android:colorAccent">@color/accent</item>
     </style>
     <!-- The page: the window is paper before the first page is painted,

@@ -147,7 +147,7 @@ final class PathChooser {
         }
         folder = next;
         File parent = next.getParentFile();
-        up = parent != null && parent.canRead();
+        up = parent != null && parent.canRead() && PathList.reachable(parent.getPath());
         rows.clear();
         rows.addAll(PathList.of(names, folders, what));
         where.setText(next.getPath());

@@ -22,8 +22,18 @@ rm -rf "$out"
 mkdir -p "$out"
 mapfile -t sources < <(ls "$here"/app/java/it/golovchenko/cogitata/*.java |
     grep -v -E '/(Newer|Edges|Handles|Ripples|TreeFolders)\.java$')
+# (The compiler is told to stop once it has looked every name up. Going on, it would fall
+# over the first lambda: Android 4.3's Java has not the classes that one is made of, and the
+# builder makes it another way.)
 "$javac" -source 8 -target 8 -proc:none -Xlint:-options -Xmaxerrs 1000 -bootclasspath "$jar" \
+    -XDcompilePolicy=attr -XDshould-stop.ifNoError=FLOW \
     -cp "$here/build/tmp/classes" -d "$out" "${sources[@]}" 2>"$out/found.txt" || true
+# A compiler that fell over has found nothing, and that is not the same as nothing to find.
+if grep -q -e 'An exception has occurred' -e 'CompletionFailure' "$out/found.txt"; then
+    sed -n 1,8p "$out/found.txt" >&2
+    echo "lint-old.sh: the compiler did not finish; nothing is known" >&2
+    exit 2
+fi
 # (A file that is closed at the end of a `try` is not an error: before Android 4.4 the
 # classes did not say that they can be closed so, and the builder writes the closing out.)
 found=$(grep 'error:' "$out/found.txt" | grep -v 'try-with-resources not applicable' || true)

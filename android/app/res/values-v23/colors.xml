@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- From Android 6.0 the signs at the top can be dark: the bar there is paper. -->
+    <color name="bar_top">#FFFBFAF7</color>
+</resources>

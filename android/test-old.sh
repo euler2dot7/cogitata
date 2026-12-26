@@ -58,7 +58,13 @@ label() { screen | grep '|Go to page|' | cut -d'|' -f1; }
 # cannot type, in a process of its own.
 faults() {
     adb logcat -d | tr -d '\r' |
-        grep -E 'FATAL EXCEPTION: |VerifyError|NoSuchMethodError|NoClassDefFoundError|UnsatisfiedLinkError' || true
+        grep -E 'FATAL EXCEPTION: |VerifyError|rejected class|NoSuchMethodError|NoClassDefFoundError|UnsatisfiedLinkError' || true
+}
+# The log is emptied to time things; what it held of faults is kept for the end.
+seen=
+clear_log() {
+    seen="$seen$(faults)"
+    adb logcat -c
 }
 alive() { [ -z "$(faults)" ] && adb shell ps | grep -q "$app"; }
 top() { adb shell dumpsys activity | tr -d '\r' | grep -m1 mFocusedActivity | grep -o "$app/[.A-Za-z]*" || true; }
@@ -96,7 +102,7 @@ for file in "$books"/* "$shots/short.fb2"; do
     case ${name,,} in *.epub | *.fb2 | *.fb2.zip | *.pdf | *.djvu) ;; *) continue ;; esac
     adb push "$file" "/sdcard/Books/$name" >/dev/null 2>&1
 done
-adb logcat -c
+clear_log
 check "T38 the app is installed on Android $release" test -n "$(adb shell pm path $app | tr -d '\r')"
 
 echo "== T38: the list of books, and the chooser of our own"
@@ -125,7 +131,7 @@ sleep 1
 echo "== T38: every format"
 for kind in epub fb2 pdf djvu; do
     book=$(adb shell ls /sdcard/Books | tr -d '\r' | grep -v short.fb2 | grep -m1 -i "\.$kind" || true)
-    adb logcat -c
+    clear_log
     open "$book" 4
     ms=$(adb logcat -d -s cogitata | grep -o 'first page [0-9]* ms' | head -1 || true)
     centre
@@ -160,7 +166,7 @@ check "T38 the theme chosen is the page's paper ($paper)" test "${paper:0:6}" !=
 centre
 before=$(label)
 centre
-adb logcat -c
+clear_log
 # (This system's tool draws a stroke at once, without a time: it is a throw.)
 for _ in 1 2 3; do adb shell input swipe $((width / 2)) $((height * 3 / 4)) $((width / 2)) $((height / 4)); sleep 1.2; done
 sleep 1.5
@@ -170,12 +176,26 @@ after=$(label)
 check "T38 scrolled, the text moves under the finger ($before, then $after; $pictures pictures painted for three strokes)" test "${after%% *}" -gt "${before%% *}" -a "$pictures" -le 30
 tap '|Bookmark this page|' 1.2 || true
 check "T38 a bookmark is set" on_screen '|Remove the bookmark|'
+# Words that are nowhere: the reader is told so. Then a word that is on every page: nothing
+# is told. (The notice shows for a moment only: it is looked for at once, a few times.)
+missed() {
+    local turn
+    for turn in 1 2 3 4; do
+        adb shell input keyevent 66
+        sleep 0.3
+        if screen | grep -q -i 'not found'; then return 0; fi
+    done
+    return 1
+}
 tap '|Search|' 1.5 || true
+adb shell input text zzqx
+check "T38 words that are nowhere in the book: the reader is told" missed
+sleep 3
+for _ in 1 2 3 4; do adb shell input keyevent 67; done
 adb shell input text whale
-adb shell input keyevent 66
-sleep 2
 shot search
-check "T38 words looked for are found: nothing says they were not" test -z "$(screen | grep -i 'not found' || true)"
+found() { ! missed; }
+check "T38 words that are there are found: nothing says they were not" found
 check "T38 the app is alive" alive
 adb shell input keyevent 4
 sleep 0.8
@@ -186,10 +206,12 @@ echo "== T38: away and back; what it costs"
 open short.fb2 3
 adb shell input keyevent 3
 sleep 2
-adb shell am start -n $app/.ReaderActivity >/dev/null 2>&1 || true
-adb shell am start -W -a android.intent.action.VIEW -d "file:///sdcard/Books/short.fb2" -n $app/.ReaderActivity >/dev/null 2>&1
+was=$(adb shell ps | tr -d '\r' | awk -v app="$app" '$NF == app { print $2 }')
+# (As the reader comes back: by the app's sign, which brings what was open to the front.)
+adb shell monkey -p $app -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
 sleep 2.5
-check "T38 behind the home screen and back, the book is open ($(top))" test "$(top)" = "$app/.ReaderActivity"
+now=$(adb shell ps | tr -d '\r' | awk -v app="$app" '$NF == app { print $2 }')
+check "T38 behind the home screen and back, the book is open and the app is the same one ($(top), process $was then $now)" test "$(top)" = "$app/.ReaderActivity" -a -n "$was" -a "$was" = "$now"
 text_mb=$(adb shell dumpsys meminfo $app | tr -d '\r' | awk '$1 == "TOTAL" { printf "%.0f", $2 / 1024; exit }')
 pdf=$(adb shell ls /sdcard/Books | tr -d '\r' | grep -m1 -i '\.pdf' || true)
 open "$pdf" 4
@@ -197,7 +219,8 @@ for _ in 1 2 3 4 5; do next; done
 sleep 3
 pdf_mb=$(adb shell dumpsys meminfo $app | tr -d '\r' | awk '$1 == "TOTAL" { printf "%.0f", $2 / 1024; exit }')
 check "T38 memory with a book of text $text_mb MB, with a PDF $pdf_mb MB (not more than 100)" test "${text_mb:-999}" -le 100 -a "${pdf_mb:-999}" -le 100
-check "T38 no fault in the log" test -z "$(faults)"
+seen="$seen$(faults)"
+check "T38 no fault in the log, from the first screen on ($(echo "$seen" | head -1 | cut -c1-150))" test -z "$seen"
 
 echo "== $passed passed, $failed failed; pictures in $shots (old-*.png)"
 [ "$failed" = 0 ]

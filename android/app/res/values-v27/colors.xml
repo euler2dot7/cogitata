@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- From Android 8.1 the signs at the foot can be dark too: both bars are paper. -->
+    <color name="bar_top">#FFFBFAF7</color>
+    <color name="bar_foot">#FFFBFAF7</color>
+</resources>

@@ -115,7 +115,7 @@ public final class LibraryActivity extends Activity {
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent, view, position, id) -> read(books.get(position)));
         list.setOnItemLongClickListener((parent, view, position, id) -> {
-            PopupMenu menu = new PopupMenu(this, view);
+            PopupMenu menu = Newer.menu(this, view);
             menu.getMenu().add(T.of(T.REMOVE_FROM_LIST));
             menu.setOnMenuItemClickListener(item -> {
                 shelf.remove(books.get(position));

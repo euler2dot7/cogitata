@@ -14,7 +14,8 @@ test plan, and what was measured.
 - **Library:** the reader's books, the one read last first (or by name), each with its cover or
   a picture of its first page, how far it is read and when. "Open a book" uses the system's
   file chooser; "Add a folder" lists every book in a folder and in the folders inside it. The
-  app asks for no permission. Other apps can hand a book over ("open with"). With many books,
+  app asks for no permission (but on Android before 6.0, where it reads the storage itself:
+  see "Old systems"). Other apps can hand a book over ("open with"). With many books,
   a line finds one by a word. The app starts with the book that was being read.
 - **Reading:** a tap at the right or a stroke to the left turns the page; so do the volume keys.
   A tap in the middle shows the bars. The book opens where it was left. Under the page: the
@@ -54,6 +55,16 @@ test plan, and what was measured.
 Not yet: highlights, selection and links on PDF and DjVu pages; a list of all places a search
 found; remembering a password. A book in a folder that Android does not let be read in its
 place is copied to the app's cache while it is read (one book at a time).
+
+Known limits there, found by review and not yet dealt with:
+
+- Android 6.0 to 7.1: a book handed over by a file manager as a plain path (`file://`) cannot
+  be read, since the app holds no permission for the storage there; "Open a book" works.
+- Android 4.4: the system's bar at the foot is never hidden (the app is not told its height
+  before 5.0).
+- Android 4.3 and 4.4: the app's own chooser lists a folder on the screen's thread, and is
+  closed when the device is turned; only one file of a reader's own font is kept.
+- None of this was run on Android 4.4 to 7: only 4.3 and 13/14 were.
 
 ## Build
 

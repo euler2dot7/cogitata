@@ -6,7 +6,8 @@
 #   android/build.sh clean    removes android/build/tmp and android/build/out
 #
 # Environment (relative paths are taken from the repository root):
-#   ANDROID_HOME   the SDK (~/Android/Sdk)       ABIS          "arm64-v8a x86_64"
+#   ANDROID_HOME   the SDK (~/Android/Sdk)       ABIS          "arm64-v8a x86_64 armeabi-v7a x86"
+#   NDK_OLD        NDK r23, for the two 32-bit types (Android before 5.0); without it they are left out
 #   NDK            $ANDROID_HOME/ndk/28.2.13676358
 #   BUILD_TOOLS    $ANDROID_HOME/build-tools/36.0.0
 #   APP_DIR        android/app                   CORE_DIR      android/core
@@ -97,6 +98,9 @@ if [ ! -d "$NDK_OLD" ]; then
         esac
     done
     ABIS=${kept# }
+    [ -n "$ABIS" ] || die "nothing to build: every processor type asked for needs NDK r23 (set NDK_OLD)"
+    # (What an earlier build made for them is not left beside what is made now.)
+    rm -f ./android/build/out/cogitata-armeabi-v7a.apk ./android/build/out/cogitata-x86.apk
 fi
 
 mkdir -p "$tmp" "$out"

@@ -100,5 +100,20 @@ final class OldTests {
                     + PathList.wanted("x.zip", PathList.BOOK) + " " + PathList.wanted("A.OTF", PathList.FONT) + " "
                     + PathList.wanted("b.ttc", PathList.FONT) + " " + PathList.wanted("b.ttf", PathList.BOOK));
         });
+        check("D36 a link in a folder is not the folder's own, and is not followed", () -> {
+            same(true, PathList.own("/storage/sdcard0/Books", "a.epub", "/storage/sdcard0/Books/a.epub"));
+            same(true, PathList.own("/", "storage", "/storage"));
+            // A link to the folder above, to the same card by another name, to the system's own.
+            same(false, PathList.own("/storage/sdcard0/Books", "up", "/storage/sdcard0"));
+            same(false, PathList.own("/storage/emulated", "legacy", "/storage/sdcard0"));
+            same(false, PathList.own("/sdcard", "x", "/proc/1/root"));
+        });
+        check("D36 the chooser goes up to where cards are, and not to the top of all files", () -> {
+            same(true, PathList.reachable("/storage"));
+            same(true, PathList.reachable("/mnt/sdcard"));
+            same(false, PathList.reachable("/"));
+            same(false, PathList.reachable(""));
+            same(false, PathList.reachable(null));
+        });
     }
 }

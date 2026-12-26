@@ -34,6 +34,24 @@ final class PathList {
         }
     }
 
+    /**
+     * Whether what a folder lists under a name is that folder's own, and not a way to
+     * somewhere else (a link): `real` is where it truly is, `folder` where the folder truly
+     * is. Links are not followed: they lead round in circles, and to the same books twice.
+     */
+    static boolean own(String folder, String name, String real) {
+        String under = folder.endsWith("/") ? folder + name : folder + "/" + name;
+        return under.equals(real);
+    }
+
+    /**
+     * Whether the chooser may go up to a folder: not to the top of all files, where the
+     * system's own things are and no books. (The cards of a device lie one below it.)
+     */
+    static boolean reachable(String folder) {
+        return folder != null && !folder.isEmpty() && !folder.equals("/");
+    }
+
     /** Whether a file of this name can be chosen as that. */
     static boolean wanted(String name, int what) {
         String lower = name.toLowerCase(Locale.ROOT);

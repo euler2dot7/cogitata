@@ -17,7 +17,12 @@ final class FileFolders implements Folders {
         if (found == null) {
             throw new IOException(from.getPath());
         }
+        String real = from.getCanonicalPath();
         for (File one : found) {
+            // (A link is passed over: see `PathList.own`.)
+            if (!PathList.own(real, one.getName(), one.getCanonicalPath())) {
+                continue;
+            }
             if (!each.is(one.getPath(), one.getName(), one.isDirectory(), Uri.fromFile(one).toString())) {
                 return;
             }

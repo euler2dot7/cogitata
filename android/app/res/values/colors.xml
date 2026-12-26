@@ -6,4 +6,9 @@
     <color name="paper">#FFFBFAF7</color>
     <color name="ink">#FF1E1E1E</color>
     <color name="accent">#FF1A5FB4</color>
+    <!-- The system's bars over the list of books. Its signs can be made dark at the top
+         from Android 6.0 and at the foot from 8.1 (values-v23, values-v27): there the bars
+         are paper. Before that the signs are white, and the bars are dark for them. -->
+    <color name="bar_top">#FF5A5650</color>
+    <color name="bar_foot">#FF5A5650</color>
 </resources>

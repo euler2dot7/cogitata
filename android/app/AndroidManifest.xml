@@ -11,7 +11,7 @@
          of a folder, and (before 4.4) writes the notes it exports into it. -->
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="20" />
+        android:maxSdkVersion="22" />
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="18" />

@@ -37,6 +37,8 @@ final class Bars {
     private View top, bottom;
     private TextView title, section, label;
     private ImageView bookmark;
+    /** Which of the two signs the bookmark's button shows; nothing before the first is set. */
+    private Boolean marked;
     private SeekBar slider;
     private boolean dragging;
 
@@ -111,6 +113,8 @@ final class Bars {
         through.addView(label);
         foot.addView(through);
         LinearLayout actions = new LinearLayout(c);
+        // (A button made anew shows nothing yet, whatever the one before it showed.)
+        marked = null;
         bookmark = Ui.icon(c, R.drawable.ic_bookmark, p.ink, "",
                 v -> stage.desk().act(Core.BOOKMARK, 0, 0, 0, null));
         View[] buttons = {
@@ -159,8 +163,14 @@ final class Bars {
         section.setText(state.section);
         section.setVisibility(state.section.isEmpty() ? View.GONE : View.VISIBLE);
         label.setText(state.label);
-        bookmark.setImageDrawable(Icon.of(bookmark.getContext(), state.bookmarked ? R.drawable.ic_bookmark_on : R.drawable.ic_bookmark));
-        bookmark.setContentDescription(T.of(state.bookmarked ? T.REMOVE_BOOKMARK : T.BOOKMARK_THIS_PAGE));
+        if (marked == null || marked != state.bookmarked) {
+            // (Only when it is another one: this is told at every page, and a drawing is read
+            // and made anew each time it is asked for.)
+            marked = state.bookmarked;
+            bookmark.setImageDrawable(
+                    Icon.of(bookmark.getContext(), marked ? R.drawable.ic_bookmark_on : R.drawable.ic_bookmark));
+            bookmark.setContentDescription(T.of(marked ? T.REMOVE_BOOKMARK : T.BOOKMARK_THIS_PAGE));
+        }
         if (!dragging) {
             slider.setProgress(Math.round(state.share * slider.getMax()));
         }

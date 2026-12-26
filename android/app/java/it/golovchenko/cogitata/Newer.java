@@ -7,9 +7,11 @@ import android.content.res.Configuration;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
+import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.PopupMenu;
 import java.util.Locale;
 
 /**
@@ -111,7 +113,14 @@ final class Newer {
         if (SYSTEM >= 21) {
             return locale.toLanguageTag();
         }
-        return locale.getCountry().isEmpty() ? locale.getLanguage() : locale.getLanguage() + "-" + locale.getCountry();
+        // (Java called Indonesian by a name of its own until it could say tags.)
+        String language = "in".equals(locale.getLanguage()) ? "id" : locale.getLanguage();
+        return locale.getCountry().isEmpty() ? language : language + "-" + locale.getCountry();
+    }
+
+    /** A menu that opens at a view: at its end, where the system can put it there (from Android 4.4). */
+    static PopupMenu menu(Context context, View at) {
+        return SYSTEM >= 19 ? new PopupMenu(context, at, Gravity.END) : new PopupMenu(context, at);
     }
 
     /** Let the page reach under a camera's cut-out at the short edges (from Android 9). */
@@ -125,15 +134,17 @@ final class Newer {
     /**
      * Show or hide the system's own bars, by the flags that systems before Android 11 know.
      * The page lies under the bars either way, so it never jumps. Before 4.4 a hidden bar at
-     * the foot comes back at the first touch and takes it: there it is only dimmed.
+     * the foot comes back at the first touch and takes it: there it is only dimmed. Before
+     * 5.0 the app is not told how high that bar is, so the page does not reach under it and
+     * it is never hidden: or the app's own buttons would lie under the system's.
      */
     @SuppressWarnings("deprecation")
     static void bars(Window window, boolean shown, boolean dark) {
         int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
-        if (SYSTEM >= 19) {
+        if (SYSTEM >= 21) {
             flags |= View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
         }
-        if (!shown && SYSTEM >= 19) {
+        if (!shown && SYSTEM >= 21) {
             flags |= View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                     | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
         } else if (!shown) {
@@ -143,5 +154,18 @@ final class Newer {
                     | (SYSTEM >= 26 ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
         }
         window.getDecorView().setSystemUiVisibility(flags);
+        // The system's signs are white where it cannot be told to make them dark: at the
+        // top before Android 6.0, at the foot before 8.0. Over a light page its bars are
+        // given a shade of their own there, or the signs could not be seen.
+        boolean light = shown && !dark;
+        if (SYSTEM >= 21 && SYSTEM < 23) {
+            window.setStatusBarColor(light ? SHADE : 0);
+        }
+        if (SYSTEM >= 21 && SYSTEM < 26) {
+            window.setNavigationBarColor(light ? SHADE : 0);
+        }
     }
+
+    /** What lies under the system's white signs on a light page, where they cannot be made dark. */
+    private static final int SHADE = 0x66000000;
 }

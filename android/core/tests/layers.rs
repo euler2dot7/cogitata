@@ -50,7 +50,7 @@ const BUILT_FROM: [&str; 12] = [
 
 /// The classes of the shell that only one class may make: everything
 /// else has them handed over, as what they are for ([`Parts`]).
-const MADE_BY_PARTS: [&str; 4] = ["Shelf", "PrefStore", "TreeFolders", "Desk"];
+const MADE_BY_PARTS: [&str; 5] = ["Shelf", "PrefStore", "TreeFolders", "FileFolders", "Desk"];
 /// What is asked of the core for an open book: `Desk` alone asks, on its
 /// one worker.
 const FOR_A_BOOK: [&str; 12] =
