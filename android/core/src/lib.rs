@@ -13,6 +13,7 @@ pub mod book;
 #[cfg(target_os = "android")]
 mod bridge;
 mod cover;
+mod drawer;
 mod fonts;
 mod pages;
 mod reading;

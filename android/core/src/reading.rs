@@ -12,6 +12,7 @@ use std::cell::Cell;
 use std::io;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::thread::ThreadId;
 
 use cogitata_annotations::{AnnotationId, Annotations, FileStore, HighlightColor, MemoryStore};
@@ -23,6 +24,7 @@ use cogitata_model::{BookError, BookSource, LinkId, Locator, PageSource, TocEntr
 use cogitata_render::{Canvas, PixelOrder};
 
 use crate::book;
+use crate::drawer::{Drawer, Opener};
 use crate::fonts::{dress, DeviceFonts};
 use crate::pages::Pages;
 use crate::view::View;
@@ -118,6 +120,14 @@ pub struct Reading {
     /// The pages of the book in the view, where they are pictures;
     /// `None` for a book of text, which the session lays out.
     pub(crate) fixed: Option<Pages>,
+    /// Who draws those pages beside the reading, once one was wanted,
+    /// and how the book is opened for it. Without the second, pages are
+    /// drawn here, between what the reader asks for.
+    drawer: Option<Drawer>,
+    again: Option<Opener>,
+    /// The reader last moved the pages under the finger: painting them
+    /// waits for no page.
+    moving: bool,
     /// The pages of a book of text were all counted when last asked.
     counted: bool,
     /// The line along the foot of the view: how far the reader is, and
@@ -160,7 +170,12 @@ impl Reading {
         // Marks that cannot be read are not a reason to refuse the book.
         let kept = notes.and_then(|file| Annotations::load(Box::new(FileStore::new(file, name))).ok());
         let stem = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
-        Ok(Self::of(book, name, &stem, kept, view, place))
+        let mut reading = Self::of(book, name, &stem, kept, view, place);
+        if reading.fixed.is_some() {
+            let (path, name, password) = (path.to_owned(), name.to_owned(), password.to_owned());
+            reading.draw_beside(Arc::new(move || book::open(&path, &name, &password, false).ok()));
+        }
+        Ok(reading)
     }
 
     /// A book that is open already, in a view.
@@ -191,6 +206,9 @@ impl Reading {
         Self {
             progress: ProgressLine::new(progress_marks(&session)),
             fixed: Pages::of(&session, &view),
+            drawer: None,
+            again: None,
+            moving: false,
             counted: session.pages_counted(),
             stem: stem.to_owned(),
             session,
@@ -207,6 +225,12 @@ impl Reading {
             owner: std::thread::current().id(),
             broken: false,
         }
+    }
+
+    /// Have the pages of a book of pictures drawn beside the reading, by
+    /// a thread that opens the book for itself with `open`.
+    pub(crate) fn draw_beside(&mut self, open: Opener) {
+        self.again = Some(open);
     }
 
     /// Whether the book may be used here and now: by the thread that
@@ -273,9 +297,10 @@ impl Reading {
         }
         let Some(mut canvas) = Canvas::new_as(pixels, width, height, order) else { return false };
         let theme = self.view.theme();
-        match &mut self.fixed {
-            Some(pages) => pages.paint(&mut canvas, &self.session, &theme),
-            None => self.session.paint(&mut canvas),
+        if self.fixed.is_some() {
+            self.paint_pages(&mut canvas);
+        } else {
+            self.session.paint(&mut canvas);
         }
         // Along the foot, above what the screen keeps there: how far the reader is.
         let (scale, above) = self.view.progress_line();
@@ -283,6 +308,66 @@ impl Reading {
         let read = progress_read(&self.session, last);
         self.progress.draw(&mut canvas.rows(0, above), &theme, scale, read);
         true
+    }
+
+    /// Paint pages that are pictures. While the reader moves them, none
+    /// is drawn for it: one that is not drawn yet is left as paper and
+    /// painted when it comes from beside the reading. Otherwise - a
+    /// page turned or gone to - all in view are there when it is shown.
+    fn paint_pages(&mut self, canvas: &mut Canvas<'_>) {
+        let theme = self.view.theme();
+        self.take_drawn();
+        let beside = self.moving && self.ask_ahead();
+        if let (false, Some(pages), Some(drawer)) = (beside, &mut self.fixed, &mut self.drawer) {
+            // A page in view is being drawn beside the reading: waited for, not drawn twice.
+            if drawer.busy().is_some_and(|busy| pages.shows(busy)) {
+                if let Some(page) = drawer.wait() {
+                    pages.keep(page);
+                }
+            }
+        }
+        if let Some(pages) = &mut self.fixed {
+            pages.paint(canvas, &self.session, &theme, !beside);
+        }
+        self.ask_ahead();
+    }
+
+    /// Take the pages that were drawn beside the reading. `true` if one
+    /// of them is in view.
+    fn take_drawn(&mut self) -> bool {
+        let (Some(pages), Some(drawer)) = (&mut self.fixed, &mut self.drawer) else { return false };
+        let mut shown = false;
+        while let Some(page) = drawer.take() {
+            shown |= pages.keep(page);
+        }
+        shown
+    }
+
+    /// Have the page that is wanted next drawn beside the reading, if
+    /// nothing is being drawn there. `false`: pages are not drawn there,
+    /// so here.
+    fn ask_ahead(&mut self) -> bool {
+        let Some(pages) = &self.fixed else { return false };
+        if self.drawer.as_ref().is_some_and(Drawer::is_gone) {
+            // It could not open the book, or a page was its undoing: no second try.
+            (self.drawer, self.again) = (None, None);
+        }
+        let Some(open) = &self.again else { return false };
+        let theme = self.view.theme();
+        if self.drawer.as_ref().is_some_and(|drawer| drawer.busy().is_some()) {
+            return true;
+        }
+        let Some(wanted) = pages.wanted(&theme) else { return true };
+        if self.drawer.is_none() {
+            self.drawer = Drawer::start(Arc::clone(open));
+        }
+        match &mut self.drawer {
+            Some(drawer) => drawer.ask(wanted),
+            None => {
+                self.again = None;
+                false
+            }
+        }
     }
 
     /// Paint the note that is shown ([`Outcome::Note`]) on paper of its
@@ -306,6 +391,9 @@ impl Reading {
 
     /// Do what the app asks for by a number of `wire::ask`.
     pub fn act(&mut self, what: i32, x: f32, y: f32, id: i64) -> Outcome {
+        if what != ask::QUIET {
+            self.moving = what == ask::MOVE;
+        }
         let came = self.do_it(what, x, y, id);
         // Wherever that took the session, pages that are pictures follow.
         if let Some(pages) = &mut self.fixed {
@@ -382,6 +470,8 @@ impl Reading {
                 if let Some(pages) = &mut self.fixed {
                     pages.rest();
                 }
+                // The thread that draws goes with them, and what it has of the book.
+                self.drawer = None;
                 self.session.rest();
                 Outcome::Nothing
             }
@@ -394,6 +484,24 @@ impl Reading {
     /// that are pictures have their margins settled, then the page drawn
     /// that will be wanted next.
     fn quiet(&mut self) -> Outcome {
+        if self.fixed.is_some() {
+            // A page came from beside the reading, and is in view: worth showing.
+            if self.take_drawn() {
+                return Outcome::Changed;
+            }
+            // Nothing comes from there any more: what it was asked for is drawn here, and
+            // shown.
+            if self.drawer.as_ref().is_some_and(Drawer::is_gone) {
+                (self.drawer, self.again) = (None, None);
+                return Outcome::Changed;
+            }
+            // The next one is asked for there, once the trimming is settled; while it is
+            // drawn there is nothing to do here but ask again.
+            if !self.fixed.as_ref().is_some_and(Pages::measuring) && self.ask_ahead() {
+                let busy = self.drawer.as_ref().is_some_and(|drawer| drawer.busy().is_some());
+                return if busy { Outcome::More } else { Outcome::Nothing };
+            }
+        }
         if let (Some(pages), Some(source)) = (&mut self.fixed, self.session.book().pages()) {
             return match pages.work_ahead(source, &self.view.theme()) {
                 Ahead::Nothing => Outcome::Nothing,

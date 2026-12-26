@@ -1,6 +1,9 @@
 //! Tests of one open book, as the app uses it: by numbers and records.
 
 use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use cogitata_model::{
     BookError, BookSource, Chapter, Locator, Metadata, PageRun, PageSource, Position, Target, TocEntry,
@@ -769,4 +772,140 @@ fn a_page_is_painted_in_the_order_android_keeps_pixels_in() {
     assert!(reading.paint_note(&mut window, size[0], size[1]));
     assert!(reading.paint_note_as(&mut android, size[0], size[1], PixelOrder::Rgba));
     assert!(android == put(&window));
+}
+
+/// A book of sheets whose pages are drawn only when the test lets them:
+/// one page for every word sent.
+struct Gated {
+    sheets: Sheets,
+    gate: Arc<Mutex<Receiver<()>>>,
+}
+
+impl BookSource for Gated {
+    fn metadata(&self) -> &Metadata {
+        self.sheets.metadata()
+    }
+    fn toc(&self) -> &[TocEntry] {
+        self.sheets.toc()
+    }
+    fn chapter_count(&self) -> usize {
+        self.sheets.chapter_count()
+    }
+    fn chapter(&self, index: usize) -> cogitata_model::Result<Chapter> {
+        self.sheets.chapter(index)
+    }
+    fn chapter_weight(&self, index: usize) -> u64 {
+        self.sheets.chapter_weight(index)
+    }
+    fn resource(&self, path: &str) -> cogitata_model::Result<Vec<u8>> {
+        self.sheets.resource(path)
+    }
+    fn pages(&self) -> Option<&dyn PageSource> {
+        Some(self)
+    }
+}
+
+impl PageSource for Gated {
+    fn page_count(&self) -> usize {
+        self.sheets.page_count()
+    }
+    fn page_size(&self, page: usize) -> Option<(f32, f32)> {
+        self.sheets.page_size(page)
+    }
+    fn draw_page(&self, page: usize, width: u32, height: u32) -> Option<Vec<u8>> {
+        self.gate.lock().ok()?.recv().ok()?;
+        self.sheets.draw_page(page, width, height)
+    }
+    fn locator(&self, page: usize) -> Locator {
+        self.sheets.locator(page)
+    }
+    fn page_at(&self, locator: &Locator) -> usize {
+        self.sheets.page_at(locator)
+    }
+}
+
+/// Use quiet moments until one leads to `wanted`, and say what the last one led to.
+fn quiet_until(reading: &mut Reading, wanted: Outcome) -> Outcome {
+    let began = Instant::now();
+    loop {
+        let came = reading.act(ask::QUIET, 0.0, 0.0, 0);
+        if came == wanted || began.elapsed() > Duration::from_secs(10) {
+            return came;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// N7, D33: while the pages of a PDF or DjVu are moved under the finger,
+/// none is drawn on the thread that moves them. A page that is not drawn
+/// yet is paper, and is shown when it comes from the thread that draws.
+#[test]
+fn pages_are_drawn_beside_the_reading_while_they_are_moved() {
+    const VIEW: (u32, u32) = (360, 640);
+    let scrolled = "360 640 1 0 18 0 1 0 0 0 0 0 0 1 0 0 1";
+    let (let_draw, gate) = channel();
+    let gate = Arc::new(Mutex::new(gate));
+    let mut reading = sheets(scrolled);
+    reading.draw_beside(Arc::new(move || {
+        Some(Box::new(Gated { sheets: Sheets::new(12), gate: Arc::clone(&gate) }) as Box<dyn BookSource>)
+    }));
+    // A book that is opened is shown whole at once: its first pages are drawn here.
+    assert!(dark(&mut reading, VIEW, 180, 240));
+    // The page after them is asked for beside the reading, and nothing is done here.
+    assert_eq!(reading.act(ask::QUIET, 0.0, 0.0, 0), Outcome::More);
+
+    // The finger moves the strip three and a half pages on: the lower half of one page and
+    // the upper half of the next are in view. Neither is drawn, and none is drawn for the
+    // picture: it comes at once, with paper where they are.
+    let step: f32 = told(&mut reading, field::STEP).parse().unwrap();
+    assert_eq!(reading.act(ask::MOVE, 0.0, -(3.0 * step + 240.0), 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::LABEL), "4\u{2013}5 / 12");
+    assert!(!dark(&mut reading, VIEW, 180, 100) && !dark(&mut reading, VIEW, 180, 450));
+    // The page that was being drawn comes, and is not in view; then the page the reader
+    // is going towards, which is: worth showing.
+    let_draw.send(()).unwrap();
+    let_draw.send(()).unwrap();
+    assert_eq!(quiet_until(&mut reading, Outcome::Changed), Outcome::Changed);
+    assert!(!dark(&mut reading, VIEW, 180, 100) && dark(&mut reading, VIEW, 180, 450));
+    // Then the other one, and the view is whole.
+    let_draw.send(()).unwrap();
+    assert_eq!(quiet_until(&mut reading, Outcome::Changed), Outcome::Changed);
+    assert!(dark(&mut reading, VIEW, 180, 100) && dark(&mut reading, VIEW, 180, 450));
+    // The page after them is drawn ahead, and then there is nothing to do.
+    let_draw.send(()).unwrap();
+    assert_eq!(quiet_until(&mut reading, Outcome::Nothing), Outcome::Nothing);
+    assert_eq!(reading.act(ask::MOVE, 0.0, -step, 0), Outcome::Changed);
+    assert!(dark(&mut reading, VIEW, 180, 100) && dark(&mut reading, VIEW, 180, 450), "it was there");
+
+    // A place gone to is shown whole at once, whatever is being drawn beside the reading.
+    assert_eq!(reading.act(ask::PAGE, 0.0, 0.0, 9), Outcome::Changed);
+    assert!(dark(&mut reading, VIEW, 180, 240));
+    // And where a page gone to is the one being drawn there - the seventh, asked for when
+    // the strip was last moved - it is waited for, not drawn a second time.
+    assert_eq!(reading.act(ask::PAGE, 0.0, 0.0, 7), Outcome::Changed);
+    let later = let_draw.clone();
+    let lets = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(80));
+        later.send(()).unwrap();
+    });
+    let began = Instant::now();
+    assert!(dark(&mut reading, VIEW, 180, 240));
+    assert!(began.elapsed() >= Duration::from_millis(60), "the page was waited for");
+    lets.join().unwrap();
+
+    // Put aside, the book lets the thread go; taken up, its pages are shown again.
+    assert_eq!(reading.act(ask::REST, 0.0, 0.0, 0), Outcome::Nothing);
+    assert!(dark(&mut reading, VIEW, 180, 240));
+
+    // A book that cannot be opened a second time: its pages are drawn here, as they come.
+    let mut alone = sheets(scrolled);
+    alone.draw_beside(Arc::new(|| None));
+    assert!(dark(&mut alone, VIEW, 180, 240));
+    assert_eq!(alone.act(ask::MOVE, 0.0, -(3.0 * step + 240.0), 0), Outcome::Changed);
+    if !dark(&mut alone, VIEW, 180, 450) {
+        // (The thread had not ended yet when it was asked: a quiet moment finds it gone.)
+        assert_eq!(quiet_until(&mut alone, Outcome::Changed), Outcome::Changed);
+    }
+    assert!(dark(&mut alone, VIEW, 180, 100) && dark(&mut alone, VIEW, 180, 450));
+    assert_eq!(quiet_until(&mut alone, Outcome::Nothing), Outcome::Nothing);
 }

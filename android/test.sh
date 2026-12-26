@@ -403,6 +403,37 @@ check "T28 thrown, the pages go on ($drawn, then $thrown)" test "${thrown%%[!0-9
 check "T28 and thrown back, they come back ($back; $frames pictures, the slowest ${slowest:-?} us)" test "${back%%[!0-9]*}" -lt "${thrown%%[!0-9]*}" -a "$frames" -ge 20
 check "T28 the app is alive" alive
 
+echo "== T32: no page is drawn on the thread that moves the pages"
+# A finger drawn slowly over more than a page, twice: every page that comes into view was
+# drawn by another thread, so no picture waits for one. (The time between two pictures is
+# that of a frame of the screen; a page takes two or three. Only the pictures of the stroke
+# itself are looked at, not what is painted once the finger is lifted.)
+pictures=0
+longest=0
+late=0
+for _ in 1 2; do
+    adb logcat -c
+    adb shell input swipe $((width / 2)) $((height * 4 / 5)) $((width / 2)) $((height / 5)) 2500
+    sleep 1
+    read -r n most over <<<"$(adb logcat -d -v epoch -s cogitata | awk '/page painted in/ {
+            now = $1 * 1000
+            if (!seen) first = now
+            if (seen && now - first < 2300) { n++; if (now - last > most) most = now - last; if (now - last > 50) over++ }
+            last = now; seen = 1
+        } END { printf "%d %.0f %d", n, most, over }')"
+    pictures=$((pictures + n))
+    late=$((late + over))
+    [ "$most" -gt "$longest" ] && longest=$most
+done
+halts="$pictures pictures, the longest wait between two $longest ms, $late over 50 ms"
+drawers=$(adb shell "ps -T -p \$(pidof $app)" | grep -c 'cogitata-pages' || true)
+centre
+back=$(label)
+centre
+check "T32 the pages are drawn by a thread of their own ($drawers found)" test "$drawers" = 1
+check "T32 drawn slowly over two pages: $halts" test "${halts##*, }" = "0 over 50 ms" -a "${halts%% *}" -ge 100
+check "T32 the app is alive" alive
+
 echo "== T29: a book put aside gives back what was kept to be quick"
 sleep 2
 held=$(adb shell dumpsys meminfo $app | awk '/TOTAL PSS/{printf "%.0f", $3/1024}')

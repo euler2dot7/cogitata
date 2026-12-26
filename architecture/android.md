@@ -11,7 +11,9 @@ well designed and useful for reading books, built and tested on emulators of a p
 tablet. Earlier: no proprietary libraries; the app is FOSS. Later: everything that a good book
 reader needs, and the eight improvements R18–R25, chosen from a list of what a reader needs day
 by day. Then: a book scrolled as one strip, not only turned page by page (R26), and, with a
-tablet of their own connected: the pages of a PDF scrolled one after another too (R28).
+tablet of their own connected: the pages of a PDF scrolled one after another too (R28). And,
+having tried that on the tablet: the scrolling of a PDF stopped for a moment between two pages
+and was not smooth (N8).
 
 ### Functional requirements
 
@@ -62,6 +64,7 @@ The customer gave no numbers. These are **assumptions**, to be confirmed or chan
 | N5 | Free software | No proprietary library; nothing from Google Play Services |
 | N6 | Never fails on bad input | A file that is not a book gives a message, not a crash |
 | N7 | Runs on | Android 8.0 (API 26) and later |
+| N8 | Smooth scrolling | While pages are moved under the finger, the wait between two pictures is never longer than three frames of the screen (33 ms at 90 pictures a second) |
 
 ### Glossary
 
@@ -151,6 +154,8 @@ is back (D30).
 | UC6 | No other app takes words (no dictionary is installed) | The button for other apps is not shown | not tested |
 | UC2 | While scrolling, a chapter of the book cannot be read | A notice stands in its place in the strip; the chapters around it are read | engine tests |
 | UC2 | While scrolling, the book is shorter than the screen | Nothing moves | core tests |
+| UC2 | The pages of a PDF are moved faster than they can be drawn | The strip goes on moving; a page that is not drawn yet is paper, and is shown as soon as it is drawn | engine test; core test T33 |
+| UC2 | The book cannot be opened a second time for the thread that draws pages, or that thread meets a fault | Pages are drawn between what the reader asks for, as they were before D33; the reader sees a halt at a page, and no fault | core test T33 |
 | UC2 | A book is opened from another app while one is open | The reading screen takes the new book; no book stays open behind another | `test.sh` T30 |
 | UC2 | Another app is in front for a while | What was kept to be quick is let go; the page is painted again when the reader is back, where it was | engine and core tests; `test.sh` T29 |
 | any | The core meets a fault while a book is used | The book is closed, the reader is told, the app lives | not tested |
@@ -187,7 +192,8 @@ flowchart TB
 
 - The **shell** knows touch and screens. It knows nothing of formats or layout.
 - The **book desk** owns the open book. It does all work on the book on one worker, in order,
-  away from the screen's own thread.
+  away from the screen's own thread. One kind of work is not done there: the pages of a PDF or
+  DjVu are drawn by a thread of the core's own, which has the book open a second time (D33).
 - The **bridge** is the only door to the core. Commands go in; a picture of the page and plain
   facts (page 12 of 340, the contents) come out.
 - The **core** is the desktop's, without change: dependencies still point inwards.
@@ -232,6 +238,7 @@ These are done first.
 | D29 | The page drawn in quiet moments is the one the reader is going towards - after those in view, or before them when they go back - and the one left behind is kept too (`Limits::keep_behind`) | On the tablet a page takes 40–90 ms to draw, several frames of the screen: thrown back, the strip stopped for that long at every page. A reader who scrolls moves a little each way all the time | Only the page after is kept and drawn ahead (D25 as it was): one page less in memory, about 10 MB, and a halt at every page on the way back |
 | D30 | A canvas keeps its pixels in the order its owner asks for (`render::PixelOrder`); the core paints straight in the order of an Android bitmap, and the drawn pages are kept in it | Painted as for a window and then put in order, every pixel was gone through twice: on the tablet (2.4 million pixels, 120 pictures a second) a picture took 9.5 ms, and 5.3 ms without the second pass. The frame there is 8.3 ms | A bitmap in the window's order: Android has none without alpha before the colours. Converting on the Java side: the same second pass |
 | D31 | There is one reading screen (`singleTask`): a book opened while another is open takes its place. When the app is no longer in front the core lets go of the drawn pages, the chapter laid out ahead and the decoded pictures (`ask::REST`), and the shell of its spare picture | Found on the tablet: a book opened from outside lay on top of the one open, each with its pages and pictures (170 MB with two). Behind another app the memory is wanted elsewhere, and what was let go is made again in the time of one page | Keep everything while the app lives: quicker by one page when the reader comes back, and the first app Android ends when memory is short |
+| D33 | The pages of a PDF or DjVu are drawn by a second thread, which has the book open a second time and does nothing else (`core/drawer.rs`). The engine says which page is wanted and takes it back drawn (`PageView::wanted`, `keep`); while the pages are moved, they are painted without waiting for one (`paint_drawn`), and a page turned or gone to is still shown whole at once | On the tablet a page takes about 100 ms to draw. Drawn in a quiet moment on the worker that paints, it held the strip still for that long, once for every page that came into view: 98–113 ms between two pictures, against 11 ms otherwise. The two threads share nothing of the book, so there is no lock, and the formats stay as they are. It costs 1–4 MB for the second opening | One open book for both threads, under a lock: the formats keep what they have read without locks, and every question of the reading (the text of a page, a link, the place) would wait for the page being drawn. Drawing a page a piece at a time between pictures: a scanned page is one picture, decoded in one go. The shell keeps the drawn pages and moves them itself: the page's place on the screen would be worked out twice, in Java and in the engine |
 | D32 | The worker that paints the book in view runs with the priority of what is shown (`THREAD_PRIORITY_DISPLAY`); the one that makes covers for the library with the usual one | On the tablet a painting at the usual priority took up to 25 ms now and then, while its median was 10 ms: the worker was kept waiting. The page under a finger is part of what is shown | The usual priority for both |
 
 The parts, and what each may reach (`core/tests/layers.rs` keeps it so):
@@ -336,6 +343,8 @@ Layout of the folder:
 | T28 | UC2, R28, D28, D29 | In a PDF choose "Scrolling"; draw the pages half a screen up; throw them on, and back | Two pages are in view, one under the other; they go on and come back; no painting waits for a page to be drawn |
 | T29 | D31 | With the PDF scrolled, go to the home screen; come back | The app holds less memory behind the home screen; back, the book is where it was |
 | T30 | D31 | With a book open, open another from outside the app | There is one reading screen, and the new book is in it |
+| T32 | N8, D33 | In a PDF with "Scrolling", draw the pages slowly over more than a page, twice | The app has a thread that draws pages; no wait between two pictures is longer than 50 ms (three frames of the emulator's screen) |
+| T33 | N8, D33 | In the core, with a book of sheets whose pages are drawn only when the test lets them: move the strip to pages that are not drawn; let them be drawn one by one; go to a page; go to the page that is being drawn; put the book aside; the same with a book that cannot be opened a second time | The picture comes at once, with paper for the pages; each page is shown when it is drawn, the one the reader goes towards first; a page gone to is whole at once, and one that is being drawn is waited for; without the second opening the pages are drawn by the reading itself |
 | T31 | D30 | In the core: paint a page of pictures, a page of text with marks, and a note, as for a window and in Android's order | The same picture, each pixel in its order, every one opaque |
 
 ## 5. Where each requirement is, and how it was tested
@@ -363,6 +372,7 @@ Layout of the folder:
 | R26 | `layout` (`Page::line_tops`, `height`, `gap_above`), `engine/session/scroll.rs` (`set_scrolling`, `scroll_by`, `scroll_step`), `core/reading.rs` (`act`: `ask::MOVE`), `core/telling.rs` (`state`: the step, "moves"), `shell/PageView.java` (`glide`, `moved` of its `Hand`), `shell/ReaderActivity.java` (`step`), `shell/LookSheet.java` | layout test (pages end to end are the chapter in one piece); engine tests (the picture moves as one piece through pages and chapters); core tests; Java `LookTests`, `StateTests`; `test.sh` T26; by hand: a word held, the screen turned |
 | R27 | `engine/progress.rs` (`ProgressLine`, `marks`, `read`), `core/reading.rs` (`paint`), `core/view.rs` (`progress_line`) | engine test; core tests; `test.sh` T27 |
 | R28, D28, D29 | `engine/pageview.rs` (`set_continuous`, `turns_pages`, `step_distance`, `draw_ahead`, `forget_old`, `paint_around`), `core/pages.rs` (`of`, `set_view`, `moves`, `step_distance`, `LIMITS`), `core/telling.rs` (`state`: the step), `shell/LookSheet.java` | engine tests (whole pages on a strip; the page drawn ahead is the one the reader goes towards; a painting leaves nothing of the picture before); core test (`fixed_pages_are_scrolled_one_after_another`); `test.sh` T28; by hand on a tablet (section 6) |
+| N8, D33 | `engine/pageview.rs` (`Wanted`, `Finished`, `wanted`, `keep`, `shows`, `paint_drawn`), `core/drawer.rs` (`Drawer`), `core/reading.rs` (`paint_pages`, `take_drawn`, `ask_ahead`, `quiet`, `draw_beside`), `core/pages.rs` (`paint`) | engine tests (a page drawn elsewhere is painted as one drawn here; a page that comes back late, twice or not at all does no harm); core test T33 (`pages_are_drawn_beside_the_reading_while_they_are_moved`); `test.sh` T32; measured on a tablet (section 6) |
 | D30 | `render/canvas.rs` (`PixelOrder`, `Canvas::new_as`), `engine/pageview.rs` (`order`), `core/reading.rs` (`paint_as`, `paint_note_as`), `core/bridge.rs` (`with_pixels`, `ANDROID`) | render test (a canvas in another order holds the same picture); engine test; core test (T31); the pictures of `test.sh` looked at |
 | D31, D32 | `shell/AndroidManifest.xml`, `shell/ReaderActivity.java` (`onNewIntent`, `onStop`, `onStart`), `shell/Desk.java` (`rest`, `show`, its thread), `core/reading.rs` (`act`: `ask::REST`), `engine/session/scroll.rs` (`rest`), `engine/pageview.rs` (`forget_drawn`) | engine tests (a book put aside is as it was; pages let go are drawn again); `test.sh` T29, T30; D32 measured on a tablet only |
 | N5 | no dependency but the SDK's own classes; `android/build.sh` | `core/tests/layers.rs`; the list of files in the APK |
@@ -373,15 +383,17 @@ Layout of the folder:
 
 ## 6. What was measured
 
-On the emulators (Android 14, x86_64, on the build machine), 26 December 2026, after D28–D32.
-`test.sh` passed its 61 checks on the phone and on the tablet.
+On the emulators (Android 14, x86_64, on the build machine), 26 December 2026, after D28–D33.
+`test.sh` passed its 64 checks on the phone and on the tablet (both run at once, so the times
+are a little longer than those of one alone).
 
 | Requirement | Assumed limit | Measured |
 |---|---|---|
-| N1 size | 5 MB | 1.83 MB (arm64-v8a), 1.94 MB (x86_64) |
+| N1 size | 5 MB | 1.86 MB (arm64-v8a), 1.97 MB (x86_64); 25 KB of it came with D33 (threads) |
 | N2 start | 1 s | From the screen to the first page: 80–90 ms (EPUB, PDF), 215–290 ms (a large FB2, DjVu); on the tablet 140–365 ms |
 | N3 page | 50 ms | Text 2–3 ms (phone), 4–6 ms (tablet). PDF and DjVu, turning to the page that was drawn ahead: 2–3 ms (phone), 4–6 ms (tablet). Before D30 all of these were 3–5 ms and 5–10 ms |
-| N4 memory | 100 MB | With an EPUB: 46 MB (phone), 53 MB (tablet). With a PDF scrolled, three or four drawn pages kept: 98 MB (phone), 146 MB (tablet); behind another app 48 MB and 51 MB (D31) |
+| N4 memory | 100 MB | With an EPUB: 46 MB (phone), 53 MB (tablet). With a PDF scrolled, three or four drawn pages kept: 99 MB (phone), 150 MB (tablet), of which 1–4 MB is the book opened a second time (D33); behind another app 48 MB and 46 MB (D31) |
+| N8 scrolling | Three frames between two pictures: 50 ms on the emulators, 33 ms on the customer's tablet | Emulators (60 pictures a second), a PDF drawn slowly over two pages: 36 ms (phone), 41 ms (tablet) at the longest, both run at once. On the customer's tablet (90 a second): 17 ms, and 24 ms when thrown; see below |
 
 - **Scrolled text (R26):** a throw of the finger over a third of the book's page painted 115 to
   184 pictures on the phone, each in 5.4 ms at the median and 13 ms at the most: the text can
@@ -397,7 +409,7 @@ On the emulators (Android 14, x86_64, on the build machine), 26 December 2026, a
   another app they are let go (D31). It is an open point: the limit for a PDF is the customer's
   to give.
 - **On a tablet with Android 13** (arm64, 1200 x 2000 pixels at
-  120 pictures a second, Snapdragon 680), 25 and 26 December 2026, by hand through `adb`, with
+  up to 120 pictures a second, Snapdragon 680), 25 and 26 December 2026, by hand through `adb`, with
   books that were on it. This was the first run of the arm64 build.
 
   | | Before D29, D30, D32 | After |
@@ -406,6 +418,19 @@ On the emulators (Android 14, x86_64, on the build machine), 26 December 2026, a
   | The same, thrown onwards | 9.4 / 12.8 ms | 5.2 / 7.8 ms |
   | The same, thrown back | 9.5 / 89 ms (a halt at each page) | 5.3 / 10.6 ms |
   | Frames of the screen, median / 9 of 10 (`gfxinfo`) | 13 / 17 ms | 9 / 10 ms |
+
+  Those are the times of single pictures. The customer still saw the strip halt between
+  pages, and the wait from one picture to the next showed it (the screen ran at 90 pictures
+  a second, 11 ms apart, while this was measured; it can show 60 to 120):
+
+  | The longest wait between two pictures | Before D33 | After |
+  |---|---|---|
+  | Finger drawn slowly over a page (six strokes) | 98–113 ms in four of six, once at each page | 15–17 ms |
+  | Thrown, fast and fastest, both ways (six throws) | not measured | 15–24 ms |
+
+  In 16 pictures of the screen taken while the pages were thrown at their fastest, none showed
+  a page as paper: the thread that draws kept up. With the PDF scrolled the app held 165 MB
+  there after D33 (157–166 MB before).
 
   A picture of scrolled text (an EPUB) takes 9.0–9.5 ms there, 15 ms at the most; with the
   screen's own work a frame takes 8 ms at the median, and none of 384 was late. Text is laid on

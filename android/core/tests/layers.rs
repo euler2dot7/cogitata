@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The modules of the core, and the modules of the core each may use.
-const MODULES: [(&str, &[&str]); 12] = [
+const MODULES: [(&str, &[&str]); 13] = [
     ("lib", &[]),
     // Says nothing of books but which formats and endings there are.
     ("wire", &["book"]),
@@ -20,7 +20,9 @@ const MODULES: [(&str, &[&str]); 12] = [
     ("words", &[]),
     ("view", &["wire"]),
     ("pages", &["view"]),
-    ("reading", &["book", "fonts", "pages", "view", "wire"]),
+    // The thread that draws pages: it is given how to open a book, and names none.
+    ("drawer", &[]),
+    ("reading", &["book", "drawer", "fonts", "pages", "view", "wire"]),
     ("telling", &["book", "pages", "reading", "wire"]),
     ("cover", &["reading", "view", "wire"]),
     // The door to Java: it calls what is above, and decides nothing.

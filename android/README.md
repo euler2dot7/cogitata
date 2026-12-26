@@ -44,8 +44,8 @@ test plan, and what was measured.
 - **PDF and DjVu:** a page fills the screen, or its width (then a tap moves down the page
   before it turns it); the empty margins can be cut, on all pages alike. Two fingers or a
   double tap make the pages larger: they then lie on a strip that moves under the finger and
-  goes on when thrown, and "back" fits them again. The page that comes next is drawn ahead, so
-  turning to it takes no time. Words looked for are marked on the page. A PDF can be read as
+  goes on when thrown, and "back" fits them again. The page that comes next is drawn ahead, by
+  a thread of its own, so turning to it takes no time and moving the pages never waits for one. Words looked for are marked on the page. A PDF can be read as
   text, set like any other book. A tablet on its side shows two pages. A locked PDF asks for
   its password.
 
@@ -104,7 +104,9 @@ The core (`core/src`):
 - **`reading.rs`** is one open book: all that can be done with it, by the numbers the app sends.
   **`telling.rs`** is what it tells: where the reader is, its lists and texts. **`pages.rs`**
   puts the engine's page view (`cogitata_engine::PageView`, the window's own) into the part of
-  the screen that pages of a PDF or DjVu have. **`cover.rs`** and **`words.rs`** need no open book.
+  the screen that pages of a PDF or DjVu have. **`drawer.rs`** is the thread that draws those
+  pages beside the reading, with the book open a second time: the two share nothing of it.
+  **`cover.rs`** and **`words.rs`** need no open book.
 - **`wire.rs`** has every number the two languages share, once. `Wire.java` is written from
   it (`COGITATA_WRITE_WIRE=1 cargo test wire`), never by hand.
 - **`book.rs`** is the one place that names a format; **`fonts.rs`** finds the device's fonts

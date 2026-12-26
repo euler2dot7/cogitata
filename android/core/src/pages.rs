@@ -5,7 +5,7 @@
 //! `Paged`): the same as in the window. Here is only what a phone adds -
 //! the part of the screen the pages have, and what a hand does to them.
 
-use cogitata_engine::{Ahead, Limits, PageView, Paged, Session, Zoom};
+use cogitata_engine::{Ahead, Finished, Limits, PageView, Paged, Session, Wanted, Zoom};
 use cogitata_model::PageSource;
 use cogitata_render::{Canvas, Theme};
 
@@ -83,9 +83,20 @@ impl Pages {
     }
 
     /// Paint the pages into their part of the view, with what marks
-    /// their text; the rest of the view is the theme's paper.
-    pub fn paint(&mut self, canvas: &mut Canvas<'_>, session: &Session, theme: &Theme) {
+    /// their text; the rest of the view is the theme's paper. `draw`: a
+    /// page in view that is not drawn yet is drawn now; without it such
+    /// a page is left as paper, to be painted when it has been drawn
+    /// beside the reading - the pages are being moved, and are not held
+    /// up for it.
+    pub fn paint(&mut self, canvas: &mut Canvas<'_>, session: &Session, theme: &Theme, draw: bool) {
         let Some(source) = session.book().pages() else { return };
+        let paint = |pages: &mut PageView, canvas: &mut Canvas<'_>| {
+            if draw {
+                pages.paint(canvas, source, theme);
+            } else {
+                pages.paint_drawn(canvas, source, theme);
+            }
+        };
         let (left, top, width, height) = self.area;
         let marks = self.paged.highlights(session.annotations(), source, theme);
         let marks: Vec<_> = marks.into_iter().map(|(_, stretch, colour)| (stretch, colour)).collect();
@@ -97,7 +108,7 @@ impl Pages {
             let below = top + height;
             canvas.fill_rect(0, below as i32, across, down.saturating_sub(below), theme.background);
             let mut rows = canvas.rows(top, height);
-            self.paged.view.paint(&mut rows, source, theme);
+            paint(&mut self.paged.view, &mut rows);
             self.paged.paint_marks(&mut rows, source, theme, &marks);
         } else {
             // The screen keeps something at a side (a camera, on a phone
@@ -105,7 +116,7 @@ impl Pages {
             canvas.clear(theme.background);
             let mut part = vec![0u32; width as usize * height as usize];
             if let Some(mut inner) = Canvas::new_as(&mut part, width, height, canvas.order()) {
-                self.paged.view.paint(&mut inner, source, theme);
+                paint(&mut self.paged.view, &mut inner);
                 self.paged.paint_marks(&mut inner, source, theme, &marks);
             }
             canvas.blit(&part, width, left as i32, top as i32);
@@ -236,6 +247,27 @@ impl Pages {
     /// Let go of the drawn pages: the book is put aside for now.
     pub fn rest(&mut self) {
         self.paged.view.forget_drawn();
+    }
+
+    /// Whether it is still being found out how the pages are trimmed.
+    pub fn measuring(&self) -> bool {
+        self.paged.view.measuring()
+    }
+
+    /// The page to be drawn next beside the reading: one in view that
+    /// is not drawn, or the one that will be wanted next.
+    pub fn wanted(&self, theme: &Theme) -> Option<Wanted> {
+        self.paged.view.wanted(theme)
+    }
+
+    /// Whether a page that is being drawn is in view as it is drawn.
+    pub fn shows(&self, wanted: &Wanted) -> bool {
+        self.paged.view.shows(wanted)
+    }
+
+    /// Take a page drawn beside the reading. `true` if it is in view.
+    pub fn keep(&mut self, page: Finished) -> bool {
+        self.paged.view.keep(page)
     }
 
     /// Use a quiet moment: settle how the pages are trimmed, or draw the
