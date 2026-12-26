@@ -207,6 +207,71 @@ struct Drawn {
     used: u64,
 }
 
+/// A page that is to be drawn for the view, with all that drawing it
+/// takes. It can be handed to whoever draws pages beside the reading -
+/// another thread, with the book open a second time - so that moving the
+/// pages never waits for one to be drawn; the page comes back as
+/// [`Finished`] ([`PageView::keep`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wanted {
+    pub page: usize,
+    pub width: u32,
+    pub height: u32,
+    theme: Theme,
+    order: PixelOrder,
+    /// The margins the page is trimmed by, where it is still to be seen
+    /// that they cut off nothing printed on it.
+    margins: Option<[f32; 4]>,
+}
+
+/// A page drawn as it was [`Wanted`], or the word that it cannot be.
+pub struct Finished {
+    wanted: Wanted,
+    pixels: Option<Vec<u32>>,
+    /// Its margins would cut off something printed on it.
+    cut: bool,
+}
+
+impl std::fmt::Debug for Finished {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Finished")
+            .field("wanted", &self.wanted)
+            .field("drawn", &self.pixels.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Wanted {
+    /// Draw the page. This is what takes time, and it needs nothing of
+    /// the view: only the book.
+    pub fn draw(self, source: &dyn PageSource) -> Finished {
+        let (width, height) = (self.width, self.height);
+        // Not drawn, or not at the size asked for (which would be shown
+        // askew): left as paper, and remembered so.
+        let drawn = source.draw_page(self.page, width, height);
+        let Some(rgb) = drawn.filter(|rgb| rgb.len() == width as usize * height as usize * 3) else {
+            return Finished { wanted: self, pixels: None, cut: false };
+        };
+        let cut = self.margins.is_some_and(|margins| cuts(&rgb, width as usize, &margins));
+        let (theme, order) = (self.theme, self.order);
+        let themed = |pixel: &[u8; 3]| {
+            let [r, g, b] = theme.printed(*pixel);
+            order.of(Color(r, g, b))
+        };
+        let pixels = rgb.as_chunks::<3>().0.iter().map(themed).collect();
+        Finished { wanted: self, pixels: Some(pixels), cut }
+    }
+
+    /// The colours it is drawn in, as they are kept with a drawn page.
+    fn colours(&self) -> (u32, u32) {
+        (self.order.of(self.theme.background), self.order.of(self.theme.text))
+    }
+
+    fn size(&self) -> (usize, u32, u32) {
+        (self.page, self.width, self.height)
+    }
+}
+
 pub struct PageView {
     /// Page sizes in points.
     sizes: Vec<(f32, f32)>,
@@ -708,13 +773,15 @@ impl PageView {
     /// that nothing printed on the pages in view is cut off by them. The
     /// pages are drawn for it as they are then shown, so it takes no
     /// drawing of its own unless the margins do not hold.
-    fn check_margins(&mut self, source: &dyn PageSource, theme: &Theme) {
+    fn check_margins(&mut self, source: &dyn PageSource, theme: &Theme, draw: bool) {
         if !self.arrangement.trim || (self.unchecked.is_empty() && self.cut.is_empty()) {
             return;
         }
         let frames = self.visible();
-        for frame in &frames {
-            self.drawn(source, frame.page, self.drawn_size(frame), theme);
+        // (A page that is drawn elsewhere is looked at as it comes back.)
+        for frame in frames.iter().filter(|_| draw) {
+            let wanted = self.want(frame.page, self.drawn_size(frame), theme);
+            self.drawn(source, wanted);
         }
         if frames.iter().any(|frame| self.cut.contains(&frame.page)) {
             self.plan_measuring();
@@ -862,27 +929,53 @@ impl PageView {
     }
 
     pub fn paint(&mut self, canvas: &mut Canvas<'_>, source: &dyn PageSource, theme: &Theme) {
+        self.paint_pages(canvas, source, theme, true);
+    }
+
+    /// Paint as [`PageView::paint`] does, but draw no page for it: one
+    /// in view that is not drawn yet is left as paper, to be painted
+    /// when it has been drawn elsewhere ([`PageView::wanted`]). So a
+    /// strip that is being moved is never held up by a page. `false`
+    /// if a page was left out so.
+    pub fn paint_drawn(&mut self, canvas: &mut Canvas<'_>, source: &dyn PageSource, theme: &Theme) -> bool {
+        self.paint_pages(canvas, source, theme, false)
+    }
+
+    fn paint_pages(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        source: &dyn PageSource,
+        theme: &Theme,
+        draw: bool,
+    ) -> bool {
         self.take_up_margins();
         self.paints += 1;
         self.order = canvas.order();
-        self.check_margins(source, theme);
+        self.check_margins(source, theme, draw);
         let frames = self.visible();
         self.paint_around(canvas, &frames, theme);
+        let mut whole = true;
         for frame in frames {
             let size = self.drawn_size(&frame);
             let (x, y, width, height) =
                 (frame.x as i32, frame.y as i32, frame.width as u32, frame.height as u32);
-            match self.drawn(source, frame.page, size, theme) {
+            let wanted = self.want(frame.page, size, theme);
+            let pixels = if draw { self.drawn(source, wanted) } else { self.kept(&wanted) };
+            match pixels {
                 Some(pixels) => {
                     let part =
                         ((frame.x - frame.origin.0) as u32, (frame.y - frame.origin.1) as u32, width, height);
                     canvas.blit_part(&pixels, size.0, part, x, y);
                 }
-                // A page that cannot be drawn is left as paper.
-                None => canvas.fill_rect(x, y, width, height, paper(theme)),
+                // A page that is not drawn, or cannot be, is left as paper.
+                None => {
+                    canvas.fill_rect(x, y, width, height, paper(theme));
+                    whole &= self.failed.contains(&wanted.size());
+                }
             }
         }
         self.forget_old();
+        whole
     }
 
     /// Paint the background where no page is. Pages one under another
@@ -925,73 +1018,121 @@ impl PageView {
     /// if the reader is going back - so that turning or moving to it
     /// takes no time. `false`: there was nothing to do.
     pub fn draw_ahead(&mut self, source: &dyn PageSource, theme: &Theme) -> bool {
-        let (first, last) = (self.row_at(self.top), self.row_at(self.top + self.view.1 - 1.0));
-        let wanted = if self.back { first.checked_sub(1) } else { Some(last + 1) };
-        let Some(next) = wanted.and_then(|row| self.rows.get(row)).copied() else {
-            return false;
-        };
-        let colours = (self.order.of(theme.background), self.order.of(theme.text));
-        for frame in self.frames(&next) {
-            let size = self.drawn_size(&frame);
-            let kept = self.drawn.iter().any(|drawn| {
-                (drawn.page, drawn.width, drawn.height, drawn.colours)
-                    == (frame.page, size.0, size.1, colours)
-            });
-            // (One that could not be drawn is not tried in every quiet
-            // moment for ever.)
-            if !kept && !self.failed.contains(&(frame.page, size.0, size.1)) {
-                self.drawn(source, frame.page, size, theme);
-                return true;
+        match self.ahead(theme) {
+            Some(wanted) => {
+                self.keep(wanted.draw(source));
+                true
             }
+            None => false,
         }
-        false
     }
 
-    /// A page at a size, in the theme's colours: from the store, or
-    /// drawn now.
-    fn drawn(
-        &mut self,
-        source: &dyn PageSource,
-        page: usize,
-        (width, height): (u32, u32),
-        theme: &Theme,
-    ) -> Option<Rc<Vec<u32>>> {
-        let paints = self.paints;
-        let colours = (self.order.of(theme.background), self.order.of(theme.text));
-        let kept = self.drawn.iter_mut().find(|drawn| {
-            (drawn.page, drawn.width, drawn.height, drawn.colours) == (page, width, height, colours)
-        });
-        if let Some(kept) = kept {
-            kept.used = paints;
-            return Some(Rc::clone(&kept.pixels));
+    /// The page to draw next, for whoever draws pages beside the
+    /// reading: one in view that is not drawn yet - first the one the
+    /// reader is going towards, which stays in view longest - or else,
+    /// once the trimming is settled (a page drawn ahead before that
+    /// might have to be drawn again), the one that will be wanted next.
+    /// `None`: all are drawn.
+    pub fn wanted(&self, theme: &Theme) -> Option<Wanted> {
+        let mut in_view = self.visible();
+        if !self.back {
+            in_view.reverse();
         }
-        if self.failed.contains(&(page, width, height)) {
-            return None;
-        }
-        // Not drawn, or not at the size asked for (which would be shown
-        // askew): left as paper, and remembered so.
-        let drawn = source.draw_page(page, width, height);
-        let Some(rgb) = drawn.filter(|rgb| rgb.len() == width as usize * height as usize * 3) else {
-            if self.failed.len() >= FAILED_KEPT {
-                self.failed.remove(0);
-            }
-            self.failed.push((page, width, height));
-            return None;
+        let missing = in_view.iter().find_map(|frame| self.missing(frame, theme));
+        missing.or_else(|| if self.measuring() { None } else { self.ahead(theme) })
+    }
+
+    /// Whether a page is in view now, at the size it is wanted at: it
+    /// is not one drawn ahead.
+    pub fn shows(&self, wanted: &Wanted) -> bool {
+        let shown = |frame: &Frame| {
+            (frame.page, self.drawn_size(frame)) == (wanted.page, (wanted.width, wanted.height))
         };
-        if let Some(at) = self.unchecked.iter().position(|&unchecked| unchecked == page) {
+        self.visible().iter().any(shown)
+    }
+
+    /// Take a page that was drawn. Returns whether it is in view, and
+    /// so worth painting.
+    pub fn keep(&mut self, finished: Finished) -> bool {
+        let Finished { wanted, pixels, cut } = finished;
+        let Some(pixels) = pixels else {
+            if !self.failed.contains(&wanted.size()) {
+                if self.failed.len() >= FAILED_KEPT {
+                    self.failed.remove(0);
+                }
+                self.failed.push(wanted.size());
+            }
+            return false;
+        };
+        // (Looked at for its margins only if those it was drawn with still hold.)
+        let held = wanted.margins.is_none_or(|margins| margins == self.margins[wanted.page % 2]);
+        if let Some(at) =
+            self.unchecked.iter().position(|&unchecked| unchecked == wanted.page).filter(|_| held)
+        {
             self.unchecked.swap_remove(at);
-            if self.arrangement.trim && cuts(&rgb, width as usize, &self.margins[page % 2]) {
-                self.cut.push(page);
+            if cut && self.arrangement.trim {
+                self.cut.push(wanted.page);
             }
         }
-        let order = self.order;
-        let themed = |pixel: &[u8; 3]| {
-            let [r, g, b] = theme.printed(*pixel);
-            order.of(Color(r, g, b))
-        };
-        let pixels = Rc::new(rgb.as_chunks::<3>().0.iter().map(themed).collect::<Vec<u32>>());
-        self.drawn.push(Drawn { page, width, height, colours, pixels: Rc::clone(&pixels), used: paints });
-        Some(pixels)
+        if self.kept(&wanted).is_none() {
+            let Wanted { page, width, height, .. } = wanted;
+            let (colours, pixels, used) = (wanted.colours(), Rc::new(pixels), self.paints);
+            self.drawn.push(Drawn { page, width, height, colours, pixels, used });
+        }
+        self.shows(&wanted)
+    }
+
+    /// A page of the row the reader is going towards that is not drawn
+    /// yet.
+    fn ahead(&self, theme: &Theme) -> Option<Wanted> {
+        let (first, last) = (self.row_at(self.top), self.row_at(self.top + self.view.1 - 1.0));
+        let wanted = if self.back { first.checked_sub(1) } else { Some(last + 1) };
+        let next = wanted.and_then(|row| self.rows.get(row))?;
+        self.frames(next).iter().find_map(|frame| self.missing(frame, theme))
+    }
+
+    /// The page of a frame, if it is not drawn as the frame shows it.
+    /// (One that could not be drawn is not tried in every quiet moment
+    /// for ever.)
+    fn missing(&self, frame: &Frame, theme: &Theme) -> Option<Wanted> {
+        let wanted = self.want(frame.page, self.drawn_size(frame), theme);
+        let drawn = |drawn: &Drawn| (drawn.page, drawn.width, drawn.height, drawn.colours);
+        let there = self
+            .drawn
+            .iter()
+            .any(|kept| drawn(kept) == (wanted.page, wanted.width, wanted.height, wanted.colours()));
+        (!there && !self.failed.contains(&wanted.size())).then_some(wanted)
+    }
+
+    /// A page at a size, in the theme's colours, as it is asked of
+    /// whoever draws it.
+    fn want(&self, page: usize, (width, height): (u32, u32), theme: &Theme) -> Wanted {
+        let unchecked = self.arrangement.trim && self.unchecked.contains(&page);
+        let margins = unchecked.then(|| self.margins[page % 2]);
+        Wanted { page, width, height, theme: *theme, order: self.order, margins }
+    }
+
+    /// A page from the store, as shown now.
+    fn kept(&mut self, wanted: &Wanted) -> Option<Rc<Vec<u32>>> {
+        let (paints, colours) = (self.paints, wanted.colours());
+        let kept = self.drawn.iter_mut().find(|drawn| {
+            (drawn.page, drawn.width, drawn.height, drawn.colours)
+                == (wanted.page, wanted.width, wanted.height, colours)
+        })?;
+        kept.used = paints;
+        Some(Rc::clone(&kept.pixels))
+    }
+
+    /// A page from the store, or drawn now.
+    fn drawn(&mut self, source: &dyn PageSource, wanted: Wanted) -> Option<Rc<Vec<u32>>> {
+        if let Some(kept) = self.kept(&wanted) {
+            return Some(kept);
+        }
+        if self.failed.contains(&wanted.size()) {
+            return None;
+        }
+        self.keep(wanted.draw(source));
+        self.kept(&wanted)
     }
 
     /// Drop the pages shown longest ago, down to what memory is given.
@@ -1442,6 +1583,111 @@ mod tests {
         assert!(pages.scroll_by(0.0, -5000.0));
         paint(&mut pages, &book);
         assert!(!pages.draw_ahead(&book, &theme));
+    }
+
+    #[test]
+    fn a_page_drawn_elsewhere_is_painted_as_one_drawn_here() {
+        let theme = Theme::SEPIA;
+        let strip = || {
+            let (book, mut pages) = view(Zoom::FitWidth, PageMode::One, (600, 1000));
+            pages.set_continuous(true);
+            assert!(pages.scroll_by(0.0, 500.0));
+            (book, pages)
+        };
+        let shot = |pages: &mut PageView, book: &Book, draw: bool| {
+            let mut pixels = vec![0u32; 600 * 1000];
+            let mut canvas = Canvas::new(&mut pixels, 600, 1000).unwrap();
+            let whole = if draw {
+                pages.paint(&mut canvas, book, &theme);
+                true
+            } else {
+                pages.paint_drawn(&mut canvas, book, &theme)
+            };
+            (pixels, whole)
+        };
+        // Drawn as it is painted: pages 0 and 1 are in view.
+        let (book, mut here) = strip();
+        let (as_drawn_here, _) = shot(&mut here, &book, true);
+        assert_eq!(book.draws.get(), 2);
+        // Painted without drawing: paper where the pages are, and no page was drawn for it.
+        let (book, mut pages) = strip();
+        let (empty, whole) = shot(&mut pages, &book, false);
+        assert!(!whole && empty.iter().all(|&pixel| pixel == empty[0]) && book.draws.get() == 0);
+        // What is wanted is what is in view - first the page the reader is going towards -
+        // and a page that comes back is in view, so worth painting.
+        let first = pages.wanted(&theme).unwrap();
+        assert_eq!((first.page, first.width, first.height), (1, 600, 800));
+        assert!(pages.shows(&first) && pages.keep(first.draw(&book)));
+        let (half, whole) = shot(&mut pages, &book, false);
+        assert!(!whole && half != empty && half != as_drawn_here);
+        let second = pages.wanted(&theme).unwrap();
+        assert_eq!(second.page, 0);
+        assert!(pages.keep(second.draw(&book)));
+        // With both it is the picture of pages drawn here, and nothing was drawn twice.
+        let (both, whole) = shot(&mut pages, &book, false);
+        assert!(whole && both == as_drawn_here);
+        assert_eq!(book.draws.get(), 2);
+        // Then the page ahead is wanted: it is not in view, and kept for when it is.
+        let ahead = pages.wanted(&theme).unwrap();
+        assert_eq!(ahead.page, 2);
+        assert!(!pages.shows(&ahead) && !pages.keep(ahead.draw(&book)));
+        assert_eq!(pages.wanted(&theme), None, "all that is wanted is drawn");
+        assert!(pages.scroll_by(0.0, 900.0));
+        let (_, whole) = shot(&mut pages, &book, false);
+        assert!(whole && book.draws.get() == 3, "pages 1 and 2: moving there took no drawing");
+        // Turning round: the page before those in view was kept, so nothing is wanted.
+        assert!(pages.scroll_by(0.0, -100.0));
+        assert_eq!(pages.wanted(&theme), None);
+    }
+
+    #[test]
+    fn a_page_that_comes_back_late_or_twice_or_not_at_all_does_no_harm() {
+        let theme = Theme::LIGHT;
+        let (book, mut pages) = view(Zoom::FitWidth, PageMode::One, (600, 1000));
+        pages.set_continuous(true);
+        let mut pixels = vec![0u32; 600 * 1000];
+        let mut paint = |pages: &mut PageView, book: &dyn PageSource| {
+            pages.paint_drawn(&mut Canvas::new(&mut pixels, 600, 1000).unwrap(), book, &theme)
+        };
+        assert!(!paint(&mut pages, &book));
+        // The same page twice: kept once.
+        let wanted = pages.wanted(&theme).unwrap();
+        assert!(pages.keep(wanted.draw(&book)) && pages.keep(wanted.draw(&book)));
+        assert_eq!(pages.drawn.len(), 1);
+        // The reader is far away when a page comes back: it is let go at the next painting.
+        let late = pages.wanted(&theme).unwrap();
+        pages.go_to_page(8);
+        assert!(!pages.keep(late.draw(&book)));
+        paint(&mut pages, &book);
+        assert!(pages.drawn.is_empty(), "nothing of pages 0 and 1 is kept at page 8");
+        // A page that cannot be drawn is not asked for again, and the view counts as whole
+        // without it: there is nothing to wait for.
+        struct Blank;
+        impl PageSource for Blank {
+            fn page_count(&self) -> usize {
+                10
+            }
+            fn page_size(&self, _: usize) -> Option<(f32, f32)> {
+                Some((600.0, 800.0))
+            }
+            fn draw_page(&self, _: usize, _: u32, _: u32) -> Option<Vec<u8>> {
+                None
+            }
+            fn locator(&self, page: usize) -> Locator {
+                Locator::chapter_start(page)
+            }
+            fn page_at(&self, locator: &Locator) -> usize {
+                locator.chapter
+            }
+        }
+        let mut asked = Vec::new();
+        while let Some(wanted) = pages.wanted(&theme) {
+            asked.push(wanted.page);
+            assert!(!pages.keep(wanted.draw(&Blank)));
+            assert!(asked.len() < 10, "asked for ever: {asked:?}");
+        }
+        assert_eq!(asked, [9, 8], "the two in view; after the book's last page there is none");
+        assert!(paint(&mut pages, &Blank));
     }
 
     #[test]
