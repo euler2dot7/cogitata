@@ -1,6 +1,7 @@
 # cogitata for Android
 
-The reader as an Android app: EPUB, FB2, PDF and DjVu, on phones and tablets, in ten languages.
+The reader as an Android app: EPUB, FB2, PDF and DjVu, on phones and tablets, in ten languages,
+on Android 4.3 and everything since.
 It is the desktop's core (`crates/`) with a thin shell around it, and is made to be small and
 fast: one APK of 1.8 MB, a page of text in 3 ms, a page of a PDF in 5 ms once it is drawn
 ahead, no library but Android's own.
@@ -56,13 +57,18 @@ place is copied to the app's cache while it is read (one book at a time).
 
 ## Build
 
-Needs the Android SDK (platform 34, build-tools 36, NDK 28) and a JDK. Gradle is not used.
+Needs the Android SDK (platform 34, build-tools 36, NDK 28) and a JDK. Gradle is not used. For
+devices of 32 bits, which are built for Android 4.3, it also needs NDK r23 (the NDK of today
+begins at Android 5.0); without it (`NDK_OLD`) those two builds are left out.
 
 ```
 android/build.sh            # everything: android/build/out/cogitata-<abi>.apk
 android/build.sh java       # after changing only Java
 ABIS=x86_64 android/build.sh
 ```
+
+There is one APK for each kind of processor: `arm64-v8a` and `x86_64` (Android 5.0 and later),
+`armeabi-v7a` and `x86` (Android 4.3 and later).
 
 The first run downloads a Rust toolchain with the Android targets into `android/build/rust`;
 nothing is installed outside the project. The APK is signed with a debug key made on the spot:
@@ -77,7 +83,18 @@ android/test-java.sh                   # the shell's rules that need no device, 
 android/emulator.sh start phone        # also: tablet; stop, shot, rotate, status (WINDOW=1: with a window)
 android/test.sh phone  FOLDER          # FOLDER: one .epub, .fb2, .pdf and .djvu at least
 android/test.sh tablet FOLDER
+android/lint-old.sh                    # what of the app's code Android 4.3 lacks (needs the platform android-18)
+android/emulator.sh start old          # an emulator of Android 4.3 (image "system-images;android-18;default;x86")
+android/test-old.sh FOLDER             # the tests on it
 ```
+
+**Old systems.** The app is one for Android 4.3 and for today's. What newer systems have is
+asked for through `Newer`, which looks at the system's number first; a class that names what
+an old system lacks (`Edges`, `Handles`, `Ripples`, `TreeFolders`) is never loaded there. A
+new call into Android goes the same way, and `lint-old.sh` says so if it does not. The signs
+are drawn by `Icon` from their vector drawings on every system. Where the system has no
+chooser of files (before 4.4) or of folders (before 5.0) the app shows the storage itself
+(`PathChooser`), and only there asks for leave to read it.
 
 - `cargo test` opens a small book and a book of sheets and does with them all the app can ask
   for; it checks that `Wire.java` is what the core would write; and `tests/layers.rs` reads the

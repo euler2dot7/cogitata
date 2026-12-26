@@ -77,7 +77,9 @@ need_running() {
 wait_ready() {
     local end=$((SECONDS + boot_seconds))
     until is_ready; do
-        if ! running_pid >/dev/null; then
+        # (Looked at twice: an emulator of an old system starts itself anew once, and for a
+        # moment there is no process to be found.)
+        if ! running_pid >/dev/null && sleep 3 && ! running_pid >/dev/null; then
             tail -n 15 "$log" >&2 || true
             die "$device ended while starting; its log is $log"
         fi
@@ -98,7 +100,9 @@ prepare() {
     # The emulator tries this itself, and fails when two of them run.
     shell settings put system screen_off_timeout 2147483647
     shell input keyevent KEYCODE_WAKEUP
-    shell wm dismiss-keyguard
+    # (Android 4.3 does not know the one, and is unlocked by the other.)
+    shell wm dismiss-keyguard >/dev/null 2>&1 || true
+    [ "$device" = old ] && shell input keyevent 82
 }
 
 start() {
