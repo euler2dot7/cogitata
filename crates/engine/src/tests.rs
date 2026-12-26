@@ -1430,4 +1430,45 @@ mod scrolling {
         while s.count_pages() {}
         assert_eq!((s.text_area().w, s.book_pages().count), (width, count));
     }
+    #[test]
+    fn pictures_of_the_strip_a_window_apart_show_it_without_a_seam() {
+        // The strip shows through the rows between the margins; a picture taken a window's
+        // height further on begins where the one before ended. So whoever keeps such
+        // pictures can move them itself, and paint nothing while they move.
+        let view = ViewSettings { margin_top: 10.0, margin_bottom: 12.0, ..settings() };
+        let mut s = Session::open(Box::new(FakeBook::new()), Rc::new(BlockFont), view, (200, 72), None);
+        assert_eq!(s.strip_window(), None, "pages are turned");
+        s.set_scrolling(true);
+        let (top, rows) = s.strip_window().unwrap();
+        assert_eq!((top, rows), (10, 50));
+        let shot = |s: &mut Session| {
+            let mut pixels = vec![0u32; 200 * 72];
+            s.paint(&mut Canvas::new(&mut pixels, 200, 72).unwrap());
+            pixels[top as usize * 200..(top + rows) as usize * 200].to_vec()
+        };
+        let first = shot(&mut s);
+        // Moved by less than a window, the picture is the first one moved up by as much.
+        assert_eq!(s.scroll_distance(20.0), 20.0);
+        let moved = shot(&mut s);
+        assert!(first[20 * 200..] == moved[..30 * 200]);
+        // A whole window on, it goes on where the first ended: its top rows are what the one
+        // moved by 20 has at its foot.
+        assert_eq!(s.scroll_distance(30.0), 30.0);
+        let second = shot(&mut s);
+        assert!(moved[30 * 200..] == second[..20 * 200]);
+        // Back where it came from, to the pixel.
+        assert_eq!(s.scroll_distance(-50.0), -50.0);
+        assert!(shot(&mut s) == first);
+        // The book begins here: it goes no further, and says so. Its end is as far as it goes
+        // the other way, and from there the way back is as long.
+        assert_eq!(s.scroll_distance(-30.0), 0.0);
+        let whole = s.scroll_distance(1.0e7);
+        assert!(whole > 100.0 && whole < 1.0e6, "{whole}");
+        assert_eq!(s.scroll_distance(40.0), 0.0);
+        assert!((s.scroll_distance(-1.0e7) + whole).abs() < 0.5);
+        assert!(shot(&mut s) == first);
+        // Where pages are turned nothing moves.
+        s.set_scrolling(false);
+        assert_eq!(s.scroll_distance(10.0), 0.0);
+    }
 }

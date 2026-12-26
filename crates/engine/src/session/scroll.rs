@@ -79,10 +79,32 @@ impl Session {
             return false;
         }
         let before = (self.chapter_index, self.page, self.offset());
-        self.move_strip(dy);
-        self.keep_the_end_in_view();
-        self.tend_what_follows();
+        self.scroll_distance(dy);
         before != (self.chapter_index, self.page, self.offset())
+    }
+
+    /// Move the strip as [`Session::scroll_by`] does, and say how far it
+    /// went: less than asked where the book begins or ends. Whoever
+    /// keeps pictures of the strip to move them itself needs the true
+    /// distance, to know where each picture belongs.
+    pub fn scroll_distance(&mut self, dy: f32) -> f32 {
+        if self.scrolled.is_none() || !dy.is_finite() || dy == 0.0 {
+            return 0.0;
+        }
+        let went = self.move_strip(dy) + self.keep_the_end_in_view();
+        self.tend_what_follows();
+        went
+    }
+
+    /// The rows of the view through which the strip shows, whole: the
+    /// first of them and how many. What is painted above and below them
+    /// is margin. `None` where pages are turned.
+    pub fn strip_window(&self) -> Option<(u32, u32)> {
+        self.scrolled?;
+        let area = self.spread().first;
+        let top = area.y.max(0.0).ceil();
+        let rows = (area.y + area.h).floor() - top;
+        (rows >= 1.0).then_some((top as u32, rows as u32))
     }
 
     /// The reader has put the book aside for now: what is kept at hand
@@ -141,9 +163,11 @@ impl Session {
     }
 
     /// Move along the strip, from page to page and chapter to chapter,
-    /// as far as the book goes.
-    fn move_strip(&mut self, dy: f32) {
+    /// as far as the book goes. Returns how far that was.
+    fn move_strip(&mut self, dy: f32) -> f32 {
         let mut offset = self.offset() + dy;
+        // What of the way the book did not have.
+        let mut beyond = 0.0;
         loop {
             let extent = self.extent(self.page);
             if offset < extent {
@@ -155,6 +179,7 @@ impl Session {
                 self.enter_the_next_chapter();
             } else {
                 // The end of the book: its last line may go as far as the top.
+                beyond = offset - extent;
                 offset = extent;
                 break;
             }
@@ -166,12 +191,14 @@ impl Session {
             } else if self.chapter_index > 0 {
                 self.enter_the_chapter_before();
             } else {
+                beyond = offset;
                 offset = 0.0;
                 break;
             }
             offset += self.extent(self.page);
         }
         self.rest_at(offset);
+        dy - beyond
     }
 
     fn enter_the_next_chapter(&mut self) {
@@ -267,9 +294,10 @@ impl Session {
     /// At the end of the book the text stops with its last line at the
     /// foot of the view, not with an empty view under it. The end may be
     /// that of the chapter after this one, if that is a short one.
-    fn keep_the_end_in_view(&mut self) {
+    /// Returns how far the strip was moved back for it.
+    fn keep_the_end_in_view(&mut self) -> f32 {
         if self.scrolled.is_none() {
-            return;
+            return 0.0;
         }
         // What of the strip lies below the top of the view, to the end of the book.
         let whole = |layout: &ChapterLayout, from: usize| -> f32 {
@@ -286,12 +314,14 @@ impl Session {
                     rest += self.chapter_gap() + whole(&after.layout, 0);
                 }
                 // More of the book follows than is laid out: its end is not near.
-                _ => return,
+                _ => return 0.0,
             }
         }
         let short = self.spread().first.h - rest;
         if short > 0.0 {
-            self.move_strip(-short);
+            self.move_strip(-short)
+        } else {
+            0.0
         }
     }
 
