@@ -86,8 +86,10 @@ final class Dialogs {
     }
 
     /**
-     * Ask which of a few things it shall be: the one `inForce` is marked, and one that is
-     * touched is taken at once. `dark`: the page is dark, and the box is to be dark too.
+     * Ask which of a few things it shall be: the one `inForce` is marked (none, if it is less
+     * than 0), and one that is touched is taken at once - the marked one too: it is for whoever
+     * asked to say whether that means anything. `dark`: the page is dark, and the box is to be
+     * dark too.
      */
     static void choose(Context screen, boolean dark, String title, String[] names, int inForce, Chosen chosen) {
         new AlertDialog.Builder(screen, Newer.box(dark)).setTitle(title)

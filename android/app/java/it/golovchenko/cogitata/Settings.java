@@ -66,14 +66,17 @@ final class Settings extends LinearLayout {
 
         if (fixed) {
             heading(T.PAGES);
-            choice(T.FIT, new int[] {T.FIT_PAGE, T.FIT_WIDTH}, look.fitWidth ? 1 : 0, LookSheet.Chosen.FIT,
+            choice(T.FIT, new int[] {T.FIT_PAGE, T.FIT_WIDTH}, look.fitWidth ? 1 : 0, LookSheet.Chosen.FIT, false,
                     which -> look.fitWidth = which == 1);
             toggle(T.CROP_MARGINS, look.trim, LookSheet.Chosen.PAGE, on -> look.trim = on);
             toggle(T.SCROLLING, look.scrollPages, LookSheet.Chosen.PAGE, on -> look.scrollPages = on);
         } else {
             heading(T.TEXT);
-            choice(T.FONT, new int[] {T.SERIF, T.SANS, T.FONT_OWN}, look.typeface, LookSheet.Chosen.PAGE, this::font);
-            choice(T.ALIGNMENT, new int[] {T.AUTO, T.JUSTIFIED, T.LEFT}, look.align, LookSheet.Chosen.PAGE,
+            // (The typeface that is in force can be taken again: that is how other files of the
+            // reader's own are chosen.)
+            choice(T.FONT, new int[] {T.SERIF, T.SANS, T.FONT_OWN}, look.typeface, LookSheet.Chosen.PAGE, true,
+                    this::font);
+            choice(T.ALIGNMENT, new int[] {T.AUTO, T.JUSTIFIED, T.LEFT}, look.align, LookSheet.Chosen.PAGE, false,
                     which -> look.align = which);
             toggle(T.HYPHENATION, look.hyphens, LookSheet.Chosen.PAGE, on -> look.hyphens = on);
             heading(T.PAGES);
@@ -87,18 +90,18 @@ final class Settings extends LinearLayout {
                 columns[0].show(look.columnsInForce());
             });
             columns[0] = choice(T.COLUMNS, new int[] {T.AUTO, T.ONE_COLUMN, T.TWO_COLUMNS}, look.columnsInForce(),
-                    LookSheet.Chosen.PAGE, which -> {
+                    LookSheet.Chosen.PAGE, false, which -> {
                         look.choose(which);
                         scrolling[0].setChecked(false);
                     });
         }
         if (book.canBeText()) {
-            choice(T.SHOW_AS, new int[] {T.PAGES, T.TEXT}, book.asText ? 1 : 0, LookSheet.Chosen.SHOW_AS,
+            choice(T.SHOW_AS, new int[] {T.PAGES, T.TEXT}, book.asText ? 1 : 0, LookSheet.Chosen.SHOW_AS, false,
                     which -> book.asText = which == 1);
         }
         heading(T.CONTROLS);
         choice(T.TAPS, new int[] {T.TAPS_USUAL, T.TAPS_BOTH, T.TAPS_SWAPPED}, look.taps, LookSheet.Chosen.NOTHING,
-                which -> look.taps = which);
+                false, which -> look.taps = which);
         toggle(T.VOLUME_KEYS, look.volume, LookSheet.Chosen.NOTHING, on -> look.volume = on);
         toggle(T.LOCK_ROTATION, look.locked, LookSheet.Chosen.ROTATION, on -> look.locked = on);
         rows.addView(rule(), apart());
@@ -116,12 +119,10 @@ final class Settings extends LinearLayout {
         void to(boolean on);
     }
 
-    /** The reader's own font is chosen each time it is taken anew, and when there is none yet. */
+    /** The reader takes a typeface; font files of their own are chosen when that asks for it. */
     private void font(int which) {
         String[] files = fonts.list();
-        boolean choose = which == 2 && (look.typeface == 2 || files == null || files.length == 0);
-        look.typeface = which;
-        if (choose) {
+        if (look.take(which, files != null && files.length > 0)) {
             post(() -> chosen.look(LookSheet.Chosen.OWN_FONT));
         }
     }
@@ -140,12 +141,15 @@ final class Settings extends LinearLayout {
         return apart;
     }
 
-    /** A word over the rows that belong together. */
+    /** A word over the rows that belong together, with a line between them and those before. */
     private void heading(int words) {
         Context c = getContext();
+        if (rows.getChildCount() > 0) {
+            rows.addView(rule(), apart());
+        }
         TextView heading = Ui.line(c, T.of(words), 13f, p.muted);
         Ui.bold(heading);
-        heading.setPadding(Ui.dp(c, 20), Ui.dp(c, 20), Ui.dp(c, 20), Ui.dp(c, 6));
+        heading.setPadding(Ui.dp(c, 20), Ui.dp(c, 16), Ui.dp(c, 20), Ui.dp(c, 6));
         rows.addView(heading);
     }
 
@@ -187,9 +191,10 @@ final class Settings extends LinearLayout {
 
     /**
      * A row with one of a few things chosen: its name, and under it what is chosen. A touch
-     * asks which it shall be; `what` is asked of the screen once it is another.
+     * asks which it shall be; `what` is asked of the screen once it is another - or the same
+     * `again`, where taking that anew means something.
      */
-    private Choice choice(int words, int[] choices, int inForce, int what, Which which) {
+    private Choice choice(int words, int[] choices, int inForce, int what, boolean again, Which which) {
         Context c = getContext();
         String[] names = new String[choices.length];
         for (int i = 0; i < choices.length; i++) {
@@ -204,7 +209,7 @@ final class Settings extends LinearLayout {
         Choice choice = new Choice(names, value);
         choice.show(inForce);
         row(says).setOnClickListener(v -> Dialogs.choose(c, p.dark, T.of(words), names, choice.now, chose -> {
-            if (chose != choice.now) {
+            if (again || chose != choice.now) {
                 choice.show(chose);
                 which.of(chose);
                 chosen.look(what);

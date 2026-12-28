@@ -182,6 +182,18 @@ final class LookTests {
             same(true, look.pinched(100f));
             same((float) Wire.Choices.LARGEST, look.size);
         });
+        check("R25 font files of the reader's own are chosen when there are none, and each time their own is taken anew", () -> {
+            Shelf.Look look = new Shelf.Look();
+            same("false 1", look.take(1, false) + " " + look.typeface);
+            // None yet: they are chosen. Some there: they are used ...
+            same("true 2", look.take(2, false) + " " + look.typeface);
+            look.typeface = 0;
+            same("false 2", look.take(2, true) + " " + look.typeface);
+            // ... and taken again, others are chosen.
+            same("true 2", look.take(2, true) + " " + look.typeface);
+            same("false 0", look.take(0, true) + " " + look.typeface);
+            same("false 2", look.take(9, true) + " " + look.typeface);
+        });
         check("R32 the keys of the volume turn the pages, unless the reader has it otherwise or something sounds", () -> {
             Shelf.Look look = new Shelf.Look();
             same("true false", look.keysTurn(false) + " " + look.keysTurn(true));

@@ -13,13 +13,19 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
+
+import java.io.File;
 
 /**
  * The short sheet over the foot of the page, with what a reader changes
- * often: the theme, the light, and how large and how close the text is
- * set. Each is seen on the page above as it is changed. Everything else
- * is a row further, on the screen of all settings ({@link Settings}).
+ * often: the theme, the light, how large and how close the text is set,
+ * its typeface, and whether it is scrolled; for fixed pages, how they are
+ * fitted and whether they are scrolled. Each is seen on the page above
+ * as it is changed. Everything else is a row further, on the screen of
+ * all settings ({@link Settings}), which has the choices of the last
+ * rows here too: this sheet is the short way to them.
  */
 final class LookSheet extends ScrollView {
     /** What a choice asks of the screen that opened the sheet. */
@@ -56,8 +62,11 @@ final class LookSheet extends ScrollView {
     /** How wide what stands after a slider is: the same in every row, so that the sliders end in one line. */
     private final int after;
 
-    /** `fixed`: the book is shown as fixed pages. `most`: the sheet is never higher than this. */
-    LookSheet(Context context, Ui.Palette palette, Shelf.Look look, boolean fixed, int below, int most,
+    /**
+     * `fonts`: the folder of the reader's own font files. `fixed`: the book is shown as fixed
+     * pages. `most`: the sheet is never higher than this.
+     */
+    LookSheet(Context context, Ui.Palette palette, Shelf.Look look, File fonts, boolean fixed, int below, int most,
             Chosen chosen) {
         super(context);
         this.p = palette;
@@ -85,6 +94,21 @@ final class LookSheet extends ScrollView {
                     step -> look.spacing = step);
             slider(R.drawable.ic_margins, T.MARGINS, Wire.Choices.MARGINS - 1, look.margins, 1,
                     step -> look.margins = step);
+            choice(T.FONT, new int[] {T.SERIF, T.SANS, T.FONT_OWN}, look.typeface, which -> {
+                String[] files = fonts.list();
+                boolean choose = look.take(which, files != null && files.length > 0);
+                chosen.look(Chosen.PAGE);
+                if (choose) {
+                    post(() -> chosen.look(Chosen.OWN_FONT));
+                }
+            });
+            toggle(T.SCROLLING, look.scroll, on -> look.scroll = on);
+        } else {
+            choice(T.FIT, new int[] {T.FIT_PAGE, T.FIT_WIDTH}, look.fitWidth ? 1 : 0, which -> {
+                look.fitWidth = which == 1;
+                chosen.look(Chosen.FIT);
+            });
+            toggle(T.SCROLLING, look.scrollPages, on -> look.scrollPages = on);
         }
         further();
     }
@@ -284,6 +308,66 @@ final class LookSheet extends ScrollView {
 
         @Override
         public void onStopTrackingTouch(SeekBar seek) {}
+    }
+
+    // ----- Rows of words -------------------------------------------------------
+
+    private interface Which {
+        void of(int which);
+    }
+
+    private interface Switched {
+        void to(boolean on);
+    }
+
+    /** A row with words at its left, and something after them; it is as high as a finger needs. */
+    private LinearLayout words(int name, View last) {
+        Context c = getContext();
+        LinearLayout row = new LinearLayout(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(c, 20), 0, Ui.dp(c, 16), 0);
+        row.setBackground(Ui.ripple(p.ink, false));
+        row.addView(Ui.line(c, T.of(name), 15f, p.ink),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(last);
+        rows.addView(row, wide(Ui.dp(c, 48)));
+        return row;
+    }
+
+    /**
+     * A row with one of a few things chosen, which stands at its right. A touch asks which it
+     * shall be; the one that is taken is told, the one in force too.
+     */
+    private void choice(int name, int[] choices, int inForce, Which which) {
+        Context c = getContext();
+        String[] names = new String[choices.length];
+        for (int i = 0; i < choices.length; i++) {
+            names[i] = T.of(choices[i]);
+        }
+        int[] now = {Math.max(0, Math.min(names.length - 1, inForce))};
+        TextView value = Ui.line(c, names[now[0]], 14f, p.muted);
+        words(name, value).setOnClickListener(v -> Dialogs.choose(c, p.dark, T.of(name), names, now[0], chose -> {
+            now[0] = chose;
+            value.setText(names[chose]);
+            which.of(chose);
+        }));
+    }
+
+    /** A row with a switch: a touch anywhere on it turns the switch, and the page follows. */
+    private void toggle(int name, boolean on, Switched switched) {
+        Switch turn = new Switch(getContext());
+        turn.setChecked(on);
+        Newer.colour(turn, p.ink, Ui.mix(p.surface, p.ink, 0.45f));
+        // The row is what is touched, and what is named to those who cannot see it.
+        turn.setClickable(false);
+        turn.setFocusable(false);
+        LinearLayout row = words(name, turn);
+        row.setContentDescription(T.of(name));
+        row.setOnClickListener(v -> {
+            turn.setChecked(!turn.isChecked());
+            switched.to(turn.isChecked());
+            chosen.look(Chosen.PAGE);
+        });
     }
 
     // ----- The way to everything else ----------------------------------------

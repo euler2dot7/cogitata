@@ -37,9 +37,10 @@ test plan, and what was measured.
   highlights; search; bookmark; the look.
 - **Look:** a short sheet over the foot of the page has what is changed often, and the page
   shows each change as it is made: the theme as five small pages (as the system, light, sepia,
-  dark, black), the brightness with "Auto" for the system's own, and for text three sliders:
-  size, line spacing, margins. "All settings" on it leads to a screen of rows, as the system's
-  settings are: typeface (serif, sans, or font files of the reader's own), how lines end
+  dark, black), the brightness with "Auto" for the system's own, and for text three sliders
+  (size, line spacing, margins), the typeface and scrolling; for a PDF or DjVu how a page is
+  fitted, and scrolling. "All settings" on it leads to a screen of rows, as the system's
+  settings are, with these last choices too and the rest: typeface (serif, sans, or font files of the reader's own), how lines end
   (straight where words can be broken, always straight, or uneven), hyphenation, scrolling,
   one column of text or two (two also on a tablet held upright, where they fit; choosing
   either ends scrolling); for a PDF or DjVu how a page is fitted, whether its margins are cut,

@@ -78,8 +78,8 @@ final class Sheets {
         bars.show(false);
         Context c = stage.screen();
         int most = Math.round(stage.root().getHeight() * 0.9f);
-        LookSheet look = new LookSheet(c, stage.palette(), stage.look(), fixed(), stage.space().below, most,
-                this::chosen);
+        LookSheet look = new LookSheet(c, stage.palette(), stage.look(), stage.shelf().fonts(), fixed(),
+                stage.space().below, most, this::chosen);
         int width = Math.min(stage.root().getWidth(), Ui.dp(c, 520));
         sheet = stage.over(look, new FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL), false);

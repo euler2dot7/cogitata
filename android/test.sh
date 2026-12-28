@@ -275,6 +275,12 @@ slide_to "Text size" 18 10 40 || true
 slide_to "Line spacing" 4 1 9 || true
 slide_to "Margins" 5 1 10 || true
 check "T41 put back: $(step "Text size") $(step "Line spacing") $(step "Margins")" test "$(step "Text size") $(step "Line spacing") $(step "Margins")" = "18 4 5"
+# The typeface is a row of the sheet too, and what is taken stands in it.
+take Font Sans
+font=$(chosen Font)
+adb exec-out screencap -p >"$shots/$device-sheet-sans.png"
+take Font Serif
+check "T41 the typeface is chosen on the sheet ($font, then $(chosen Font))" test "$font $(chosen Font)" = "Sans Serif"
 # The light: as the system has it until the slider is moved, and its again with "Auto".
 slide "Brightness" 80
 lit=$(adb shell dumpsys window windows | grep -o 'sbrt=[0-9.-]*' | head -1) || true
@@ -363,7 +369,7 @@ echo "== T19: a PDF on a small screen"
 open "$pdf" 2.5
 for _ in 1 2 3; do next; sleep 0.5; done
 sheet
-check "T19 the sheet of a PDF has the themes and the light, and no sliders for text" eval 'on_screen "content-desc=\"Brightness\"" && ! on_screen "content-desc=\"Text size\""'
+check "T19 the sheet of a PDF has the themes, the light, the fit and scrolling, and no sliders for text" eval 'on_screen "content-desc=\"Brightness\"" && on_screen "text=\"Fit\"" && on_screen "content-desc=\"Scrolling\"" && ! on_screen "content-desc=\"Text size\""'
 adb exec-out screencap -p >"$shots/$device-sheet-pdf.png"
 tap 'text="All settings"' 1
 check "T19 a PDF can fill the width and lose its margins" on_screen 'content-desc="Crop margins"'
@@ -430,8 +436,9 @@ above=$(colours $((height - 12)))
 check "T27 a line along the foot of the page: $on_line colours on it, $above above it" test "$on_line" -ge 3 -a "$above" -le 2
 centre
 before=$(label)
-all_settings
-check "T26 the settings of a book of text have scrolling" on_screen 'content-desc="Scrolling"'
+# (Switched on by the sheet, and off again further down by the screen of all settings: it is in both.)
+tap 'content-desc="Appearance"' 1
+check "T26 the sheet of a book of text has scrolling" on_screen 'content-desc="Scrolling"'
 turn Scrolling true
 back
 adb logcat -c
@@ -553,10 +560,10 @@ check "T34 the app is alive" alive
 
 echo "== T28: the pages of a PDF scrolled one after another"
 open "$pdf" 3
-settings
+sheet
 # Whole pages, which are turned unless they are scrolled.
 take Fit Page
-check "T28 the settings of a PDF have scrolling" on_screen 'content-desc="Scrolling"'
+check "T28 the sheet of a PDF has scrolling" on_screen 'content-desc="Scrolling"'
 turn Scrolling true
 back
 centre

@@ -145,6 +145,17 @@ final class Shelf implements Library {
             return scroll ? -1 : columns;
         }
 
+        /**
+         * The reader takes a typeface: 0 with serifs, 1 without, 2 their own. Returns whether font
+         * files of their own are to be chosen now: each time their own is taken anew - that is
+         * how others are chosen - and when there are no `files` yet.
+         */
+        boolean take(int which, boolean files) {
+            boolean choose = which == 2 && (typeface == 2 || !files);
+            typeface = Math.max(0, Math.min(2, which));
+            return choose;
+        }
+
         /** Whether what is read moves as one strip: `pictures` says that its pages are fixed ones. */
         boolean scrolled(boolean pictures) {
             return pictures ? scrollPages : scroll;
