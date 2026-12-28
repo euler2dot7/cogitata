@@ -73,19 +73,12 @@ open() {
     adb shell am start -W -a android.intent.action.VIEW -d "file:///sdcard/Books/$1" -n $app/.ReaderActivity >/dev/null 2>&1
     sleep "${2:-3}"
 }
-# The middle of a choice in the row of the look sheet that has a name.
-in_row() {
-    screen | awk -F'|' -v row="$1" -v choice="$2" '
-        function mid(box,    n, b) { n = split(box, b, /[^0-9]+/); x = int((b[2] + b[4]) / 2); y = int((b[3] + b[5]) / 2) }
-        $1 == row { mid($3); at = y }
-        $1 == choice || $2 == choice { mid($3); xs[++count] = x; ys[count] = y }
-        END { for (i = 1; i <= count; i++) if (at && ys[i] > at - 30 && ys[i] < at + 30) { print xs[i], ys[i]; exit } }'
-}
-
 release=$(adb shell getprop ro.build.version.release | tr -d '\r')
 echo "== old ($serial, Android $release, ${width}x$height): install"
 adb install -r "$here/build/out/cogitata-x86.apk" >/dev/null 2>&1
 adb shell pm clear $app >/dev/null
+# What the system said of itself while it started is not the app's: the log begins here.
+adb logcat -c
 adb shell setprop log.tag.cogitata DEBUG
 adb shell "rm -r /sdcard/Books /sdcard/Documents" >/dev/null 2>&1 || true
 adb shell mkdir /sdcard/Books
@@ -155,10 +148,10 @@ tap '|Appearance|' 1.5 || true
 check "T38 the look sheet is shown" on_screen 'Text size'
 shot look
 tap 'Theme: Sepia' 1.5 || true
-at=$(in_row Scrolling On) || true
-# shellcheck disable=SC2086
-[ -n "$at" ] && adb shell input tap $at
-sleep 1.5
+tap 'All settings' 1.5 || true
+check "T38 the screen of all settings is shown" on_screen 'Volume keys turn pages'
+shot settings
+tap 'Scrolling' 1.5 || true
 adb shell input keyevent 4
 sleep 1
 paper=$(adb shell screencap -p /sdcard/shot.png >/dev/null; adb pull /sdcard/shot.png "$shots/old-sepia.png" >/dev/null 2>&1; magick "$shots/old-sepia.png" -format '%[hex:p{20,200}]' info:)

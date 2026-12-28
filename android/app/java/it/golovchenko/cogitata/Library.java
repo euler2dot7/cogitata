@@ -51,5 +51,8 @@ interface Library {
     /** The look of the page, as the reader left it. */
     Shelf.Look look();
 
+    /** The look before the reader has chosen anything, on this device. */
+    Shelf.Look freshLook();
+
     void keep(Shelf.Look look);
 }

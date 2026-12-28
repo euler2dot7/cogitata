@@ -126,6 +126,11 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
         page.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r - l != or - ol || b - t != ob - ot) {
                 resized();
+                // What lies over the page of the look was made for the size the screen had:
+                // turned, it is made anew, once the screen is laid out.
+                if (sheets.shown() != Sheets.NONE) {
+                    page.post(() -> sheets.show(sheets.shown()));
+                }
             }
         });
         alone();
@@ -169,8 +174,10 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
     private String line() {
         Configuration system = getResources().getConfiguration();
         boolean night = (system.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        // (Asked of the book, not of what is shown: this is said before anything is.)
+        boolean pictures = book.fixed() && !book.asText;
         return look.line(page.getWidth(), page.getHeight(), getResources().getDisplayMetrics().density,
-                system.fontScale, night, space.cut);
+                system.fontScale, night, pictures, space.cut);
     }
 
     @Override
@@ -313,17 +320,15 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
         if (recoloured) {
             palette = new Ui.Palette(now.paper, now.ink, now.muted, now.link, now.selection);
             boolean shown = bars.shown();
-            boolean sheet = sheets.lookShown();
+            int sheet = sheets.shown();
             build();
             if (shown) {
                 bars.show(true);
             } else {
                 alone();
             }
-            if (sheet) {
-                // The reader is choosing a theme: the sheet they choose on stays, in the new colours.
-                sheets.look();
-            }
+            // The reader is choosing a theme: what they choose on stays, in the new colours.
+            sheets.show(sheet);
         }
         ambient.awake();
         bars.told();
@@ -592,9 +597,13 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
 
     // ----- Keys, and leaving ------------------------------------------------
 
+    /** A key of the volume is held that turns the page: its release is not the volume's either. */
+    private boolean turning;
+
     @Override
     public boolean onKeyDown(int key, KeyEvent event) {
-        if (over == null && !search.shown() && opened) {
+        boolean volume = key == KeyEvent.KEYCODE_VOLUME_DOWN || key == KeyEvent.KEYCODE_VOLUME_UP;
+        if (over == null && !search.shown() && opened && (!volume || turns(event))) {
             switch (key) {
                 case KeyEvent.KEYCODE_VOLUME_DOWN:
                 case KeyEvent.KEYCODE_PAGE_DOWN:
@@ -614,11 +623,27 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
         return super.onKeyDown(key, event);
     }
 
+    /**
+     * Whether a key of the volume turns the page: if the reader has it so, and nothing is
+     * sounding whose volume the key could be meant for. Asked as the key goes down, and the
+     * same for as long as it is held.
+     */
+    private boolean turns(KeyEvent event) {
+        if (event.getRepeatCount() == 0) {
+            turning = look.keysTurn(ambient.sounding());
+        }
+        return turning;
+    }
+
     @Override
     public boolean onKeyUp(int key, KeyEvent event) {
-        // The keys of the volume turned the page: they do not also ring.
+        // A key of the volume that turned the page does not also ring.
         boolean volume = key == KeyEvent.KEYCODE_VOLUME_DOWN || key == KeyEvent.KEYCODE_VOLUME_UP;
-        return (volume && over == null && opened) || super.onKeyUp(key, event);
+        if (volume && turning) {
+            turning = false;
+            return true;
+        }
+        return super.onKeyUp(key, event);
     }
 
     @Override

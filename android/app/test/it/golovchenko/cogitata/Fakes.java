@@ -107,6 +107,8 @@ final class Fakes {
         final Memory kept = new Memory(), places = new Memory();
         final Trees trees = new Trees();
         final File home;
+        /** The screen is a phone's. */
+        boolean small;
 
         Room() throws IOException {
             home = Files.createTempDirectory("home").toFile();
@@ -114,7 +116,7 @@ final class Fakes {
 
         /** A shelf on what is kept now: a second one is the app started again. */
         Library shelf() {
-            return new Shelf(kept, places, trees, home);
+            return new Shelf(kept, places, trees, home, small);
         }
     }
 

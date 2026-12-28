@@ -2,6 +2,7 @@ package it.golovchenko.cogitata;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -77,6 +78,30 @@ final class Dialogs {
                 .setNegativeButton(android.R.string.cancel, null).create();
         dialog.setOnDismissListener(d -> gone.run());
         show(dialog, field);
+    }
+
+    /** Told which of a few things was taken, by its number. */
+    interface Chosen {
+        void which(int number);
+    }
+
+    /**
+     * Ask which of a few things it shall be: the one `inForce` is marked, and one that is
+     * touched is taken at once. `dark`: the page is dark, and the box is to be dark too.
+     */
+    static void choose(Context screen, boolean dark, String title, String[] names, int inForce, Chosen chosen) {
+        new AlertDialog.Builder(screen, Newer.box(dark)).setTitle(title)
+                .setSingleChoiceItems(names, inForce, (d, which) -> {
+                    d.dismiss();
+                    chosen.which(which);
+                }).setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    /** Ask whether something that cannot be taken back shall be done. `question` says what. */
+    static void sure(Context screen, boolean dark, String question, Runnable yes) {
+        new AlertDialog.Builder(screen, Newer.box(dark)).setTitle(question)
+                .setPositiveButton(android.R.string.ok, (d, w) -> yes.run())
+                .setNegativeButton(android.R.string.cancel, null).show();
     }
 
     /** Show a box with the keyboard up, ready to be typed in. */

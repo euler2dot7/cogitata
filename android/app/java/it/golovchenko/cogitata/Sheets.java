@@ -8,8 +8,9 @@ import android.widget.FrameLayout;
 
 /**
  * What the bars call up over the page: the panel at the side, with the
- * contents and the marks, and the sheet that changes the look. Here is
- * what follows from what the reader chooses on them.
+ * contents and the marks, the short sheet that changes the look, and the
+ * screen of all settings. Here is what follows from what the reader
+ * chooses on them.
  */
 final class Sheets {
     /** What a choice asks of the screen that opened the book. */
@@ -27,8 +28,9 @@ final class Sheets {
     private final OwnFonts fonts;
     private final NotesFile notes;
     private final Asked asked;
-    /** The layer the sheet of the look was put on last. */
+    /** The layer the sheet of the look, or the screen of all settings, was put on last; and which it was. */
     private View sheet;
+    private int which;
 
     Sheets(Stage stage, Bars bars, Ambient ambient, OwnFonts fonts, NotesFile notes, Asked asked) {
         this.stage = stage;
@@ -68,29 +70,70 @@ final class Sheets {
                 true);
     }
 
-    /** Show the sheet that changes the look. */
+    /** What of the look is over the page: nothing, the short sheet, or the screen of all settings. */
+    static final int NONE = 0, SHEET = 1, ALL = 2;
+
+    /** Show the short sheet that changes the look. */
     void look() {
         bars.show(false);
         Context c = stage.screen();
-        State state = stage.state();
-        boolean fixed = state != null && state.fixedPages;
-        int most = Math.round(stage.root().getHeight() * 0.6f);
-        LookSheet look = new LookSheet(c, stage.palette(), stage.look(), stage.book(), stage.shelf().fonts(), fixed,
-                stage.space().below, most, this::chosen);
+        int most = Math.round(stage.root().getHeight() * 0.9f);
+        LookSheet look = new LookSheet(c, stage.palette(), stage.look(), fixed(), stage.space().below, most,
+                this::chosen);
         int width = Math.min(stage.root().getWidth(), Ui.dp(c, 520));
         sheet = stage.over(look, new FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL), false);
+        which = SHEET;
     }
 
-    /** Whether the sheet of the look is over the page: it is on the screen until something is done beside it. */
-    boolean lookShown() {
-        return sheet != null && sheet.getParent() != null;
+    /** Show the screen of all settings, in place of the page. */
+    void settings() {
+        bars.show(false);
+        Context c = stage.screen();
+        Space space = stage.space();
+        Settings all = new Settings(c, stage.palette(), stage.look(), stage.book(), stage.shelf().fonts(), fixed(),
+                Math.min(stage.root().getWidth(), Ui.dp(c, 640)), space.above, space.below, this::chosen, stage::close);
+        sheet = stage.over(all, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT), false);
+        which = ALL;
+    }
+
+    private boolean fixed() {
+        State state = stage.state();
+        return state != null && state.fixedPages;
+    }
+
+    /** What of the look is over the page: it is on the screen until something is done beside it. */
+    int shown() {
+        return sheet != null && sheet.getParent() != null ? which : NONE;
+    }
+
+    /** Show again what was over the page, made anew: the colours around it are others now. */
+    void show(int which) {
+        if (which == SHEET) {
+            look();
+        } else if (which == ALL) {
+            settings();
+        }
     }
 
     /** The reader has changed the look: keep it, and do what the change asks for. */
     private void chosen(int what) {
+        if (what == LookSheet.Chosen.RESET) {
+            stage.look().set(stage.shelf().freshLook());
+        }
         stage.shelf().keep(stage.look());
         switch (what) {
+            case LookSheet.Chosen.ALL:
+                settings();
+                break;
+            case LookSheet.Chosen.RESET:
+                // Everything the look says is told anew, and the rows show what is chosen now.
+                ambient.brightness();
+                ambient.rotation();
+                asked.relay();
+                settings();
+                break;
             case LookSheet.Chosen.PAGE:
                 asked.relay();
                 break;

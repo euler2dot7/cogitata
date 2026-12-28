@@ -3,6 +3,8 @@ package it.golovchenko.cogitata;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.app.AlertDialog;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
@@ -12,6 +14,7 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.PopupMenu;
+import android.widget.Switch;
 import java.util.Locale;
 
 /**
@@ -100,6 +103,32 @@ final class Newer {
         if (SYSTEM >= 23) {
             view.setForeground(drawn);
         }
+    }
+
+    /**
+     * The colours of a switch: of its knob when it is on and when it is off, and paler of what
+     * the knob slides in. From 5.0; before it a switch is as the system draws it.
+     */
+    static void colour(Switch turn, int on, int off) {
+        if (SYSTEM < 21) {
+            return;
+        }
+        int[][] when = {{android.R.attr.state_checked}, {}};
+        turn.getThumbDrawable().setTintList(new ColorStateList(when, new int[] {on, off}));
+        turn.getTrackDrawable().setTintList(new ColorStateList(when,
+                new int[] {on & 0x00FFFFFF | 0x66000000, off & 0x00FFFFFF | 0x4D000000}));
+    }
+
+    /**
+     * How a box that asks something looks: light or dark as the page is, with the ink of the
+     * page for what is marked in it (from 5.0; before it, the system's own light or dark box).
+     */
+    @SuppressWarnings("deprecation")
+    static int box(boolean dark) {
+        if (SYSTEM >= 21) {
+            return dark ? R.style.AskDark : R.style.Ask;
+        }
+        return dark ? AlertDialog.THEME_HOLO_DARK : AlertDialog.THEME_HOLO_LIGHT;
     }
 
     /** The language the reader has the device speak, as a tag: "it-IT". */

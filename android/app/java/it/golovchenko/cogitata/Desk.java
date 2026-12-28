@@ -33,6 +33,8 @@ final class Desk implements OpenBook, Portraits {
     private Runnable settler;
     private Watcher watcher;
 
+    /** How many times another view was asked for: counted on the screen's thread, read on the worker's. */
+    private volatile int views;
     // The worker's own; nothing else reads or writes these.
     private long book;
     private ParcelFileDescriptor file;
@@ -171,8 +173,11 @@ final class Desk implements OpenBook, Portraits {
     @Override
     public void view(String view, int w, int h) {
         settle();
+        // A slider that is moved asks for many looks one after another: only the last is
+        // laid out, not each on the way to it.
+        int asked = ++views;
         work.post(() -> {
-            if (book == 0) {
+            if (book == 0 || asked != views) {
                 return;
             }
             width = w;

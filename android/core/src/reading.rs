@@ -112,6 +112,8 @@ pub struct Reading {
     pub(crate) view: View,
     /// The language of the book, for its hyphenation.
     language: String,
+    /// Words of that language can be broken at the ends of lines.
+    breaks: bool,
     /// Shared with the book ([`book::Set`]): its text is set ragged.
     ragged: Rc<Cell<bool>>,
     /// A note of the book, laid out to be shown over the page, and the
@@ -191,11 +193,12 @@ impl Reading {
         place: Option<Locator>,
     ) -> Self {
         let fixed = book.pages().is_some();
-        let ragged = Rc::new(Cell::new(view.ragged));
+        let language = book.metadata().language.clone().unwrap_or_default();
+        let breaks = cogitata_hyphen::for_language(&language).is_some();
+        let ragged = Rc::new(Cell::new(view.ragged(breaks)));
         let book: Box<dyn BookSource> = Box::new(book::Set::new(book, Rc::clone(&ragged)));
         let fonts: Rc<dyn FontBackend> = Rc::new(FontSet::new(DeviceFonts::system(), FontNames::default()));
         let annotations = marks.unwrap_or_else(|| Annotations::empty(Box::new(MemoryStore::default())));
-        let language = book.metadata().language.clone().unwrap_or_default();
         let size = (view.width, view.height);
         let mut own_fonts = None;
         let dressed = dress(&fonts, &mut own_fonts, view.typeface);
@@ -221,6 +224,7 @@ impl Reading {
             dressed,
             view,
             language,
+            breaks,
             ragged,
             note: None,
             name: name.to_owned(),
@@ -269,10 +273,11 @@ impl Reading {
             self.session.set_hyphenator(rules.unwrap_or_else(|| Box::new(NoHyphenation)));
         }
         self.session.set_settings(view.settings(fixed));
-        if view.ragged != self.view.ragged {
+        let ragged = view.ragged(self.breaks);
+        if ragged != self.ragged.get() {
             // The book hands its chapters out set the other way from now
             // on: the one in view is read again, at the same place.
-            self.ragged.set(view.ragged);
+            self.ragged.set(ragged);
             self.session.restore(self.session.locator());
         }
         match &mut self.fixed {

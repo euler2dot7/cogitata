@@ -19,4 +19,12 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:colorAccent">@color/accent</item>
     </style>
+    <!-- A box that asks which of a few things it shall be, over a light page and over a
+         dark one: what is marked in it has the ink of the page, not a colour of its own. -->
+    <style name="Ask" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#FF1E1E1E</item>
+    </style>
+    <style name="AskDark" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#FFD6D3CD</item>
+    </style>
 </resources>

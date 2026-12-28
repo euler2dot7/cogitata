@@ -26,7 +26,7 @@ pub fn cover(path: &Path, name: &str, pixels: &mut [u32], width: u32, height: u3
         margins: 0,
         typeface: 0,
         insets: [0.0; 4],
-        ragged: false,
+        align: 1,
         hyphens: true,
         trim: false,
         fit_width: false,

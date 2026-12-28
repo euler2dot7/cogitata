@@ -64,12 +64,17 @@ final class Shelf implements Library {
         int theme = -1;
         /** Text size in points of the screen (dp), before the system's own scale. */
         float size = 18f;
-        int spacing = 1;
-        int margins = 1;
+        /** Which of the line spacings the core has, from 0 for the closest: a step of a slider. */
+        int spacing = 3;
+        /** Which of the margins, from 0 for the narrowest. */
+        int margins = 4;
         /** 0 with serifs, 1 without, 2 the reader's own font files. */
         int typeface;
-        /** The right edge of the text is left uneven. */
-        boolean ragged;
+        /**
+         * How lines end at the right: 0 at one edge where the words of the book can be broken and
+         * as they fall where they cannot, 1 always at one edge, 2 always as they fall.
+         */
+        int align;
         boolean hyphens = true;
         /** Fixed pages are shown without their empty margins. */
         boolean trim = true;
@@ -77,14 +82,53 @@ final class Shelf implements Library {
         boolean fitWidth;
         /** The text of a book is one strip that moves under the finger; else its pages are turned. */
         boolean scroll;
+        /** Fixed pages lie one after another on a strip that moves under the finger; else they are turned. */
+        boolean scrollPages;
         /** The columns of text side by side: 0 as many as are comfortable, 1 one, 2 two wherever they fit. */
         int columns;
         /** Which sides turn forward: 0 the right one, 1 both, 2 the left one. */
         int taps;
         /** The picture stays as it is when the phone is turned. */
         boolean locked;
+        /** The keys of the volume turn the pages. */
+        boolean volume = true;
         /** How bright the screen is, 0.01 to 1; less than 0: as the system has it. */
         float brightness = -1f;
+
+        /**
+         * The look before the reader has chosen anything. On a `small` screen - a phone's - the
+         * text is a little smaller, so that a line has its words, and a fixed page is as wide
+         * as the screen and moves under the finger: whole, it could not be read.
+         */
+        static Look fresh(boolean small) {
+            Look look = new Look();
+            if (small) {
+                look.size = 17f;
+                look.fitWidth = true;
+                look.scrollPages = true;
+            }
+            return look;
+        }
+
+        /** Take every choice of another look. */
+        void set(Look other) {
+            theme = other.theme;
+            size = other.size;
+            spacing = other.spacing;
+            margins = other.margins;
+            typeface = other.typeface;
+            align = other.align;
+            hyphens = other.hyphens;
+            trim = other.trim;
+            fitWidth = other.fitWidth;
+            scroll = other.scroll;
+            scrollPages = other.scrollPages;
+            columns = other.columns;
+            taps = other.taps;
+            locked = other.locked;
+            volume = other.volume;
+            brightness = other.brightness;
+        }
 
         /**
          * The reader chooses how many columns the text stands in. Columns are of pages that are
@@ -99,6 +143,19 @@ final class Shelf implements Library {
         /** The choice of columns that is in force, or -1 while the text is scrolled: then none is. */
         int columnsInForce() {
             return scroll ? -1 : columns;
+        }
+
+        /** Whether what is read moves as one strip: `pictures` says that its pages are fixed ones. */
+        boolean scrolled(boolean pictures) {
+            return pictures ? scrollPages : scroll;
+        }
+
+        /**
+         * Whether a key of the volume turns the page now. While something is `sounding` - music,
+         * a book read aloud by another app - the keys are the volume's, as everywhere else.
+         */
+        boolean keysTurn(boolean sounding) {
+            return volume && !sounding;
         }
 
         /** The theme in force: the one chosen, or the system's day or `night`. */
@@ -118,7 +175,7 @@ final class Shelf implements Library {
 
         /** Make the text larger or smaller by a factor, in whole points. Returns whether it is another size now. */
         boolean pinched(float factor) {
-            float now = Math.max(10f, Math.min(40f, Math.round(size * factor)));
+            float now = Math.max(Wire.Choices.SMALLEST, Math.min(Wire.Choices.LARGEST, Math.round(size * factor)));
             boolean other = now != size;
             size = now;
             return other;
@@ -127,9 +184,11 @@ final class Shelf implements Library {
         /**
          * The line the core takes: the size of the view, the look, what the screen keeps.
          * `density`, `scale` and `night` are the system's: pixels to a point, how much larger
-         * the reader wants all text, and whether it is dark now.
+         * the reader wants all text, and whether it is dark now. `pictures`: the pages of the
+         * book are fixed ones.
          */
-        String line(int width, int height, float density, float scale, boolean night, int[] insets) {
+        String line(int width, int height, float density, float scale, boolean night, boolean pictures,
+                int[] insets) {
             // Each number where the core looks for it.
             float[] n = new float[Wire.Line.COUNT];
             n[Wire.Line.WIDTH] = width;
@@ -144,11 +203,11 @@ final class Shelf implements Library {
             n[Wire.Line.TOP] = insets[1];
             n[Wire.Line.RIGHT] = insets[2];
             n[Wire.Line.BOTTOM] = insets[3];
-            n[Wire.Line.RAGGED] = ragged ? 1 : 0;
+            n[Wire.Line.ALIGN] = align;
             n[Wire.Line.HYPHENS] = hyphens ? 1 : 0;
             n[Wire.Line.TRIM] = trim ? 1 : 0;
             n[Wire.Line.FIT_WIDTH] = fitWidth ? 1 : 0;
-            n[Wire.Line.SCROLL] = scroll ? 1 : 0;
+            n[Wire.Line.SCROLL] = scrolled(pictures) ? 1 : 0;
             n[Wire.Line.COLUMNS] = columns;
             StringBuilder line = new StringBuilder();
             for (float number : n) {
@@ -167,9 +226,12 @@ final class Shelf implements Library {
     private final Folders folders;
     /** The folder of the app's own files. */
     private final File home;
+    /** The screen is a phone's: the look at first is made for it. */
+    private final boolean small;
 
     /** `kept`: the list of books and the look. `places`: the place in each book, by its id. */
-    Shelf(Store kept, Store places, Folders folders, File home) {
+    Shelf(Store kept, Store places, Folders folders, File home, boolean small) {
+        this.small = small;
         this.kept = kept;
         this.places = places;
         this.folders = folders;
@@ -437,40 +499,78 @@ final class Shelf implements Library {
 
     @Override
     public Look look() {
-        Look look = new Look();
+        Look look = freshLook();
         look.theme = whole("theme", look.theme);
         look.size = number("size", look.size);
-        look.spacing = whole("spacing", look.spacing);
-        look.margins = whole("margins", look.margins);
+        // Earlier versions had three line spacings and three margins: they are among the steps
+        // there are now, so what the reader chose then is the same on the page.
+        look.spacing = step("lineStep", "spacing", 2, 1, look.spacing, Wire.Choices.SPACINGS);
+        look.margins = step("marginStep", "margins", 2, 2, look.margins, Wire.Choices.MARGINS);
         look.typeface = whole("typeface", look.typeface);
-        look.ragged = is("ragged", look.ragged);
+        // ... and an edge that was straight or uneven: uneven stays so, straight is as suits the book.
+        look.align = has("align") ? within(whole("align", look.align), 3) : is("ragged", false) ? 2 : look.align;
         look.hyphens = is("hyphens", look.hyphens);
         look.trim = is("trim", look.trim);
         look.fitWidth = is("fitWidth", look.fitWidth);
         look.scroll = is("scroll", look.scroll);
-        look.columns = Math.max(0, Math.min(2, whole("columns", look.columns)));
-        look.taps = whole("taps", look.taps);
+        // ... and one choice of scrolling for text and for fixed pages: it was for both.
+        look.scrollPages = is(has("scrollPages") ? "scrollPages" : "scroll", look.scrollPages);
+        look.columns = within(whole("columns", look.columns), 3);
+        look.taps = within(whole("taps", look.taps), 3);
         look.locked = is("locked", look.locked);
+        look.volume = is("volume", look.volume);
         look.brightness = number("brightness", look.brightness);
         return look;
+    }
+
+    @Override
+    public Look freshLook() {
+        return Look.fresh(small);
     }
 
     @Override
     public void keep(Look look) {
         kept.put("theme", String.valueOf(look.theme));
         kept.put("size", String.valueOf(look.size));
-        kept.put("spacing", String.valueOf(look.spacing));
-        kept.put("margins", String.valueOf(look.margins));
+        kept.put("lineStep", String.valueOf(look.spacing));
+        kept.put("marginStep", String.valueOf(look.margins));
         kept.put("typeface", String.valueOf(look.typeface));
-        kept.put("ragged", String.valueOf(look.ragged));
+        kept.put("align", String.valueOf(look.align));
         kept.put("hyphens", String.valueOf(look.hyphens));
         kept.put("trim", String.valueOf(look.trim));
         kept.put("fitWidth", String.valueOf(look.fitWidth));
         kept.put("scroll", String.valueOf(look.scroll));
+        kept.put("scrollPages", String.valueOf(look.scrollPages));
         kept.put("columns", String.valueOf(look.columns));
         kept.put("taps", String.valueOf(look.taps));
         kept.put("locked", String.valueOf(look.locked));
+        kept.put("volume", String.valueOf(look.volume));
         kept.put("brightness", String.valueOf(look.brightness));
+        // What earlier versions kept under other names is kept under the new ones now.
+        kept.remove("spacing");
+        kept.remove("margins");
+        kept.remove("ragged");
+    }
+
+    private boolean has(String name) {
+        return kept.get(name, null) != null;
+    }
+
+    /** A choice among so many, from 0: one that there is not is the nearest that there is. */
+    private static int within(int choice, int count) {
+        return Math.max(0, Math.min(count - 1, choice));
+    }
+
+    /**
+     * A step of a slider, kept under `name`. An earlier version kept one of three choices under
+     * `old`: they are the steps `first`, and each `apart` from the one before.
+     */
+    private int step(String name, String old, int first, int apart, int fallback, int count) {
+        if (has(name)) {
+            return within(whole(name, fallback), count);
+        }
+        int before = whole(old, -1);
+        return before < 0 || before > 2 ? fallback : first + before * apart;
     }
 
     // A value that cannot be read is as one never kept: the look is then as at first.

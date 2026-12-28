@@ -17,7 +17,8 @@ test plan, and what was measured.
   app asks for no permission (but on Android before 6.0, where it reads the storage itself:
   see "Old systems"). Other apps can hand a book over ("open with"). With many books,
   a line finds one by a word. The app starts with the book that was being read.
-- **Reading:** a tap at the right or a stroke to the left turns the page; so do the volume keys.
+- **Reading:** a tap at the right or a stroke to the left turns the page; so do the volume keys
+  (unless that is switched off, and not while something is playing: then they are the volume's).
   A tap in the middle shows the bars. The book opens where it was left. Under the page: the
   time, the battery, the page, and the pages left in the chapter. The screen stays lit while
   pages are turned. A finger along the left edge sets the brightness. Along the foot of the
@@ -27,19 +28,25 @@ test plan, and what was measured.
   goes on when thrown, and a tap at a side glides on by a screen. Chapter follows chapter. A
   page is still a page: its number, a bookmark and the place kept are the same either way
   (but where two pages lie side by side, on a tablet on its side, scrolled text is one column
-  with pages of its own). The pages of a PDF or DjVu are scrolled by the same choice: they lie
-  one under another, each as large as when it was turned, and a tap at a side glides to the
-  next one.
+  with pages of its own). The pages of a PDF or DjVu can be scrolled too, by a choice of their
+  own: they lie one under another, each as large as when it was turned, and a tap at a side
+  glides to the next one. On a phone a PDF is so at first, and as wide as the screen.
 - **Notes of the book:** a tap on the number of a note shows the note over the foot of the page.
 - **Bars:** at the top, the title and the part. At the bottom, in reach of a thumb: a slider
   through the book and the page number (tap it to go to a page); contents, bookmarks and
   highlights; search; bookmark; the look.
-- **Look:** theme (as the system, light, sepia, dark, black), brightness, text size, typeface
-  (serif, sans, or font files of the reader's own), line spacing, margins, justified or ragged
-  text, hyphenation, scrolling, one column of text or two (two also on a tablet held upright,
-  where they fit; choosing either ends scrolling), which side of the screen turns the page (for the right hand, for one
-  thumb, for the left hand), and whether the screen turns with the device. Two fingers on a
-  page of text change its size.
+- **Look:** a short sheet over the foot of the page has what is changed often, and the page
+  shows each change as it is made: the theme as five small pages (as the system, light, sepia,
+  dark, black), the brightness with "Auto" for the system's own, and for text three sliders:
+  size, line spacing, margins. "All settings" on it leads to a screen of rows, as the system's
+  settings are: typeface (serif, sans, or font files of the reader's own), how lines end
+  (straight where words can be broken, always straight, or uneven), hyphenation, scrolling,
+  one column of text or two (two also on a tablet held upright, where they fit; choosing
+  either ends scrolling); for a PDF or DjVu how a page is fitted, whether its margins are cut,
+  scrolling, and a PDF as text; which side of the screen turns the page (for the right hand,
+  for one thumb, for the left hand), the volume keys, and whether the screen turns with the
+  device. "Reset to defaults" puts everything back. Two fingers on a page of text change its
+  size.
 - **Marks:** hold a word, then draw the selection out by its two handles. Highlight in four
   colours, write a note, copy, search for the words, share them, or hand them to another app
   (a dictionary, a translator). Tap a highlight to change or remove it. All marks can be
@@ -151,8 +158,9 @@ The shell (`app/java/it/golovchenko/cogitata`):
 - **`LibraryActivity`** and **`ReaderActivity`** are the two screens. The reading screen is
   divided by task - `Bars`, `SearchBar`, `Tools`, `NoteSheet`, `Sheets`, `OwnFonts`,
   `NotesFile`, `Ambient`, `Dialogs`, `Notice` - and each part knows the screen only as `Stage`.
-- **`PageView`** is the page and the hand on it; `Lists` and `LookSheet` are the panel and the
-  sheet. They show what they are told, and say what the hand did.
+- **`PageView`** is the page and the hand on it; `Lists`, `LookSheet` and `Settings` are the panel,
+  the sheet of the look and the screen of all settings. They show what they are told, and say
+  what the hand did.
 - What decides and needs no Android class is by itself and tested without a device:
   `Catalogue` (the order of the books), `Zones` (what a tap means), `Strip` (which pictures of
   scrolled text are kept while it moves, and where each is shown), `ToolsPlace`,

@@ -10,7 +10,12 @@ final class Parts {
         Context app = context.getApplicationContext();
         return new Shelf(new PrefStore(app.getSharedPreferences("shelf", Context.MODE_PRIVATE)),
                 new PrefStore(app.getSharedPreferences("places", Context.MODE_PRIVATE)),
-                folders(app), app.getFilesDir());
+                folders(app), app.getFilesDir(), small(app));
+    }
+
+    /** Whether the screen is a phone's: less than 600 points at its shorter side. */
+    private static boolean small(Context app) {
+        return app.getResources().getConfiguration().smallestScreenWidthDp < 600;
     }
 
     /**

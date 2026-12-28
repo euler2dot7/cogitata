@@ -169,7 +169,19 @@ final class Wire {
         static final int TWO = 67;
         static final int FOLDER_UP = 68;
         static final int EMPTY_FOLDER = 69;
-        static final int COUNT = 70;
+        static final int ALL_SETTINGS = 70;
+        static final int CONTROLS = 71;
+        static final int COLUMNS = 72;
+        static final int ONE_COLUMN = 73;
+        static final int TWO_COLUMNS = 74;
+        static final int TAPS_USUAL = 75;
+        static final int TAPS_BOTH = 76;
+        static final int TAPS_SWAPPED = 77;
+        static final int VOLUME_KEYS = 78;
+        static final int LOCK_ROTATION = 79;
+        static final int CROP_MARGINS = 80;
+        static final int RESET_DEFAULTS = 81;
+        static final int COUNT = 82;
     }
 
     static final class Field {
@@ -252,8 +264,8 @@ final class Wire {
         static final int TOP = 9;
         static final int RIGHT = 10;
         static final int BOTTOM = 11;
-        /** 1: the right edge of the text is left uneven. */
-        static final int RAGGED = 12;
+        /** How lines end at the right: 0 at one edge where words can be broken and as the words fall where they cannot, 1 always at one edge, 2 always as the words fall. */
+        static final int ALIGN = 12;
         /** 1: words are broken at the ends of lines. */
         static final int HYPHENS = 13;
         /** 1: fixed pages are shown without their empty margins. */
@@ -265,6 +277,18 @@ final class Wire {
         /** How many columns the text of a book is set in, side by side: 0 as many as are comfortable to read, 1 one, 2 two wherever two fit. */
         static final int COLUMNS = 17;
         static final int COUNT = 18;
+    }
+
+    static final class Choices {
+        private Choices() {}
+
+        // What there is to choose from, where both sides have to know how much.
+        /** The smallest and the largest text, in density-independent pixels. */
+        static final int SMALLEST = 10;
+        static final int LARGEST = 40;
+        /** How many line spacings there are, and how many margins: each a step, from 0. */
+        static final int SPACINGS = 9;
+        static final int MARGINS = 10;
     }
 
     /** The formats of books: what each is called, and which endings of a file's name say it. */

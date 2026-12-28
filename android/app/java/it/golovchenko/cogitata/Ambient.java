@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
+import android.media.AudioManager;
 import android.view.Window;
 import android.view.WindowManager;
 
@@ -61,6 +62,12 @@ final class Ambient {
     void rotation() {
         stage.screen().setRequestedOrientation(stage.look().locked ? ActivityInfo.SCREEN_ORIENTATION_LOCKED
                 : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+    }
+
+    /** Whether something is to be heard from the device now: music, or a book read aloud by another app. */
+    boolean sounding() {
+        AudioManager sound = (AudioManager) stage.screen().getSystemService(Context.AUDIO_SERVICE);
+        return sound != null && sound.isMusicActive();
     }
 
     /** The screen stays lit while the book is being read, and goes dark when it is left lying. */

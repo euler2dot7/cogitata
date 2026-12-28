@@ -263,8 +263,10 @@ numbers! {
         TOP = 9,
         RIGHT = 10,
         BOTTOM = 11,
-        /// 1: the right edge of the text is left uneven.
-        RAGGED = 12,
+        /// How lines end at the right: 0 at one edge where words can be
+        /// broken and as the words fall where they cannot, 1 always at one
+        /// edge, 2 always as the words fall.
+        ALIGN = 12,
         /// 1: words are broken at the ends of lines.
         HYPHENS = 13,
         /// 1: fixed pages are shown without their empty margins.
@@ -278,6 +280,19 @@ numbers! {
         /// 0 as many as are comfortable to read, 1 one, 2 two wherever
         /// two fit.
         COLUMNS = 17,
+    }
+}
+
+numbers! {
+    /// What there is to choose from, where both sides have to know how much.
+    choices {
+        /// The smallest and the largest text, in density-independent pixels.
+        SMALLEST = 10,
+        LARGEST = 40,
+        /// How many line spacings there are, and how many margins: each a
+        /// step, from 0.
+        SPACINGS = 9,
+        MARGINS = 10,
     }
 }
 
@@ -354,6 +369,18 @@ pub const TEXTS: &[(&str, Text)] = &[
     ("TWO", say::PAGE_TWO),
     ("FOLDER_UP", say::FOLDER_UP),
     ("EMPTY_FOLDER", say::EMPTY_FOLDER),
+    ("ALL_SETTINGS", say::ALL_SETTINGS),
+    ("CONTROLS", say::SETTINGS_CONTROLS),
+    ("COLUMNS", say::LOOK_COLUMNS),
+    ("ONE_COLUMN", say::COLUMNS_ONE),
+    ("TWO_COLUMNS", say::COLUMNS_TWO),
+    ("TAPS_USUAL", say::TAPS_USUAL),
+    ("TAPS_BOTH", say::TAPS_BOTH),
+    ("TAPS_SWAPPED", say::TAPS_SWAPPED),
+    ("VOLUME_KEYS", say::VOLUME_KEYS),
+    ("LOCK_ROTATION", say::LOCK_ROTATION),
+    ("CROP_MARGINS", say::CROP_MARGINS),
+    ("RESET_DEFAULTS", say::RESET_DEFAULTS),
 ];
 
 /// The texts of the interface in the language spoken, in the order of
@@ -412,6 +439,7 @@ pub fn java() -> String {
         ("Field", field::ABOUT, field::ALL, true),
         ("Flag", flag::ABOUT, flag::ALL, false),
         ("Line", line::ABOUT, line::ALL, true),
+        ("Choices", choices::ABOUT, choices::ALL, false),
     ] {
         out.push_str(&format!("    static final class {class} {{\n        private {class}() {{}}\n\n"));
         group(&mut out, about, "", all);

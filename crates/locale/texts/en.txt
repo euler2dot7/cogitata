@@ -352,6 +352,31 @@ rotation_locked <=12 = Locked
 look_show_as <=18 = Show as
 show_text <=12 = Text
 look_brightness <=18 = Brightness
+# --- The phone's settings as a list: a short panel over the page, then
+# a screen of rows, each a name with its value under it, or a switch.
+# The row that opens the screen with every setting; the title of that screen.
+all_settings <=28 = All settings
+# A heading over the settings of touch and keys.
+settings_controls <=18 = Controls
+# The name of a setting: how many columns of text stand side by side.
+look_columns <=18 = Columns
+# Its choices beside "Auto": one column, two columns.
+columns_one <=10 = One
+columns_two <=10 = Two
+# The choices of "Taps", each a line of its own: what a tap on the left
+# and on the right side of the page does (back a page, forward a page).
+taps_usual <=48 = Left side back, right side forward
+taps_both <=48 = Both sides forward
+taps_swapped <=48 = Left side forward, right side back
+# A switch: the phone's volume keys turn the pages.
+volume_keys <=44 = Volume keys turn pages
+# A switch: the picture stays as it is when the phone is turned.
+lock_rotation <=28 = Lock rotation
+# A switch: pages of a PDF or a scan are shown without their empty margins.
+crop_margins <=28 = Crop margins
+# Put every setting back to what it was at first. Also the question
+# asked before that is done.
+reset_defaults <=40 = Reset to defaults
 # --- The phone's own commands.
 # Take a whole folder of books into the list.
 add_a_folder <=24 = Add a folder

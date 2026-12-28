@@ -49,18 +49,56 @@ open() {
     sleep "${2:-2}"
 }
 log() { adb logcat -d -s cogitata; }
-# The middle of a choice in the row of the look sheet that has a name: "x y". The same word
-# (On, Off) stands in more than one row.
-in_row() {
-    screen | tr '>' '\n' | awk -v row="text=\"$1\"" -v choice="text=\"$2\"" '
-        function middle(line,    box, n) {
+# The look: a short sheet over the page, and the screen of all settings a row further.
+sheet() { centre; tap 'content-desc="Appearance"' 1; }
+all_settings() { tap 'content-desc="Appearance"' 1; tap 'text="All settings"' 1; }
+settings() { centre; all_settings; }
+back() { adb shell input keyevent BACK; sleep "${1:-0.8}"; }
+# Whether the switch in the row of a name is on: "true" or "false".
+switched() {
+    screen | tr '>' '\n' | awk -v row="content-desc=\"$1\"" '
+        function span(line,    box) {
             match(line, /bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"/)
-            n = split(substr(line, RSTART, RLENGTH), box, /[^0-9]+/)
-            x = int((box[2] + box[4]) / 2); y = int((box[3] + box[5]) / 2)
+            split(substr(line, RSTART, RLENGTH), box, /[^0-9]+/); top = box[3]; foot = box[5]
         }
-        index($0, row) { middle($0); at = y }
-        index($0, choice) { middle($0); xs[++count] = x; ys[count] = y }
-        END { for (i = 1; i <= count; i++) if (at && ys[i] > at - 40 && ys[i] < at + 40) { print xs[i], ys[i]; exit } }'
+        index($0, row) { span($0); from = top; to = foot; next }
+        /class="android.widget.Switch"/ && to && !said { span($0); if (top >= from && foot <= to) { said = ($0 ~ /checked="true"/) ? "true" : "false" } }
+        END { print said }'
+}
+# Turn the switch of a row on ("true") or off ("false").
+turn() { [ "$(switched "$1")" = "$2" ] || tap "content-desc=\"$1\"" "${3:-1.2}"; }
+# What is chosen in the row of a name: the words under it.
+chosen() {
+    screen | tr '>' '\n' | grep -o 'text="[^"]*"' | awk -v row="text=\"$1\"" 'found == 1 { said = substr($0, 7, length($0) - 7); found = 2 } $0 == row && !found { found = 1 } END { print said }'
+}
+# Take one of the choices of a row: a box asks which.
+take() { tap "text=\"$1\"" 0.8 && tap "text=\"$2\"" "${3:-1.2}"; }
+# Put the slider of a name at so many hundredths of its length.
+slide() {
+    local box
+    box=$(screen | grep -o "content-desc=\"$1\"[^>]*bounds=\"\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]\"" | head -1 |
+        grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | tr -c '0-9' ' ') || return 1
+    # shellcheck disable=SC2086
+    set -- $2 $box
+    [ $# = 5 ] || return 1
+    adb shell input tap $(($2 + ($4 - $2 - 1) * $1 / 100)) $((($3 + $5) / 2))
+    sleep 1.2
+}
+# Put it at a number, between the lowest and the highest it has: where to touch for it is
+# reckoned, then put right by what the slider says.
+slide_to() {
+    local share=$((($2 - $3) * 100 / ($4 - $3))) now
+    for _ in 1 2 3 4 5 6 7 8; do
+        slide "$1" $((share < 0 ? 0 : share > 100 ? 100 : share))
+        now=$(step "$1")
+        [ "$now" = "$2" ] && return 0
+        if [ "${now:-0}" -lt "$2" ]; then share=$((share + 2)); else share=$((share - 2)); fi
+    done
+    return 1
+}
+# The number that stands after the slider of a name.
+step() {
+    screen | tr '>' '\n' | awk -v row="content-desc=\"$1\"" 'found == 1 && match($0, /text="[0-9]+"/) { said = substr($0, RSTART + 6, RLENGTH - 7); found = 2 } index($0, row) && !found { found = 1 } END { print said }'
 }
 pixel() { adb exec-out screencap -p >"$shots/$device-pixel.png"; magick "$shots/$device-pixel.png" -format "%[hex:p{$1,$2}]" info:; }
 top() { adb shell dumpsys activity activities | grep -m1 topResumedActivity | grep -o "$app/[.A-Za-z]*" || true; }
@@ -102,6 +140,31 @@ adb shell "chmod 777 /sdcard/Android/data/$app $files; chmod 666 $files/*"
 # Android explains full screen once, over the page: say that it is understood.
 open "$(adb shell ls $files | grep -m1 -i '\.epub$' | grep -v notabook | tr -d '\r')" 3
 tap 'text="Got it"' 0.5 || true
+
+echo "== T40: the look at first, by the size of the screen"
+density=$(adb shell wm density | grep -o '[0-9]*' | tail -1)
+points=$((width * 160 / density))
+open "$(adb shell ls $files | grep -m1 -i '\.epub$' | grep -v notabook | tr -d '\r')" 2.5
+sheet
+size=$(step "Text size")
+back
+open "$(adb shell ls $files | grep -m1 -i '\.pdf$' | tr -d '\r')" 3
+settings
+fit=$(chosen Fit)
+strip=$(switched Scrolling)
+# A phone has less than 600 points at its shorter side: there a whole page of a PDF could not be read.
+shorter=$(((width < height ? width : height) * 160 / density))
+if [ "$shorter" -lt 600 ]; then
+    check "T40 on a phone: text of 17, a PDF as wide as the screen on a strip ($size, $fit, $strip)" test "$size $fit $strip" = "17 Width true"
+else
+    check "T40 on a tablet: text of 18, a PDF whole and turned ($size, $fit, $strip)" test "$size $fit $strip" = "18 Page false"
+fi
+adb exec-out screencap -p >"$shots/$device-settings-pdf.png"
+# Whole pages that are turned, and text of 18, for the tests that follow: they were written
+# for these, and scrolled pages have tests of their own (T28).
+take Fit Page
+turn Scrolling false
+back
 
 echo "== T1, T3: each format opens, and its pages turn"
 for kind in epub fb2 pdf djvu; do
@@ -163,8 +226,6 @@ sleep 1.2
 check "T10 the library speaks Russian" on_screen 'Открыть книгу'
 adb shell cmd locale set-app-locales $app --locales en-US
 
-sheet() { centre; tap 'content-desc="Appearance"' 1; }
-
 echo "== T14: a note is read over the page"
 open notes.fb2 2
 noted() { on_screen 'content-desc="Go to page"' && ! on_screen 'content-desc="Contents"'; }
@@ -196,23 +257,67 @@ check "T16 a finger along the left edge sets the brightness (${lit:-not set})" t
 centre
 low=$(middle 'content-desc="Contents"' | cut -d' ' -f2) || true
 check "T17 the bar of things to do is at the bottom (${low:-?} of $height)" test "${low:-0}" -gt $((height / 2))
-before=$(label)
 tap 'content-desc="Appearance"' 1
-check "T18 the look has alignment, hyphenation, taps and rotation" on_screen 'text="Hyphenation"'
-tap "text=\"$(printf '\u2192  \u2192')\"" 0.6
-adb shell input keyevent BACK
-sleep 0.6
+check "T41 the sheet has the themes, the light, and sliders for the text" eval 'on_screen "content-desc=\"Theme: Sepia\"" && on_screen "content-desc=\"Margins\""'
+adb exec-out screencap -p >"$shots/$device-sheet.png"
+# The sliders: the number after each says where it is, and the text on the page follows it.
+slide "Text size" 60
+slide "Line spacing" 100
+slide "Margins" 0
+adb exec-out screencap -p >"$shots/$device-sheet-moved.png"
+moved="$(step "Text size") $(step "Line spacing") $(step "Margins")"
+check "T41 the sliders are where they were put: size, line spacing, margins ($moved)" test "${moved%% *}" -ge 24 -a "${moved#* }" = "9 1"
+back
+sheet
+check "T41 and there again when the sheet is opened anew ($(step "Text size") $(step "Line spacing") $(step "Margins"))" test "$(step "Text size") $(step "Line spacing") $(step "Margins")" = "$moved"
+# (As they were for a tablet, for the tests that follow: text of 18, the fourth spacing, the fifth margin.)
+slide_to "Text size" 18 10 40 || true
+slide_to "Line spacing" 4 1 9 || true
+slide_to "Margins" 5 1 10 || true
+check "T41 put back: $(step "Text size") $(step "Line spacing") $(step "Margins")" test "$(step "Text size") $(step "Line spacing") $(step "Margins")" = "18 4 5"
+# The light: as the system has it until the slider is moved, and its again with "Auto".
+slide "Brightness" 80
+lit=$(adb shell dumpsys window windows | grep -o 'sbrt=[0-9.-]*' | head -1) || true
+tap 'content-desc="Brightness: Auto"' 0.8
+auto=$(adb shell dumpsys window windows | grep -o 'sbrt=[0-9.-]*' | head -1) || true
+check "T41 the slider of the light sets it, and \"Auto\" gives it back to the system (${lit:-not set}, then ${auto:-not set})" test -n "$lit" -a "$lit" != "${auto:-none}"
+back
+centre
+before=$(label)
+all_settings
+check "T18 the settings have alignment, hyphenation, taps and rotation" eval 'on_screen "text=\"Alignment\"" && on_screen "content-desc=\"Hyphenation\"" && on_screen "text=\"Taps\"" && on_screen "content-desc=\"Lock rotation\""'
+adb exec-out screencap -p >"$shots/$device-settings.png"
+take Taps "Both sides forward" 0.6
+back 0.6
 adb shell input tap $((width / 10)) $((height / 2))
 sleep 0.8
 centre
 after=$(label)
 check "T17 with taps for one hand the left side turns forward ($before, then $after)" test "${after%% *}" -gt "${before%% *}"
-tap 'content-desc="Appearance"' 1
-tap 'content-desc="Theme: Black"' 1.2
-tap 'text="Left"' 1
-tap 'text="Off"' 1
-adb shell input keyevent BACK
+# The keys of the volume turn the pages, unless the reader has it otherwise.
+centre
+adb shell input keyevent KEYCODE_VOLUME_DOWN
 sleep 0.8
+centre
+keyed=$(label)
+all_settings
+turn "Volume keys turn pages" false
+back
+adb shell input keyevent KEYCODE_VOLUME_DOWN
+sleep 0.8
+centre
+quiet=$(label)
+check "T42 a key of the volume turns the page ($after, then $keyed), and not once that is switched off ($quiet)" test "${keyed%% *}" -gt "${after%% *}" -a "$quiet" = "$keyed"
+all_settings
+turn "Volume keys turn pages" true
+back
+sheet
+tap 'content-desc="Theme: Black"' 1.2
+tap 'text="All settings"' 1
+take Alignment Left
+turn Hyphenation false
+adb exec-out screencap -p >"$shots/$device-settings-black.png"
+back
 paper=$(pixel 3 $((height / 2)))
 check "T18 the black theme is black (the page's edge is #$paper)" test "${paper:0:6}" = 000000
 adb exec-out screencap -p >"$shots/$device-black-ragged.png"
@@ -257,26 +362,24 @@ check "T21 the app is alive" alive
 echo "== T19: a PDF on a small screen"
 open "$pdf" 2.5
 for _ in 1 2 3; do next; sleep 0.5; done
-centre
-tap 'content-desc="Appearance"' 1
-check "T19 a PDF can fill the width and lose its margins" on_screen 'text="Trimmed"'
-tap 'text="Width"' 1.5
-adb shell input keyevent BACK
-sleep 0.8
-adb exec-out screencap -p >"$shots/$device-pdf-width.png"
 sheet
-tap 'text="Text"' 3
+check "T19 the sheet of a PDF has the themes and the light, and no sliders for text" eval 'on_screen "content-desc=\"Brightness\"" && ! on_screen "content-desc=\"Text size\""'
+adb exec-out screencap -p >"$shots/$device-sheet-pdf.png"
+tap 'text="All settings"' 1
+check "T19 a PDF can fill the width and lose its margins" on_screen 'content-desc="Crop margins"'
+take Fit Width 1.5
+back
+adb exec-out screencap -p >"$shots/$device-pdf-width.png"
+settings
+take "Show as" Text 3
 adb exec-out screencap -p >"$shots/$device-pdf-text.png"
 # Read as text, the book has the look of a book of text: its words can be broken at the ends of lines.
-sheet
-check "T19 the PDF is read as text, set like a book of text" on_screen 'text="Hyphenation"'
-# ("Pages" is also the name of the row that says how many stand side by side.)
-at=$(in_row "Show as" Pages) || true
-# shellcheck disable=SC2086
-adb shell input tap $at
-sleep 3
-sheet
-check "T19 and as its pages again" on_screen 'text="Trimmed"'
+settings
+check "T19 the PDF is read as text, set like a book of text" on_screen 'content-desc="Hyphenation"'
+take "Show as" Pages 3
+settings
+check "T19 and as its pages again" on_screen 'content-desc="Crop margins"'
+take Fit Page
 adb shell input keyevent BACK
 check "T19 the app is alive" alive
 
@@ -327,16 +430,10 @@ above=$(colours $((height - 12)))
 check "T27 a line along the foot of the page: $on_line colours on it, $above above it" test "$on_line" -ge 3 -a "$above" -le 2
 centre
 before=$(label)
-tap 'content-desc="Appearance"' 1
-adb shell input swipe $((width / 2)) $((height * 9 / 10)) $((width / 2)) $((height / 2)) 300
-sleep 0.8
-at=$(in_row Scrolling On) || true
-check "T26 the look of a book of text has scrolling (${at:-not found})" test -n "$at"
-# shellcheck disable=SC2086
-adb shell input tap $at
-sleep 1.2
-adb shell input keyevent BACK
-sleep 0.8
+all_settings
+check "T26 the settings of a book of text have scrolling" on_screen 'content-desc="Scrolling"'
+turn Scrolling true
+back
 adb logcat -c
 # A finger thrown up the page: the text goes on by more than the finger went.
 adb shell input swipe $((width / 2)) $((height * 3 / 4)) $((width / 2)) $((height / 4)) 90
@@ -359,15 +456,9 @@ tapped=$(label)
 check "T26 two taps at the side are two screens on ($thrown, then $tapped)" test "${tapped%% *}" -gt "${thrown%% *}"
 check "T26 the app is alive" alive
 # Pages again, for what follows: at the page the reader scrolled to.
-tap 'content-desc="Appearance"' 1
-adb shell input swipe $((width / 2)) $((height * 9 / 10)) $((width / 2)) $((height / 2)) 300
-sleep 0.8
-at=$(in_row Scrolling Off) || true
-# shellcheck disable=SC2086
-adb shell input tap $at
-sleep 1.2
-adb shell input keyevent BACK
-sleep 0.8
+all_settings
+turn Scrolling false
+back
 centre
 turned=$(label)
 check "T26 pages turned again, at the page that was scrolled to ($tapped, then $turned)" test "${turned%% *}" -ge "${tapped%% *}"
@@ -375,17 +466,10 @@ check "T26 pages turned again, at the page that was scrolled to ($tapped, then $
 echo "== T34: the text in two columns where the reader wants them"
 # Two columns of 16 times the text size (18), a gutter of 3 and the margins (24 each side)
 # fit where the screen is 680 points wide: a tablet held upright, not a phone.
-points=$((width * 160 / $(adb shell wm density | grep -o '[0-9]*' | tail -1)))
 choose() {
-    tap 'content-desc="Appearance"' 1
-    adb shell input swipe $((width / 2)) $((height * 9 / 10)) $((width / 2)) $((height / 2)) 300
-    sleep 0.8
-    at=$(in_row Pages "$1") || true
-    # shellcheck disable=SC2086
-    [ -n "$at" ] && adb shell input tap $at
-    sleep 1.2
-    adb shell input keyevent BACK
-    sleep 0.8
+    all_settings
+    take Columns "$1"
+    back
     centre
     label
 }
@@ -413,19 +497,15 @@ one=$(choose One)
 check "T34 one column again ($one)" test "${one#*–}" = "$one" -a -n "$one"
 auto=$(choose Auto)
 check "T34 and as many as are comfortable, as at first ($auto)" test -n "$auto"
-# Scrolled text is one strip. The row is there all the same, and a choice made in it has the
-# pages turned again: or the reader would choose two and see one.
-tap 'content-desc="Appearance"' 1
-adb shell input swipe $((width / 2)) $((height * 9 / 10)) $((width / 2)) $((height / 2)) 300
-sleep 0.8
-at=$(in_row Scrolling On) || true
-# shellcheck disable=SC2086
-adb shell input tap $at
-sleep 1.2
-there=$(in_row Pages Two) || true
-adb shell input keyevent BACK
-sleep 0.8
-check "T34 scrolled text has the row too (${there:-not found})" test -n "$there"
+# Scrolled text is one strip. The row of the columns is there all the same, with nothing
+# chosen in it, and a choice made in it has the pages turned again: or the reader would
+# choose two and see one.
+all_settings
+turn Scrolling true
+none=$(chosen Columns)
+adb exec-out screencap -p >"$shots/$device-settings-scrolled.png"
+back
+check "T34 scrolled text has the row of the columns too, with none chosen in it (after it: $none)" test "$none" = Controls -o "$none" = "Show as"
 
 echo "== T36: scrolled text stops where the book begins and ends"
 # A short book, thrown past its end and back past its beginning. The pictures of the strip
@@ -463,25 +543,22 @@ if [ "$points" -ge 680 ]; then
 else
     check "T34 two columns chosen while the text is scrolled: a page is shown ($again)" test -n "$again"
 fi
+all_settings
+check "T34 and the scrolling is off ($(switched Scrolling))" test "$(switched Scrolling)" = false
+back
+centre
 auto=$(choose Auto)
 check "T34 the app is alive after it" alive
 check "T34 the app is alive" alive
 
 echo "== T28: the pages of a PDF scrolled one after another"
 open "$pdf" 3
-sheet
+settings
 # Whole pages, which are turned unless they are scrolled.
-at=$(in_row Fit Page) || true
-# shellcheck disable=SC2086
-adb shell input tap $at
-sleep 1.2
-at=$(in_row Scrolling On) || true
-check "T28 the look of a PDF has scrolling (${at:-not found})" test -n "$at"
-# shellcheck disable=SC2086
-adb shell input tap $at
-sleep 1.2
-adb shell input keyevent BACK
-sleep 0.8
+take Fit Page
+check "T28 the settings of a PDF have scrolling" on_screen 'content-desc="Scrolling"'
+turn Scrolling true
+back
 centre
 before=$(label)
 centre
@@ -571,12 +648,23 @@ check "T30 another book opened from outside takes the screen of the first ($read
 check "T30 the app is alive" alive
 # Pages turned again, for what follows.
 open "$pdf" 3
-sheet
-at=$(in_row Scrolling Off) || true
-# shellcheck disable=SC2086
-adb shell input tap $at
-sleep 1.2
-adb shell input keyevent BACK
+settings
+turn Scrolling false
+back
+
+echo "== T43: everything as at first"
+open "$book" 2.5
+settings
+tap 'text="Reset to defaults"' 0.8
+check "T43 it is asked first" on_screen 'text="OK"'
+tap 'text="OK"' 1.5
+reset="$(chosen Alignment) $(switched Hyphenation) $(chosen Taps)"
+check "T43 the settings are as at first ($reset)" test "$reset" = "Auto true Left side back, right side forward"
+back
+adb exec-out screencap -p >"$shots/$device-reset.png"
+paper=$(pixel 3 $((height / 2)))
+check "T43 and the page is light again, by day (#$paper)" test "${paper:0:6}" = FBFAF7
+check "T43 the app is alive" alive
 
 echo "== T11: size and memory"
 open "$book" 2
