@@ -67,9 +67,10 @@ switched() {
 }
 # Turn the switch of a row on ("true") or off ("false").
 turn() { [ "$(switched "$1")" = "$2" ] || tap "content-desc=\"$1\"" "${3:-1.2}"; }
-# What is chosen in the row of a name: the words under it.
+# What is chosen in the row of a name: the words under it. (What has no words - a line
+# between rows, a switch - is passed over.)
 chosen() {
-    screen | tr '>' '\n' | grep -o 'text="[^"]*"' | awk -v row="text=\"$1\"" 'found == 1 { said = substr($0, 7, length($0) - 7); found = 2 } $0 == row && !found { found = 1 } END { print said }'
+    screen | tr '>' '\n' | grep -o 'text="[^"][^"]*"' | awk -v row="text=\"$1\"" 'found == 1 { said = substr($0, 7, length($0) - 7); found = 2 } $0 == row && !found { found = 1 } END { print said }'
 }
 # Take one of the choices of a row: a box asks which.
 take() { tap "text=\"$1\"" 0.8 && tap "text=\"$2\"" "${3:-1.2}"; }
