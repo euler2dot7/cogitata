@@ -17,7 +17,7 @@ use std::thread::ThreadId;
 
 use cogitata_annotations::{AnnotationId, Annotations, FileStore, HighlightColor, MemoryStore};
 use cogitata_engine::{explain, progress_marks, progress_read, Activation, Ahead, Excerpt, NoHyphenation};
-use cogitata_engine::{ProgressLine, Session};
+use cogitata_engine::{ProgressLine, Results, Session};
 use cogitata_fonts::{FontBackend, FontNames, FontSet};
 use cogitata_locale::say;
 use cogitata_model::{BookError, BookSource, LinkId, Locator, PageSource, TocEntry};
@@ -45,6 +45,9 @@ pub enum Outcome {
     Mark(u64),
     /// A note of the book is ready to be shown where the reader is.
     Note,
+    /// The list of the places found has grown, or is complete; and there
+    /// may be more to do in a quiet moment.
+    Found,
 }
 
 impl Outcome {
@@ -58,6 +61,7 @@ impl Outcome {
             Outcome::More => came::MORE,
             Outcome::Mark(_) => came::MARK,
             Outcome::Note => came::NOTE,
+            Outcome::Found => came::FOUND,
         };
         match self {
             Outcome::Mark(id) => i64::from(kind) | ((id as i64) << 8),
@@ -122,6 +126,11 @@ pub struct Reading {
     /// The pages of the book in the view, where they are pictures;
     /// `None` for a book of text, which the session lays out.
     pub(crate) fixed: Option<Pages>,
+    /// The words that were looked for last, while they are found.
+    sought: Option<String>,
+    /// All the places where they stand, once the reader asked for the
+    /// list: made in quiet moments ([`Reading::look_on`]).
+    pub(crate) places: Option<Results>,
     /// Who draws those pages beside the reading, once one was wanted,
     /// and how the book is opened for it. Without the second, pages are
     /// drawn here, between what the reader asks for.
@@ -212,6 +221,8 @@ impl Reading {
         Self {
             progress: ProgressLine::new(progress_marks(&session)),
             fixed: Pages::of(&session, &view),
+            sought: None,
+            places: None,
             drawer: None,
             again: None,
             moving: false,
@@ -430,7 +441,7 @@ impl Reading {
                 let removed = self.session.remove_annotation(mark);
                 changed(self.kept(removed).unwrap_or(false))
             }
-            ask::QUIET => self.quiet(),
+            ask::QUIET => self.look_on().unwrap_or_else(|| self.quiet()),
             ask::PAGE => changed(self.go_to_page(id.max(1) as usize - 1)),
             ask::SELECT_WORD => changed(self.session.select_word(x, y)),
             ask::SELECT_TO => changed(self.session.extend_selection(x, y)),
@@ -487,7 +498,12 @@ impl Reading {
                 )
             }
             ask::FIT => changed(self.fixed.as_mut().is_some_and(|pages| pages.fit(&mut self.session))),
-            ask::END_SEARCH => changed(self.fixed.as_mut().is_some_and(Pages::end_search)),
+            ask::END_SEARCH => {
+                (self.sought, self.places) = (None, None);
+                changed(self.fixed.as_mut().is_some_and(Pages::end_search))
+            }
+            ask::PLACES => self.list_places(),
+            ask::TO_PLACE => changed(self.go_to_place(id)),
             ask::REST => {
                 if let Some(pages) = &mut self.fixed {
                     pages.rest();
@@ -538,6 +554,40 @@ impl Reading {
         } else {
             Outcome::Changed
         }
+    }
+
+    /// The reader asks for all the places where the words looked for
+    /// stand: the list is begun, unless it is there already.
+    fn list_places(&mut self) -> Outcome {
+        let Some(words) = &self.sought else { return Outcome::Nothing };
+        match self.places.get_or_insert_with(|| Results::new(words)).done() {
+            true => Outcome::Found,
+            false => Outcome::More,
+        }
+    }
+
+    /// Use a quiet moment for that list, which the reader is waiting for:
+    /// it comes before the rest. `None`: there is nothing to do for it.
+    fn look_on(&mut self) -> Option<Outcome> {
+        if self.places.as_ref().is_none_or(Results::done) || self.drawer.as_ref().is_some_and(Drawer::is_gone)
+        {
+            return None;
+        }
+        // Pages go on being drawn beside the reading meanwhile, and are shown as they come.
+        if self.take_drawn() {
+            return Some(Outcome::Changed);
+        }
+        if self.fixed.as_ref().is_some_and(|pages| !pages.measuring()) {
+            self.ask_ahead();
+        }
+        let grown = self.places.as_mut()?.look_on(&self.session);
+        Some(if grown { Outcome::Found } else { Outcome::More })
+    }
+
+    /// To a place of the list, by its number; the search goes on from it.
+    fn go_to_place(&mut self, number: i64) -> bool {
+        let (Some(places), Ok(number)) = (&self.places, usize::try_from(number)) else { return false };
+        places.go_to(number, &mut self.session, self.fixed.as_mut().map(Pages::paged_mut)).is_some()
     }
 
     /// A finger came down and up at a point: what is there, in the order
@@ -629,6 +679,11 @@ impl Reading {
             None => (!self.session.find(words, forward)).then(|| say::not_found(words.trim())),
         };
         let found = missing.is_none();
+        // The list of places is of these words, or there is none.
+        self.sought = Some(words.trim().to_owned()).filter(|words| found && !words.is_empty());
+        if self.places.as_ref().map(Results::query) != self.sought.as_deref() {
+            self.places = None;
+        }
         if !words.trim().is_empty() {
             self.notice = missing.or(self.notice.take());
         }

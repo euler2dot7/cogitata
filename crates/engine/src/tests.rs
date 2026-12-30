@@ -894,7 +894,7 @@ mod fixed_pages {
     use cogitata_render::Theme;
 
     use super::{settings, BlockFont};
-    use crate::{Ahead, Arrangement, Limits, PageMode, PageView, Paged, Session, Stretch, Zoom};
+    use crate::{Ahead, Arrangement, Limits, PageMode, PageView, Paged, Results, Session, Stretch, Zoom};
 
     /// Nine blank pages of 400 x 600 points with a line of text each;
     /// each is a chapter of its own. It counts how often a page is drawn.
@@ -992,6 +992,51 @@ mod fixed_pages {
         assert_eq!(paged.view.current_page(), 6, "not pulled back to the session's page");
         paged.lead(&mut session);
         assert_eq!(session.locator(), Locator::chapter_start(6));
+    }
+
+    #[test]
+    fn the_places_found_on_the_pages_are_listed_and_gone_to() {
+        let (mut session, mut paged, _) = open(None);
+        paged.search(session.book().pages().unwrap(), "Words of");
+        let mut list = Results::new("Words of");
+        // Eight pages at a time: the first places are worth showing at once, and so is the end.
+        assert!(list.look_on(&session) && !list.done());
+        assert_eq!((list.places().len(), list.summary().as_str()), (8, "“Words of”: 8 places so far…"));
+        assert!(list.look_on(&session) && list.done());
+        assert_eq!(list.summary(), "“Words of”: 9 places");
+        assert_eq!(list.places()[6].context(), "words of page 7");
+        assert_eq!((list.places()[6].page(&session), list.current(&session, Some(&paged))), (6, Some(0)));
+        // The session goes along, and the search goes on from the place gone to.
+        let told = list.go_to(6, &mut session, Some(&mut paged)).unwrap();
+        assert!(told.contains("page 7"), "{told}");
+        assert_eq!((paged.view.current_page(), session.locator().chapter), (6, 6));
+        paged.search_next(session.book().pages().unwrap(), true);
+        assert_eq!(list.current(&session, Some(&paged)), Some(7));
+        assert!(list.go_to(9, &mut session, Some(&mut paged)).is_none(), "there is no tenth place");
+        assert_eq!(paged.view.current_page(), 7);
+    }
+
+    #[test]
+    fn the_places_found_in_a_text_are_listed_a_chapter_at_a_time() {
+        let mut session = super::open(None);
+        assert!(session.find("p1", true));
+        let mut list = Results::new("p1");
+        assert_eq!(list.summary(), "Looking for “p1”…");
+        assert!(list.look_on(&session));
+        assert_eq!((list.places().len(), list.current(&session, None)), (3, Some(0)));
+        assert!(!list.look_on(&session), "nothing in the chapter that cannot be read: nothing to show");
+        assert!(list.look_on(&session) && list.done() && !list.look_on(&session));
+        assert_eq!((list.places().len(), list.places()[4].context()), (6, "c2p10"));
+        assert_eq!(list.go_to(4, &mut session, None).as_deref(), Some(""));
+        assert_eq!((session.locator().chapter, list.current(&session, None)), (2, Some(4)));
+        assert!(session.find("p1", true));
+        assert_eq!(list.current(&session, None), Some(5));
+        // Words that are nowhere: the whole book is looked through, and that is said.
+        let mut none = Results::new("zebra");
+        while !none.done() {
+            none.look_on(&session);
+        }
+        assert_eq!(none.summary(), "“zebra” not found");
     }
 
     #[test]

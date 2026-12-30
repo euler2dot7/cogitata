@@ -237,6 +237,15 @@ impl Pages {
         (!found).then_some(said)
     }
 
+    /// The pages with their text, for the list of places a search found.
+    pub fn paged(&self) -> &Paged {
+        &self.paged
+    }
+
+    pub fn paged_mut(&mut self) -> &mut Paged {
+        &mut self.paged
+    }
+
     /// The search is over. `true` if something was marked for it.
     pub fn end_search(&mut self) -> bool {
         let searching = self.paged.searching();

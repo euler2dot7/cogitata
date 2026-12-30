@@ -38,8 +38,6 @@ mod pdf;
 #[cfg(feature = "gui")]
 mod reader;
 #[cfg(feature = "gui")]
-mod results;
-#[cfg(feature = "gui")]
 mod sidebar;
 #[cfg(feature = "tui")]
 mod terminal;

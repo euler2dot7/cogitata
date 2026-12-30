@@ -25,6 +25,9 @@ interface OpenBook {
          */
         void stripped(Bitmap page, State state);
 
+        /** There is more in the list of all the places found, or it is complete: it can be asked for again. */
+        void found();
+
         /** The book cannot be used any more. */
         void broken();
     }

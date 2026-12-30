@@ -45,7 +45,7 @@ final class Sheets {
     void panel(int tab) {
         bars.show(false);
         Context c = stage.screen();
-        int width = Math.min(Ui.dp(c, 360), Math.round(stage.root().getWidth() * 0.88f));
+        int width = Ui.side(c, stage.root().getWidth());
         Space space = stage.space();
         Lists lists = new Lists(c, stage.palette(), stage.desk(), tab, space.above, space.below, new Lists.Chosen() {
             @Override

@@ -35,6 +35,10 @@ test plan, and what was measured.
 - **Bars:** at the top, the title and the part. At the bottom, in reach of a thumb: a slider
   through the book and the page number (tap it to go to a page); contents, bookmarks and
   highlights; search; bookmark; the look.
+- **Search:** the bar that is searched with goes to the next place or the one before. Its last
+  button opens a list of all the places found, each with the text around it and its page; it
+  fills while the book is looked through. A touch on a row goes there, and the search goes on
+  from that place.
 - **Look:** a short sheet over the foot of the page has what is changed often, and the page
   shows each change as it is made: the theme as five small pages (as the system, light, sepia,
   dark, black), the brightness with "Auto" for the system's own, and for text three sliders
@@ -60,9 +64,9 @@ test plan, and what was measured.
   text, set like any other book. A tablet on its side shows two pages. A locked PDF asks for
   its password.
 
-Not yet: highlights, selection and links on PDF and DjVu pages; a list of all places a search
-found; remembering a password. A book in a folder that Android does not let be read in its
-place is copied to the app's cache while it is read (one book at a time).
+Not yet: highlights, selection and links on PDF and DjVu pages; remembering a password. A book
+in a folder that Android does not let be read in its place is copied to the app's cache while
+it is read (one book at a time).
 
 Known limits there, found by review and not yet dealt with:
 
@@ -123,8 +127,8 @@ chooser of files (before 4.4) or of folders (before 5.0) the app shows the stora
   the look, the record of the state, what a tap means. No test library is used.
 - `test.sh` installs the APK, opens each format, turns pages, checks the place after a restart,
   the contents, a bookmark, a note of the book, the tools of a selection, the brightness, the
-  look, a PDF made larger, searched and read as text, a folder of books and the language, and
-  measures time, size and memory. The two emulators (Android 14) are made by `emulator.sh` in
+  look, a PDF made larger, searched and read as text, the list of places found, a folder of
+  books and the language, and measures time, size and memory. The two emulators (Android 14) are made by `emulator.sh` in
   `android/build/avd`.
 
 ## How it is made
@@ -159,9 +163,9 @@ The shell (`app/java/it/golovchenko/cogitata`):
 - **`LibraryActivity`** and **`ReaderActivity`** are the two screens. The reading screen is
   divided by task - `Bars`, `SearchBar`, `Tools`, `NoteSheet`, `Sheets`, `OwnFonts`,
   `NotesFile`, `Ambient`, `Dialogs`, `Notice` - and each part knows the screen only as `Stage`.
-- **`PageView`** is the page and the hand on it; `Lists`, `LookSheet` and `Settings` are the panel,
-  the sheet of the look and the screen of all settings. They show what they are told, and say
-  what the hand did.
+- **`PageView`** is the page and the hand on it; `Lists`, `Places`, `LookSheet` and `Settings` are the
+  panel of the contents and marks, the list of places found, the sheet of the look and the
+  screen of all settings. They show what they are told, and say what the hand did.
 - What decides and needs no Android class is by itself and tested without a device:
   `Catalogue` (the order of the books), `Zones` (what a tap means), `Strip` (which pictures of
   scrolled text are kept while it moves, and where each is shown), `ToolsPlace`,

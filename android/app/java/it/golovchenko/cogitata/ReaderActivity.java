@@ -303,6 +303,7 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
             Log.d(OpenBook.TAG, "first page " + (SystemClock.uptimeMillis() - started) + " ms after the screen was made");
         }
         boolean recoloured = first || now.paper != state.paper;
+        boolean counted = !first && state.counting && !now.counting;
         state = now;
         page.show(next, now, answer);
         if (!now.place.equals(book.place)) {
@@ -332,6 +333,10 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
         }
         ambient.awake();
         bars.told();
+        if (counted) {
+            // The places found have their pages by the count, as everything has.
+            search.found();
+        }
         if (!now.notice.isEmpty()) {
             tell(now.notice);
         }
@@ -344,6 +349,11 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
         if (opened && book != null) {
             shelf.keep(book);
         }
+    }
+
+    @Override
+    public void found() {
+        search.found();
     }
 
     @Override
@@ -649,8 +659,12 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
+        boolean listing = search.listing();
         if (close()) {
-            desk.act(Core.DESELECT, 0, 0, 0, null);
+            // (What a search found stays marked under the list of places: the search goes on from it.)
+            if (!listing) {
+                desk.act(Core.DESELECT, 0, 0, 0, null);
+            }
         } else if (search.shown()) {
             search.end();
         } else if (bars.shown()) {

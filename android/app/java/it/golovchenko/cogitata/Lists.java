@@ -128,7 +128,7 @@ final class Lists extends LinearLayout {
         }
     }
 
-    private static String field(String[] row, int field) {
+    static String field(String[] row, int field) {
         return field < row.length ? row[field] : "";
     }
 

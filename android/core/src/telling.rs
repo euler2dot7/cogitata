@@ -149,7 +149,8 @@ impl Reading {
         format!("{} {}", point(first), point(last))
     }
 
-    /// The contents, the bookmarks or the highlights, a record for each.
+    /// The contents, the bookmarks, the highlights or the places found, a
+    /// record for each.
     pub fn list(&self, which: i32) -> String {
         match which {
             list::CONTENTS => {
@@ -184,6 +185,15 @@ impl Reading {
                     record(&[mark.id.0.to_string(), page.to_string(), colour, words, mark.note.clone()])
                 }))
             }
+            list::FOUND => {
+                let Some(found) = &self.places else { return String::new() };
+                let here = found.current(&self.session, self.fixed.as_ref().map(Pages::paged));
+                records(found.places().iter().enumerate().map(|(number, place)| {
+                    let page = (place.page(&self.session) + 1).to_string();
+                    let is_here = u8::from(here == Some(number)).to_string();
+                    record(&[page.as_str(), is_here.as_str(), place.context()])
+                }))
+            }
             _ => String::new(),
         }
     }
@@ -202,6 +212,10 @@ impl Reading {
                     let (width, height) = note.size();
                     format!("{} {}", width.ceil(), height.ceil().min(NOTE_MOST))
                 }
+                None => String::new(),
+            },
+            text::FOUND => match &self.places {
+                Some(found) => record(&[u8::from(found.done()).to_string(), found.summary()]),
                 None => String::new(),
             },
             _ => String::new(),

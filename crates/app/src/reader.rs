@@ -29,12 +29,11 @@ use crate::look::{Margins, Spacing, Typeface};
 use crate::menu::{Menu, MenuHit, MenuItem};
 use crate::notes::{NoteBox, NotePage, NoteText};
 use crate::opener::Opener;
-use crate::results::{Place, Results};
 use crate::sidebar::{self, Hit, Row, Sidebar, Tab};
 use crate::topbar::TopBar;
 use crate::topbar::{BarButton, BarState};
 use crate::turner::PageTurner;
-use cogitata_engine::{Ahead, Arrangement, PageView, Paged, ProgressLine, Trimming, Zoom};
+use cogitata_engine::{Ahead, Arrangement, PageView, Paged, ProgressLine, Results, Trimming, Zoom};
 
 pub const THEMES: [(&str, Theme); 3] =
     [("light", Theme::LIGHT), ("sepia", Theme::SEPIA), ("dark", Theme::DARK)];
@@ -74,8 +73,6 @@ const WHEEL_LINES: f32 = 3.0;
 /// The text of a book, and of a note, moves a line per notch: the eye
 /// keeps its place in what it is reading.
 const WHEEL_TEXT_LINES: f32 = 1.0;
-/// How often a list of places that is being made is drawn again.
-const LIST_INTERVAL: Duration = Duration::from_millis(100);
 /// Rows a list moves for one wheel event at most.
 const WHEEL_MAX_ROWS: f32 = 8.0;
 
@@ -264,9 +261,8 @@ pub struct Reader {
     /// What the status line says for as long as a search is in hand.
     search_status: Option<String>,
     /// The list of all the places where those words stand, once it was
-    /// asked for, and when it was last shown.
+    /// asked for.
     results: Option<Results>,
-    listed: Instant,
     /// The menu, while it is open.
     menu: Option<Menu>,
     /// The panel of how the book looks, while it is open.
@@ -354,7 +350,6 @@ impl Reader {
             text_search: None,
             search_status: None,
             results: None,
-            listed: Instant::now(),
             menu: None,
             look: None,
             count_due: Instant::now() + COUNT_DELAY,
@@ -1064,47 +1059,19 @@ impl Reader {
         let Some(results) = self.results.as_mut().filter(|results| shown && !results.done()) else {
             return false;
         };
-        // A list that was empty shows its first places at once.
-        let first = results.places().is_empty();
-        let found = results.look_on(&self.session);
-        if results.done() || (found && first) || self.listed.elapsed() >= LIST_INTERVAL {
-            self.listed = Instant::now();
+        if results.look_on(&self.session) {
             self.refresh_drawer();
             self.repaint = true;
         }
         true
     }
 
-    /// The place in the list that the search is at.
-    fn current_result(&self) -> Option<usize> {
-        let places = self.results.as_ref()?.places();
-        match &self.pages {
-            Some(paged) => {
-                let at = paged.current_hit()?;
-                places.iter().position(|p| matches!(p, Place::Page { page, nth, .. } if (*page, *nth) == at))
-            }
-            None => places
-                .iter()
-                .position(|place| matches!(place, Place::Text(found) if self.session.is_at(found))),
-        }
-    }
-
     /// Go to one of the places in the list; the search goes on from it.
     fn go_to_result(&mut self, index: usize) {
-        let Some(place) = self.results.as_ref().and_then(|results| results.places().get(index)) else {
-            return;
-        };
-        match place {
-            Place::Text(found) => {
-                self.session.go_to_found(found);
-            }
-            &Place::Page { page, nth, .. } => {
-                if let (Some(paged), Some(source)) = (&mut self.pages, self.session.book().pages()) {
-                    let status = paged.go_to_hit(source, page, nth);
-                    self.search_status = Some(status);
-                }
-                self.lead_session();
-            }
+        let Some(results) = &self.results else { return };
+        let told = results.go_to(index, &mut self.session, self.pages.as_mut());
+        if let Some(status) = told.filter(|told| !told.is_empty()) {
+            self.search_status = Some(status);
         }
     }
 
@@ -1642,16 +1609,14 @@ impl Reader {
             }
             Tab::Search => {
                 for found in self.results.iter().flat_map(|results| results.places()) {
-                    let page = match found {
-                        Place::Text(found) => session.book_page_of(&found.start),
-                        Place::Page { page, .. } => *page,
-                    };
+                    let page = found.page(session);
                     let title = found.context().to_owned();
                     let detail = Some((page + 1).to_string());
                     entries.push(Entry::Found(rows.len()));
                     rows.push(Row { depth: 0, title, swatch: None, detail, fold: None });
                 }
-                nearest = self.current_result();
+                nearest =
+                    self.results.as_ref().and_then(|results| results.current(session, self.pages.as_ref()));
             }
         }
         // The contents have a "you are here" entry, and so have the
@@ -3224,6 +3189,7 @@ fn percent(view: &PageView) -> i32 {
 #[cfg(test)]
 mod tests {
     use cogitata_bundled_fonts::BundledFonts;
+    use cogitata_engine::Place;
     use cogitata_fonts::{FontNames, FontSet};
     use cogitata_model::{BookError, BookSource, Chapter, Metadata, PageSource};
 
