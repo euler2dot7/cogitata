@@ -212,6 +212,32 @@ for _ in 1 2 3 4 5; do next; done
 sleep 3
 pdf_mb=$(adb shell dumpsys meminfo $app | tr -d '\r' | awk '$1 == "TOTAL" { printf "%.0f", $2 / 1024; exit }')
 check "T38 memory with a book of text $text_mb MB, with a PDF $pdf_mb MB (not more than 100)" test "${text_mb:-999}" -le 100 -a "${pdf_mb:-999}" -le 100
+# The third page of this PDF is its own contents, and every line of it a link: a tap on one
+# leads to its page, and "back" leads back. (Words are held and marked in the test of the
+# newer systems: this system's tool cannot hold a finger.)
+centre
+tap '|Go to page|' 1.5 || true
+adb shell input text 3
+tap 'OK||' 2 || true
+contents=$(label)
+centre
+linked=$contents
+for part in 9 10 11 12 13 14 16; do
+    adb shell input tap $((width * 3 / 8)) $((height * part / 100))
+    sleep 2
+    # Between two lines the tap is in the middle of the screen, and calls the bars: put away again.
+    if on_screen '|Go to page|'; then centre; continue; fi
+    centre 1
+    linked=$(label)
+    centre
+    break
+done
+check "T46 a tap on a line of the contents of a PDF leads to its page ($contents, then $linked)" test -n "$contents" -a -n "$linked" -a "$linked" != "$contents"
+adb shell input keyevent 4
+sleep 2
+centre 1
+returned=$(label)
+check "T46 \"back\" leads back from it ($returned)" test "$returned" = "$contents"
 seen="$seen$(faults)"
 check "T38 no fault in the log, from the first screen on ($(echo "$seen" | head -1 | cut -c1-150))" test -z "$seen"
 
