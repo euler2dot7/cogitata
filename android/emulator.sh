@@ -102,7 +102,7 @@ prepare() {
     shell input keyevent KEYCODE_WAKEUP
     # (Android 4.3 does not know the one, and is unlocked by the other.)
     shell wm dismiss-keyguard >/dev/null 2>&1 || true
-    [ "$device" = old ] && shell input keyevent 82
+    if [ "$device" = old ]; then shell input keyevent 82; fi
 }
 
 start() {
