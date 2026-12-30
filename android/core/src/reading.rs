@@ -26,7 +26,7 @@ use cogitata_render::{Canvas, PixelOrder};
 use crate::book;
 use crate::drawer::{Drawer, Opener};
 use crate::fonts::{dress, DeviceFonts};
-use crate::pages::Pages;
+use crate::pages::{Pages, Tapped};
 use crate::view::View;
 use crate::wire::{ask, came, refused};
 
@@ -432,16 +432,26 @@ impl Reading {
             }
             ask::QUIET => self.quiet(),
             ask::PAGE => changed(self.go_to_page(id.max(1) as usize - 1)),
-            ask::SELECT_WORD => changed(self.session.select_word(x, y)),
-            ask::SELECT_TO => changed(self.session.extend_selection(x, y)),
+            ask::SELECT_WORD => changed(match &mut self.fixed {
+                Some(pages) => pages.select_word(&self.session, x, y),
+                None => self.session.select_word(x, y),
+            }),
+            ask::SELECT_TO => changed(match &mut self.fixed {
+                Some(pages) => pages.select_to(&self.session, x, y),
+                None => self.session.extend_selection(x, y),
+            }),
             ask::DESELECT => {
+                let on_pages = self.fixed.as_mut().is_some_and(Pages::deselect);
                 let selected = self.session.selection().is_some();
                 self.session.clear_selection();
-                changed(selected)
+                changed(selected || on_pages)
             }
             ask::HIGHLIGHT => {
                 // The new highlight is told, for a note to be written on it.
-                let made = self.session.highlight_selection(colour(id));
+                let made = match &mut self.fixed {
+                    Some(pages) => pages.highlight(&mut self.session, colour(id)),
+                    None => self.session.highlight_selection(colour(id)),
+                };
                 self.kept(made).flatten().map_or(Outcome::Nothing, |made| Outcome::Mark(made.0))
             }
             ask::RECOLOUR => {
@@ -459,7 +469,10 @@ impl Reading {
                 Outcome::Changed
             }
             ask::SELECT_FROM => {
-                self.session.begin_selection(x, y);
+                match &mut self.fixed {
+                    Some(pages) => pages.select_from(&self.session, x, y, id),
+                    None => self.session.begin_selection(x, y),
+                }
                 Outcome::Nothing
             }
             ask::MOVE => changed(match &mut self.fixed {
@@ -543,9 +556,21 @@ impl Reading {
     /// A finger came down and up at a point: what is there, in the order
     /// a reader would expect.
     fn tap(&mut self, x: f32, y: f32) -> Outcome {
-        if self.fixed.is_some() {
-            // Pages that are pictures: nothing of them answers a tap yet.
-            return Outcome::Nothing;
+        if let Some(pages) = &mut self.fixed {
+            // Pages that are pictures: what is known of their text answers.
+            return match pages.tapped(&self.session, x, y) {
+                Tapped::Selection => Outcome::Changed,
+                Tapped::Page(page) => match self.go_to_page(page) {
+                    true => Outcome::Changed,
+                    false => Outcome::Nothing,
+                },
+                Tapped::Address(address) => {
+                    self.address = Some(address);
+                    Outcome::Outside
+                }
+                Tapped::Mark(mark) => Outcome::Mark(mark.0),
+                Tapped::Nothing => Outcome::Nothing,
+            };
         }
         if self.session.selection().is_some() {
             self.session.clear_selection();

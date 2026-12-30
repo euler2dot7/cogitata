@@ -35,11 +35,14 @@ final class PageView extends View {
 
         void turn(boolean forward);
 
-        /** A finger is held on the page: at a word, in a book of text. */
+        /** A finger is held on the page: at a word. */
         void hold(float x, float y);
 
-        /** The selection is drawn out from a point, by one of its handles. */
-        void from(float x, float y);
+        /**
+         * The selection is drawn out by one of its handles, from the point where its other end
+         * is. `stays`: which end that is, 1 its start, 2 its end.
+         */
+        void from(float x, float y, int stays);
 
         /** ... and to a point, while the finger moves. */
         void drag(float x, float y);
@@ -117,8 +120,11 @@ final class PageView extends View {
     // The touch going on.
     private float downX, downY, pinch = 1f;
     private boolean holding, pinching, dimming;
-    /** A handle hangs under its line: the finger on it is so much below the text it means. */
-    private float under;
+    /**
+     * A handle hangs under its line and beside its letter: the finger on it is so much below
+     * the text it means, and so much to its side.
+     */
+    private float under, aside;
 
     PageView(Context context) {
         super(context);
@@ -164,7 +170,7 @@ final class PageView extends View {
 
             @Override
             public void onLongPress(MotionEvent e) {
-                if (!fixed() && hand != null && !pinching && !dimming) {
+                if (hand != null && !pinching && !dimming) {
                     holding = true;
                     hand.hold(e.getX(), e.getY());
                 }
@@ -268,7 +274,6 @@ final class PageView extends View {
      * a picture of the strip that was asked for.
      */
     void show(Bitmap next, State now, boolean answer) {
-        gestures.setIsLongpressEnabled(!now.fixedPages);
         boolean fits = next.getWidth() == getWidth() && next.getHeight() == getHeight();
         if (strip != null && fits && now.windowRows > 0) {
             // A picture of the strip: it is kept where it belongs. The one of the place the
@@ -474,15 +479,21 @@ final class PageView extends View {
             // A handle of the selection taken hold of: the selection is
             // drawn out anew from its other end.
             int handle = handleAt(downX, downY);
-            under = 0f;
+            under = aside = 0f;
             if (handle != 0 && hand != null) {
                 holding = true;
                 under = 16f * density;
                 float lift = 6f * density;
-                if (handle == 1 && state.toX >= 0) {
-                    hand.from(state.toX - 2f, state.toY - lift);
+                if (fixed()) {
+                    // The lines of a page may be a few pixels high, and its letters as narrow:
+                    // the finger means the very end it took, a little above the foot of its line.
+                    under = downY - (handle == 1 ? state.fromY : state.toY) + 2f * density;
+                    aside = downX - (handle == 1 ? state.fromX : state.toX);
+                    hand.from(downX - aside, downY - under, handle == 1 ? 2 : 1);
+                } else if (handle == 1 && state.toX >= 0) {
+                    hand.from(state.toX - 2f, state.toY - lift, 2);
                 } else if (handle == 2 && state.fromX >= 0) {
-                    hand.from(state.fromX + 2f, state.fromY - lift);
+                    hand.from(state.fromX + 2f, state.fromY - lift, 1);
                 }
                 return true;
             }
@@ -492,12 +503,12 @@ final class PageView extends View {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_MOVE:
                     if (hand != null) {
-                        hand.drag(event.getX(), event.getY() - under);
+                        hand.drag(event.getX() - aside, event.getY() - under);
                     }
                     break;
                 case MotionEvent.ACTION_UP:
                     if (hand != null) {
-                        hand.lift(event.getX(), event.getY() - under);
+                        hand.lift(event.getX() - aside, event.getY() - under);
                     }
                     holding = false;
                     break;

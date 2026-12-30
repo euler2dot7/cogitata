@@ -1121,11 +1121,8 @@ impl Reader {
         if self.pages.is_none() {
             return self.session.annotation_at(x, y).map(|annotation| annotation.id);
         }
-        let highlights = self.page_highlights(&Theme::LIGHT);
         let (paged, source) = (self.pages.as_mut()?, self.session.book().pages()?);
-        let (page, at) = paged.char_at(source, x, y)?;
-        let on = |(_, s, _): &&(AnnotationId, Stretch, Color)| s.page == page && (s.from..s.to).contains(&at);
-        highlights.iter().find(on).map(|(id, ..)| *id)
+        paged.highlight_at(self.session.annotations(), source, x, y)
     }
 
     /// The address a link at a point of the page leads to, if it leads
@@ -1315,24 +1312,9 @@ impl Reader {
 
     /// Highlight what is selected on a fixed page. `None`: nothing is.
     fn highlight_page_selection(&mut self) -> Option<Option<AnnotationId>> {
-        let source = self.session.book().pages()?;
-        let paged = self.pages.as_mut()?;
-        // A highlight is of one page: a selection that runs over
-        // several makes one on each.
-        let stretches = paged.stretches(source);
-        if stretches.is_empty() {
-            return None;
-        }
-        let quote = |s: &Stretch| (*s, paged.text(source, s.page).slice(s.from, s.to));
-        let parts: Vec<(Stretch, String)> = stretches.iter().map(quote).collect();
-        paged.clear_selection();
-        let mut first = None;
-        for (stretch, quote) in parts {
-            let created = self.session.highlight_stretch(stretch, self.color, quote);
-            let created = self.check(created);
-            first = first.or(created);
-        }
-        Some(first)
+        let paged = self.pages.as_mut().filter(|paged| paged.has_selection())?;
+        let made = paged.highlight_selection(&mut self.session, self.color);
+        Some(self.check(made))
     }
 
     fn run_command(&mut self, command: Command) -> Effect {

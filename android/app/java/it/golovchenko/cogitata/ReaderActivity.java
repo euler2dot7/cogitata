@@ -542,9 +542,9 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
     }
 
     @Override
-    public void from(float x, float y) {
+    public void from(float x, float y, int stays) {
         close();
-        desk.act(Core.SELECT_FROM, x, y, 0, null);
+        desk.act(Core.SELECT_FROM, x, y, stays, null);
     }
 
     @Override

@@ -52,7 +52,8 @@ test plan, and what was measured.
 - **Marks:** hold a word, then draw the selection out by its two handles. Highlight in four
   colours, write a note, copy, search for the words, share them, or hand them to another app
   (a dictionary, a translator). Tap a highlight to change or remove it. All marks can be
-  written to a file.
+  written to a file. The same on the pages of a PDF or DjVu that carry their text; a link on
+  a page of a PDF is followed by a tap, and "back" leads back.
 - **PDF and DjVu:** a page fills the screen, or its width (then a tap moves down the page
   before it turns it); the empty margins can be cut, on all pages alike. Two fingers or a
   double tap make the pages larger: they then lie on a strip that moves under the finger and
@@ -61,7 +62,7 @@ test plan, and what was measured.
   text, set like any other book. A tablet on its side shows two pages. A locked PDF asks for
   its password.
 
-Not yet: highlights, selection and links on PDF and DjVu pages; a list of all places a search
+Not yet: a list of all places a search
 found; remembering a password. A book in a folder that Android does not let be read in its
 place is copied to the app's cache while it is read (one book at a time).
 

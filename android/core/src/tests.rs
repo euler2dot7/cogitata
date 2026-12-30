@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cogitata_model::{
-    BookError, BookSource, Chapter, Locator, Metadata, PageRun, PageSource, Position, Target, TocEntry,
+    BookError, BookSource, Chapter, Locator, Metadata, PageAim, PageLink, PageRun, PageSource, Position,
+    Target, TocEntry,
 };
 use cogitata_render::Theme;
 
@@ -419,6 +420,21 @@ impl PageSource for Sheets {
         };
         (0..20).map(line).collect()
     }
+    /// The second page has two links: its sixth line leads to the eighth
+    /// page, its seventh out of the book.
+    fn page_links(&self, page: usize) -> Vec<PageLink> {
+        let over = |line: usize, aim: PageAim| PageLink {
+            x: 150.0,
+            y: 200.0 + 20.0 * line as f32,
+            width: 104.0,
+            height: 14.0,
+            aim,
+        };
+        match page {
+            1 => vec![over(5, PageAim::Page(7)), over(6, PageAim::Url("https://example.org/".into()))],
+            _ => Vec::new(),
+        }
+    }
     fn locator(&self, page: usize) -> Locator {
         Locator::chapter_start(page)
     }
@@ -439,6 +455,13 @@ fn dark(reading: &mut Reading, (width, height): (u32, u32), x: u32, y: u32) -> b
     assert!(!pixels.contains(&0x00FF_00FF), "every point of the view is painted");
     let pixel = pixels[(y * width + x) as usize];
     (pixel >> 16 & 0xFF) + (pixel >> 8 & 0xFF) + (pixel & 0xFF) < 3 * 100
+}
+
+/// Paint the view, and say what colour a point of it has.
+fn shade(reading: &mut Reading, x: u32, y: u32) -> u32 {
+    let mut pixels = vec![0u32; 360 * 640];
+    assert!(reading.paint(&mut pixels, 360, 640));
+    pixels[(y * 360 + x) as usize]
 }
 
 /// R2, R6, R9, R10: pages that are pictures are turned, gone to and
@@ -639,6 +662,91 @@ fn words_are_found_on_fixed_pages() {
     assert_eq!(told(&mut reading, field::LABEL), "4 / 12");
     assert!(!reading.find("  ", true), "nothing to look for");
     assert_eq!(told(&mut reading, field::NOTICE), "");
+}
+
+/// R34, D45-D47: the words on pages that are pictures are selected, marked
+/// and followed like those of a book of text - by the same numbers.
+#[test]
+fn words_on_fixed_pages_are_selected_marked_and_followed() {
+    let mut reading = sheets("360 640 1 0 18 2 4 0 0 0 0 0 1 1 0 0 0 0");
+    // A page of 600 points is 360 pixels wide: a line of its text
+    // begins 90 pixels in, a letter is 4.8 wide, lines are 12 apart.
+    // The first line is found by trying.
+    let hit =
+        (0..640).step_by(2).find(|&y| reading.act(ask::SELECT_WORD, 100.0, y as f32, 0) != Outcome::Nothing);
+    let top = hit.expect("a word is somewhere down the page") as f32 + 2.0;
+    assert_eq!(reading.text(text::SELECTED, 0), "page");
+    assert_ne!(flags(&mut reading) & flag::SELECTING, 0);
+    // The handles stand at the foot of its first letter and after its last.
+    let ends: Vec<f32> =
+        told(&mut reading, field::SELECTION).split(' ').map(|n| n.parse().unwrap()).collect();
+    assert_eq!((ends[0], ends[2]), (90.0, 109.0));
+    assert!(ends[1] == ends[3] && ends[1] > top && ends[1] < top + 10.0, "{ends:?} under {top}");
+    // The finger is lifted where it was held: the word stays whole.
+    reading.act(ask::SELECT_TO, 100.0, top, 0);
+    assert_eq!(reading.text(text::SELECTED, 0), "page");
+    // Drawn out to the margin beside the next line: to the end of that line.
+    assert_eq!(reading.act(ask::SELECT_TO, 300.0, top + 12.0, 0), Outcome::Changed);
+    assert_eq!(reading.text(text::SELECTED, 0), "page 1 line 0 page 1 line 1");
+    // Its first handle is taken (the app says that the end stays) and
+    // put before the "1" of the first line; then its second, and put
+    // after the "0" of that line.
+    assert_eq!(reading.act(ask::SELECT_FROM, 0.0, 0.0, 2), Outcome::Nothing);
+    assert_eq!(reading.act(ask::SELECT_TO, 115.0, top, 0), Outcome::Changed);
+    assert_eq!(reading.text(text::SELECTED, 0), "1 line 0 page 1 line 1");
+    assert_eq!(reading.act(ask::SELECT_FROM, 0.0, 0.0, 1), Outcome::Nothing);
+    assert_eq!(reading.act(ask::SELECT_TO, 153.0, top, 0), Outcome::Changed);
+    assert_eq!(reading.text(text::SELECTED, 0), "1 line 0");
+    reading.act(ask::SELECT_TO, 300.0, top + 12.0, 0);
+
+    // Marked: the highlight is told, nothing is selected any more, and
+    // the page looks different where the words are.
+    let selected = shade(&mut reading, 130, top as u32);
+    let Outcome::Mark(mark) = reading.act(ask::HIGHLIGHT, 0.0, 0.0, 2) else {
+        panic!("no highlight was made")
+    };
+    assert_eq!(flags(&mut reading) & flag::SELECTING, 0);
+    assert_eq!(told(&mut reading, field::SELECTION), "");
+    let marked = shade(&mut reading, 130, top as u32);
+    assert_ne!(marked, selected, "the highlight is painted, and not the selection");
+    let rows = reading.list(list::HIGHLIGHTS);
+    let row = fields(&rows);
+    assert_eq!((row[1].as_str(), row[2].as_str(), row[3].as_str()), ("1", "2", "1 line 0 page 1 line 1"));
+    // A tap on it says which it is; beside it, and before it began, nothing.
+    assert_eq!(reading.act(ask::TAP, 130.0, top, 0), Outcome::Mark(mark));
+    assert_eq!(reading.act(ask::TAP, 100.0, top, 0), Outcome::Nothing, "\u{201c}page\u{201d} is not marked");
+    assert_eq!(reading.act(ask::TAP, 300.0, 600.0, 0), Outcome::Nothing);
+    assert_eq!(reading.act(ask::RECOLOUR, 0.0, 0.0, mark as i64), Outcome::Changed);
+    assert_eq!(reading.act(ask::REMOVE_MARK, 0.0, 0.0, mark as i64), Outcome::Changed);
+    assert_eq!(reading.list(list::HIGHLIGHTS), "");
+    let plain = shade(&mut reading, 130, top as u32);
+    assert!(plain != marked && plain != selected, "the page is as it was drawn");
+
+    // A tap with words selected puts the selection away, and nothing else.
+    assert_eq!(reading.act(ask::SELECT_WORD, 100.0, top, 0), Outcome::Changed);
+    assert_eq!(reading.act(ask::TAP, 130.0, top, 0), Outcome::Changed);
+    assert_eq!(flags(&mut reading) & flag::SELECTING, 0);
+    assert_eq!(reading.act(ask::DESELECT, 0.0, 0.0, 0), Outcome::Nothing);
+    // A finger held where there is no text selects nothing.
+    assert_eq!(reading.act(ask::SELECT_WORD, 300.0, 600.0, 0), Outcome::Nothing);
+
+    // Links: one to a page of the book, from which "back" leads back;
+    // one out of the book, whose address the app can ask for.
+    assert_eq!(reading.act(ask::PAGE, 0.0, 0.0, 2), Outcome::Changed);
+    assert_eq!(reading.act(ask::TAP, 100.0, top + 5.0 * 12.0, 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::LABEL), "8 / 12");
+    assert_ne!(flags(&mut reading) & flag::CAN_GO_BACK, 0);
+    assert_eq!(reading.act(ask::BACK, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(told(&mut reading, field::LABEL), "2 / 12");
+    assert_eq!(reading.act(ask::TAP, 100.0, top + 6.0 * 12.0, 0), Outcome::Outside);
+    assert_eq!(reading.text(text::ADDRESS, 0), "https://example.org/");
+    // Words that are a link and are highlighted: a tap is on the highlight.
+    assert_eq!(reading.act(ask::SELECT_WORD, 100.0, top + 5.0 * 12.0, 0), Outcome::Changed);
+    let Outcome::Mark(mark) = reading.act(ask::HIGHLIGHT, 0.0, 0.0, 0) else {
+        panic!("no highlight was made")
+    };
+    assert_eq!(reading.act(ask::TAP, 100.0, top + 5.0 * 12.0, 0), Outcome::Mark(mark));
+    assert_eq!(told(&mut reading, field::LABEL), "2 / 12");
 }
 
 // ----- Scrolled text, and the line of progress -----------------------------

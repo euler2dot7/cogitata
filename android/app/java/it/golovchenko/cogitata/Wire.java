@@ -44,7 +44,7 @@ final class Wire {
         static final int TO_NOTE = 17;
         /** The reader's own font files have changed. */
         static final int NEW_FONT = 18;
-        /** Start a selection at a point: it is drawn out from there. */
+        /** Start a selection at a point: it is drawn out from there. On fixed pages `id` says which end of the selection there is stays where it is, the other being drawn out anew: 1 its start, 2 its end (the lines of a page may be too low for a point to say it). */
         static final int SELECT_FROM = 19;
         /** Move what lies on a strip - fixed pages, or scrolled text - under the finger, by `x` and `y` pixels. */
         static final int MOVE = 20;

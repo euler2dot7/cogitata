@@ -8,10 +8,11 @@
 //! on one page ([`Stretch`]); a selection may run on from page to page,
 //! and is then a stretch on each.
 
+use std::io;
 use std::rc::Rc;
 
 use crate::{words_around, Session, Stretch};
-use cogitata_annotations::{AnnotationId, Annotations};
+use cogitata_annotations::{AnnotationId, Annotations, HighlightColor};
 use cogitata_locale::say;
 use cogitata_model::{Locator, PageAim, PageRun, PageSource};
 use cogitata_render::{Canvas, Color, Theme};
@@ -226,6 +227,9 @@ pub struct Paged {
     /// The selection: where the drag began and where it is, each a page
     /// and a character of its text.
     selection: Option<(Place, Place)>,
+    /// The word the selection began with ([`Paged::select_word`]): it
+    /// stays whole however the selection is drawn out from it.
+    held: Option<(Place, Place)>,
     search: Option<Search>,
     /// Where the session was when the pages last went to it, or it to
     /// them: the two are at one place while it is still there.
@@ -255,7 +259,7 @@ impl std::fmt::Debug for Paged {
 
 impl Paged {
     pub fn new(view: PageView) -> Self {
-        Self { view, texts: Vec::new(), selection: None, search: None, synced: None }
+        Self { view, texts: Vec::new(), selection: None, held: None, search: None, synced: None }
     }
 
     /// The pages go to where the session has gone (by the contents, a
@@ -323,8 +327,24 @@ impl Paged {
     /// Start selecting at a point; `false` if there is no text there
     /// (the drag then moves the page instead).
     pub fn begin_selection(&mut self, source: &dyn PageSource, x: f32, y: f32) -> bool {
+        self.held = None;
         self.selection = self.char_at(source, x, y).map(|place| (place, place));
         self.selection.is_some()
+    }
+
+    /// Take the selection by one of its ends, to draw it out anew from
+    /// the other: its start stays where it is (`start`), or its end. (A
+    /// hand takes a handle, which hangs beside the text: which end is
+    /// meant is not asked of the text under the finger.) `false` if
+    /// nothing is selected.
+    pub fn draw_from(&mut self, start: bool) -> bool {
+        let Some((anchor, head)) = self.selection.filter(|(anchor, head)| anchor != head) else {
+            return false;
+        };
+        let (first, last) = (anchor.min(head), anchor.max(head));
+        self.held = None;
+        self.selection = Some(if start { (first, last) } else { (last, first) });
+        true
     }
 
     /// Carry the selection on to a point: to the text nearest to it on
@@ -350,9 +370,17 @@ impl Paged {
             y.clamp(frame.y, frame.y + frame.height - 1.0),
         );
         // (A page without text is passed over whole.)
-        let at = self.text(source, frame.page).nearest(px, py).unwrap_or(0);
-        self.selection = Some((anchor, (frame.page, at)));
-        (frame.page, at) != head
+        let at = (frame.page, self.text(source, frame.page).nearest(px, py).unwrap_or(0));
+        // A word it began with stays whole: drawn out to before it, the
+        // selection runs from its end; else from its start, and at least
+        // to its end.
+        let now = match self.held {
+            Some((from, to)) if at < from => (to, at),
+            Some((from, to)) => (from, at.max(to)),
+            None => (anchor, at),
+        };
+        self.selection = Some(now);
+        now != (anchor, head)
     }
 
     /// Select the word at a point (a double click).
@@ -362,11 +390,80 @@ impl Paged {
         };
         let (from, to) = self.text(source, page).word_at(at);
         self.selection = (to > from).then_some(((page, from), (page, to)));
+        self.held = self.selection;
         self.selection.is_some()
     }
 
     pub fn clear_selection(&mut self) -> bool {
+        self.held = None;
         self.selection.take().is_some()
+    }
+
+    /// Where the selection begins and ends on the screen, for handles to
+    /// stand there: the points at the foot of its first letter and after
+    /// its last. An end that is not in view is `None`; so is the whole
+    /// if nothing is selected.
+    pub fn selection_ends(&mut self, source: &dyn PageSource) -> Option<[Option<(f32, f32)>; 2]> {
+        let stretches = self.stretches(source);
+        let (first, last) = (*stretches.first()?, *stretches.last()?);
+        let frames = self.view.visible();
+        let mut end = |stretch: Stretch, start: bool| {
+            let frame = frames.iter().find(|frame| frame.page == stretch.page)?;
+            let boxes = self.text(source, stretch.page).boxes(stretch.from, stretch.to);
+            let rect = if start { boxes.first()? } else { boxes.last()? };
+            let across = if start { rect[0] } else { rect[0] + rect[2] };
+            let x = frame.origin.0 + across * frame.scale;
+            let y = frame.origin.1 + (rect[1] + rect[3]) * frame.scale;
+            // (The foot of a line at the very edge of what is shown is in view.)
+            let shown =
+                x >= frame.x && x <= frame.x + frame.width && y > frame.y && y <= frame.y + frame.height;
+            shown.then_some((x, y))
+        };
+        Some([end(first, true), end(last, false)])
+    }
+
+    /// Turn the selection into highlights, and select nothing. A
+    /// highlight is of one page: a selection that runs over several
+    /// makes one on each, and the first is told. `None`: nothing was
+    /// selected.
+    pub fn highlight_selection(
+        &mut self,
+        session: &mut Session,
+        color: HighlightColor,
+    ) -> io::Result<Option<AnnotationId>> {
+        let parts: Vec<(Stretch, String)> = match session.book().pages() {
+            Some(source) => {
+                let stretches = self.stretches(source);
+                let quote = |stretch: &Stretch| {
+                    (*stretch, self.text(source, stretch.page).slice(stretch.from, stretch.to))
+                };
+                stretches.iter().map(quote).collect()
+            }
+            None => Vec::new(),
+        };
+        self.clear_selection();
+        let mut first = None;
+        for (stretch, quote) in parts {
+            let made = session.highlight_stretch(stretch, color, quote)?;
+            first = first.or(made);
+        }
+        Ok(first)
+    }
+
+    /// The highlight at a point of the screen.
+    pub fn highlight_at(
+        &mut self,
+        annotations: &Annotations,
+        source: &dyn PageSource,
+        x: f32,
+        y: f32,
+    ) -> Option<AnnotationId> {
+        let (page, at) = self.char_at(source, x, y)?;
+        let on = |annotation: &cogitata_annotations::Annotation| {
+            let stretch = Stretch::of(annotation, source)?;
+            (stretch.page == page && (stretch.from..stretch.to).contains(&at)).then_some(annotation.id)
+        };
+        annotations.iter().find_map(on)
     }
 
     /// Whether anything is selected.
@@ -679,6 +776,52 @@ mod tests {
         assert!(paged.select_word(&Book, 160.0, 110.0));
         assert_eq!(paged.selected_text(&Book).as_deref(), Some("brown"));
         assert!(paged.clear_selection() && !paged.clear_selection());
+    }
+
+    #[test]
+    fn a_held_word_stays_whole_and_a_selection_is_taken_by_its_ends() {
+        let mut paged = paged();
+        assert_eq!(paged.selection_ends(&Book), None);
+        assert!(!paged.draw_from(true), "nothing is selected");
+        // A word is held; the finger is lifted where it was: the word.
+        assert!(paged.select_word(&Book, 160.0, 110.0));
+        assert!(!paged.extend_selection(&Book, 152.0, 110.0));
+        assert_eq!(paged.selected_text(&Book).as_deref(), Some("brown"));
+        // Drawn out on, it begins where the word does; drawn out to
+        // before it, it ends where the word ends.
+        assert!(paged.extend_selection(&Book, 72.0, 140.0));
+        assert_eq!(paged.selected_text(&Book).as_deref(), Some("brown fox ju"));
+        paged.extend_selection(&Book, 50.0, 110.0);
+        assert_eq!(paged.selected_text(&Book).as_deref(), Some("The quick brown"));
+        // Where handles stand: at the foot of the first letter, and after the last.
+        assert_eq!(paged.selection_ends(&Book), Some([Some((50.0, 120.0)), Some((200.0, 120.0))]));
+        // Taken by its end, the start staying: now any letter can be the last.
+        assert!(paged.draw_from(true));
+        paged.extend_selection(&Book, 82.0, 110.0);
+        assert_eq!(paged.stretches(&Book), [Stretch { page: 0, from: 0, to: 3 }]);
+        // Taken by its start, the end staying; and drawn out past the end.
+        assert!(paged.draw_from(false));
+        paged.extend_selection(&Book, 201.0, 110.0);
+        assert_eq!(paged.stretches(&Book), [Stretch { page: 0, from: 3, to: 15 }]);
+        // An end on a page that is not in view has no place on the screen.
+        paged.view.go_to_page(1);
+        assert_eq!(paged.selection_ends(&Book), Some([None, None]));
+    }
+
+    #[test]
+    fn a_highlight_is_found_under_a_point() {
+        use cogitata_annotations::{HighlightColor, MemoryStore};
+        let mut paged = paged();
+        let mut marks = Annotations::empty(Box::new(MemoryStore::default()));
+        // "quick brown", across two pieces of the first page's first line.
+        let (chapter, start, end) = Stretch { page: 0, from: 4, to: 15 }.range(&Book);
+        let made = marks.add(chapter, start, end, HighlightColor::ALL[0], "quick brown".into()).unwrap();
+        assert_eq!(paged.highlight_at(&marks, &Book, 95.0, 110.0), made);
+        assert_eq!(paged.highlight_at(&marks, &Book, 160.0, 110.0), made);
+        assert_eq!(paged.highlight_at(&marks, &Book, 60.0, 110.0), None, "\u{201c}The\u{201d} is not marked");
+        assert_eq!(paged.highlight_at(&marks, &Book, 95.0, 140.0), None, "nor the next line");
+        paged.view.go_to_page(1);
+        assert_eq!(paged.highlight_at(&marks, &Book, 95.0, 110.0), None, "nor the next page");
     }
 
     #[test]

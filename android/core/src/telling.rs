@@ -47,6 +47,11 @@ impl Reading {
     pub fn state(&mut self) -> String {
         let info = self.session.page_info();
         let place = self.session.locator();
+        // (Asked first: the text of a page may have to be read for it.)
+        let ends = match &mut self.fixed {
+            Some(pages) => pages.selection_ends(&self.session),
+            None => self.selection_ends(),
+        };
         let in_view = self.fixed.as_ref().map(|pages| (pages.in_view(), pages.count()));
         let (pages, share) = match in_view {
             Some(((first, last), count)) => {
@@ -72,7 +77,7 @@ impl Reading {
             (flag::BOOKMARKED, bookmarked),
             (flag::FIXED, fixed.is_some()),
             (flag::COUNTING, fixed.is_none() && !self.session.pages_counted()),
-            (flag::SELECTING, self.session.selection().is_some()),
+            (flag::SELECTING, self.session.selection().is_some() || fixed.is_some_and(Pages::selecting)),
             (flag::TWO_PAGES, pages.last > pages.first || info.shown > 1),
             (flag::HAS_CONTENTS, !self.session.toc().is_empty()),
             (flag::ENLARGED, fixed.is_some_and(Pages::enlarged)),
@@ -109,7 +114,7 @@ impl Reading {
         set(field::PAGES, pages.count.to_string());
         set(field::FIRST_PAGE, pages.first.to_string());
         set(field::LEFT, left);
-        set(field::SELECTION, self.selection_ends());
+        set(field::SELECTION, ends);
         let step = match fixed {
             Some(pages) => pages.step_distance().round(),
             None if self.session.is_scrolling() => self.session.scroll_step().round(),
@@ -191,7 +196,10 @@ impl Reading {
     /// A text the app asks for by its number.
     pub fn text(&mut self, which: i32, id: u64) -> String {
         match which {
-            text::SELECTED => self.session.selected_text().unwrap_or_default(),
+            text::SELECTED => match &mut self.fixed {
+                Some(pages) => pages.selected(&self.session).unwrap_or_default(),
+                None => self.session.selected_text().unwrap_or_default(),
+            },
             text::ADDRESS => self.address.clone().unwrap_or_default(),
             text::NOTES_FILE => self.notes_file().unwrap_or_default(),
             text::NOTE => {

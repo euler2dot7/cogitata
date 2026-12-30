@@ -366,6 +366,50 @@ adb shell input keyevent BACK
 sleep 0.8
 check "T21 the app is alive" alive
 
+echo "== T45, T46: words on the pages of a PDF are marked, and its links followed"
+open "$pdf" 2.5
+# The third page of this PDF is its own contents: lines of words, each a link to its page.
+centre
+tap 'content-desc="Go to page"' 1
+adb shell input text 3
+tap 'text="OK"' 1.5
+contents=$(label)
+on_screen 'content-desc="Contents"' && centre
+# A finger held on a word: the lines are in the upper half of the page, which is looked down
+# until one is under the finger.
+held=
+for part in 20 23 26 29 32 35 38 41; do
+    at="$((width * 3 / 10)) $((height * part / 100))"
+    # shellcheck disable=SC2086
+    adb shell input swipe $at $at 900
+    sleep 0.8
+    if on_screen 'content-desc="Share"'; then held=$at; break; fi
+done
+check "T45 a word held on a page of a PDF is selected, with the tools for it (at ${held:-nowhere})" test -n "$held"
+adb exec-out screencap -p >"$shots/$device-pdf-selection.png"
+tap 'content-desc="Highlight"' 1
+# shellcheck disable=SC2086
+adb shell input tap $held
+sleep 1.2
+check "T45 a tap on the highlight shows the tools for it" on_screen 'content-desc="Remove the highlight"'
+adb exec-out screencap -p >"$shots/$device-pdf-highlight.png"
+tap 'content-desc="Remove the highlight"' 1
+# Nothing is marked there any more: the tap is on the line's link now.
+# shellcheck disable=SC2086
+adb shell input tap $held
+sleep 1.5
+centre
+linked=$(label)
+check "T46 a tap on a line of the contents of a PDF leads to its page ($contents, then $linked)" test -n "$linked" -a "$linked" != "$contents"
+adb shell input keyevent BACK
+sleep 0.8
+adb shell input keyevent BACK
+sleep 1.2
+centre
+check "T46 \"back\" leads back from it ($(label))" test "$(label)" = "$contents"
+centre
+check "T45 the app is alive" alive
+
 echo "== T19: a PDF on a small screen"
 open "$pdf" 2.5
 for _ in 1 2 3; do next; sleep 0.5; done

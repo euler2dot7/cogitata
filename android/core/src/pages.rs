@@ -5,8 +5,11 @@
 //! `Paged`): the same as in the window. Here is only what a phone adds -
 //! the part of the screen the pages have, and what a hand does to them.
 
+use std::io;
+
+use cogitata_annotations::{AnnotationId, HighlightColor};
 use cogitata_engine::{Ahead, Finished, Limits, PageView, Paged, Session, Wanted, Zoom};
-use cogitata_model::PageSource;
+use cogitata_model::{PageAim, PageSource};
 use cogitata_render::{Canvas, Theme};
 
 use crate::view::View;
@@ -22,6 +25,20 @@ use crate::view::View;
 /// go at the next painting and drawn twice. (Those farthest from use go
 /// first, when the pages are made that large.)
 const LIMITS: Limits = Limits { page_pixels: 12_000_000.0, kept_bytes: 100 * 1024 * 1024, keep_behind: true };
+
+/// What a tap on the pages was on, in the order a reader would expect.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tapped {
+    /// Words were selected: they are not any more.
+    Selection,
+    /// A highlight.
+    Mark(AnnotationId),
+    /// A link to a page of the book, from 0.
+    Page(usize),
+    /// A link that leads out of the book.
+    Address(String),
+    Nothing,
+}
 
 #[derive(Debug)]
 pub struct Pages {
@@ -242,6 +259,91 @@ impl Pages {
         let searching = self.paged.searching();
         self.paged.end_search();
         searching
+    }
+
+    // ----- The text on the pages ---------------------------------------------
+
+    /// A point of the view as the pages have it: they have a part of it.
+    fn inside(&self, x: f32, y: f32) -> (f32, f32) {
+        (x - self.area.0 as f32, y - self.area.1 as f32)
+    }
+
+    /// Select the word at a point of the view (a finger held there).
+    pub fn select_word(&mut self, session: &Session, x: f32, y: f32) -> bool {
+        let (x, y) = self.inside(x, y);
+        session.book().pages().is_some_and(|source| self.paged.select_word(source, x, y))
+    }
+
+    /// A handle of the selection is taken: it is drawn out anew from its
+    /// other end, which stays - its start (`stays` is 1) or its end (2).
+    /// Else, and with nothing selected, a selection begins at the point.
+    pub fn select_from(&mut self, session: &Session, x: f32, y: f32, stays: i64) {
+        let (x, y) = self.inside(x, y);
+        let held = matches!(stays, 1 | 2) && self.paged.draw_from(stays == 1);
+        if let (false, Some(source)) = (held, session.book().pages()) {
+            self.paged.begin_selection(source, x, y);
+        }
+    }
+
+    /// Draw the selection out to a point. `true` if it is another now.
+    pub fn select_to(&mut self, session: &Session, x: f32, y: f32) -> bool {
+        let (x, y) = self.inside(x, y);
+        session.book().pages().is_some_and(|source| self.paged.extend_selection(source, x, y))
+    }
+
+    /// Select nothing. `true` if something was selected.
+    pub fn deselect(&mut self) -> bool {
+        self.paged.clear_selection()
+    }
+
+    pub fn selecting(&self) -> bool {
+        self.paged.has_selection()
+    }
+
+    /// The selected words.
+    pub fn selected(&mut self, session: &Session) -> Option<String> {
+        self.paged.selected_text(session.book().pages()?)
+    }
+
+    /// Where the selection begins and ends in the view, for handles to
+    /// stand there (`field::SELECTION`).
+    pub fn selection_ends(&mut self, session: &Session) -> String {
+        let ends = session.book().pages().and_then(|source| self.paged.selection_ends(source));
+        let Some(ends) = ends else { return String::new() };
+        let (left, top) = (self.area.0 as f32, self.area.1 as f32);
+        let point = |end: Option<(f32, f32)>| match end {
+            Some((x, y)) => format!("{} {}", (x + left).round(), (y + top).round()),
+            None => "-1 -1".to_owned(),
+        };
+        format!("{} {}", point(ends[0]), point(ends[1]))
+    }
+
+    /// Highlight what is selected; the first highlight made is told.
+    pub fn highlight(
+        &mut self,
+        session: &mut Session,
+        colour: HighlightColor,
+    ) -> io::Result<Option<AnnotationId>> {
+        self.paged.highlight_selection(session, colour)
+    }
+
+    /// What a tap at a point of the view is on.
+    pub fn tapped(&mut self, session: &Session, x: f32, y: f32) -> Tapped {
+        let (x, y) = self.inside(x, y);
+        let Some(source) = session.book().pages() else { return Tapped::Nothing };
+        if self.paged.clear_selection() {
+            return Tapped::Selection;
+        }
+        // A highlight before a link, as in a book of text: words that
+        // are both could else never be unmarked where they stand.
+        if let Some(mark) = self.paged.highlight_at(session.annotations(), source, x, y) {
+            return Tapped::Mark(mark);
+        }
+        match self.paged.link_at(source, x, y) {
+            Some(PageAim::Page(page)) => Tapped::Page(page),
+            Some(PageAim::Url(address)) => Tapped::Address(address),
+            None => Tapped::Nothing,
+        }
     }
 
     /// Let go of the drawn pages: the book is put aside for now.
