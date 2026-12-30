@@ -18,7 +18,8 @@ test plan, and what was measured.
   see "Old systems"). Other apps can hand a book over ("open with"). With many books,
   a line finds one by a word. The app starts with the book that was being read.
 - **Reading:** a tap at the right or a stroke to the left turns the page; so do the volume keys
-  (unless that is switched off, and not while something is playing: then they are the volume's).
+  once that is switched on in the settings (and not while something is playing: then they are
+  the volume's).
   A tap in the middle shows the bars. The book opens where it was left. Under the page: the
   time, the battery, the page, and the pages left in the chapter. The screen stays lit while
   pages are turned. A finger along the left edge sets the brightness. Along the foot of the

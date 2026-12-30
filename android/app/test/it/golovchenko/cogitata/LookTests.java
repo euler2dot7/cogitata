@@ -9,12 +9,12 @@ final class LookTests {
 
     static void all() {
         check("R7 R25 R31 the look at first, on a tablet", () -> same(
-                "-1 18.0 3 4 0 0 true true false false false 0 0 false true -1.0",
+                "-1 18.0 3 4 0 0 true true false false false 0 0 false false -1.0",
                 words(new Fakes.Room().shelf().look())));
         check("R31 the look at first on a phone: smaller text, and fixed pages as wide as the screen on a strip", () -> {
             Fakes.Room room = new Fakes.Room();
             room.small = true;
-            same("-1 17.0 3 4 0 0 true true true false true 0 0 false true -1.0", words(room.shelf().look()));
+            same("-1 17.0 3 4 0 0 true true true false true 0 0 false false -1.0", words(room.shelf().look()));
             same(words(room.shelf().look()), words(room.shelf().freshLook()));
             // What the reader has chosen is not made a phone's: only what was never chosen is.
             Shelf.Look chosen = room.shelf().look();
@@ -22,12 +22,12 @@ final class LookTests {
             chosen.fitWidth = false;
             chosen.scrollPages = false;
             room.shelf().keep(chosen);
-            same("-1 20.0 3 4 0 0 true true false false false 0 0 false true -1.0", words(room.shelf().look()));
+            same("-1 20.0 3 4 0 0 true true false false false 0 0 false false -1.0", words(room.shelf().look()));
         });
         check("R7 R25 the look is there after the app is started again", () -> {
             Fakes.Room room = new Fakes.Room();
             room.shelf().keep(other());
-            same("3 21.5 7 1 2 2 false false true true true 2 2 true false 0.37", words(room.shelf().look()));
+            same("3 21.5 7 1 2 2 false false true true true 2 2 true true 0.37", words(room.shelf().look()));
         });
         check("R31 the look can be put back to what it was at first", () -> {
             Fakes.Room room = new Fakes.Room();
@@ -51,13 +51,13 @@ final class LookTests {
             }
             // (That version knew nothing of scrolling, of columns, or of the keys of the volume:
             // pages are turned, as it turned them, the text has as many columns as are
-            // comfortable, and the keys turn the pages, as they did. Its three line spacings
+            // comfortable, and the keys are the volume's until the reader says otherwise. Its three line spacings
             // and margins are the steps that are the same, and its uneven edge stays uneven.)
-            same("3 21.5 4 2 2 2 false false true false false 0 2 true true 0.37", words(room.shelf().look()));
+            same("3 21.5 4 2 2 2 false false true false false 0 2 true false 0.37", words(room.shelf().look()));
             // Kept anew it is text, and says the same.
             room.shelf().keep(room.shelf().look());
             same("3", room.kept.values.get("theme"));
-            same("3 21.5 4 2 2 2 false false true false false 0 2 true true 0.37", words(room.shelf().look()));
+            same("3 21.5 4 2 2 2 false false true false false 0 2 true false 0.37", words(room.shelf().look()));
         });
         check("R31 three line spacings and three margins of an earlier version are the same on the page", () -> {
             // The core has 1.4, 1.5, 1.6 as its steps 2, 3, 4 and 14, 24, 40 points as its steps 2, 4, 6.
@@ -111,7 +111,7 @@ final class LookTests {
             room.kept.values.put("hyphens", "perhaps");
             room.kept.values.put("align", "left");
             room.kept.values.put("volume", 1);
-            same("-1 18.0 7 1 2 0 true false true true true 2 2 true true 0.37", words(room.shelf().look()));
+            same("-1 18.0 7 1 2 0 true false true true true 2 2 true false 0.37", words(room.shelf().look()));
         });
         check("R29 R23 a number of columns, or a side for taps, that there is not is the nearest that there is", () -> {
             Fakes.Room room = new Fakes.Room();
@@ -194,11 +194,11 @@ final class LookTests {
             same("false 0", look.take(0, true) + " " + look.typeface);
             same("false 2", look.take(9, true) + " " + look.typeface);
         });
-        check("R32 the keys of the volume turn the pages, unless the reader has it otherwise or something sounds", () -> {
+        check("R32 the keys of the volume turn the pages only if the reader has it so, and nothing sounds", () -> {
             Shelf.Look look = new Shelf.Look();
-            same("true false", look.keysTurn(false) + " " + look.keysTurn(true));
-            look.volume = false;
             same("false false", look.keysTurn(false) + " " + look.keysTurn(true));
+            look.volume = true;
+            same("true false", look.keysTurn(false) + " " + look.keysTurn(true));
         });
     }
 
@@ -223,7 +223,7 @@ final class LookTests {
         look.columns = 2;
         look.taps = 2;
         look.locked = true;
-        look.volume = false;
+        look.volume = true;
         look.brightness = 0.37f;
         return look;
     }

@@ -90,8 +90,8 @@ final class Shelf implements Library {
         int taps;
         /** The picture stays as it is when the phone is turned. */
         boolean locked;
-        /** The keys of the volume turn the pages. */
-        boolean volume = true;
+        /** The keys of the volume turn the pages: only if the reader has it so. */
+        boolean volume;
         /** How bright the screen is, 0.01 to 1; less than 0: as the system has it. */
         float brightness = -1f;
 

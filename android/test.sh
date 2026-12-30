@@ -301,22 +301,22 @@ sleep 0.8
 centre
 after=$(label)
 check "T17 with taps for one hand the left side turns forward ($before, then $after)" test "${after%% *}" -gt "${before%% *}"
-# The keys of the volume turn the pages, unless the reader has it otherwise.
+# The keys of the volume are the volume's, until the reader has them turn the pages.
 centre
-adb shell input keyevent KEYCODE_VOLUME_DOWN
-sleep 0.8
-centre
-keyed=$(label)
-all_settings
-turn "Volume keys turn pages" false
-back
 adb shell input keyevent KEYCODE_VOLUME_DOWN
 sleep 0.8
 centre
 quiet=$(label)
-check "T42 a key of the volume turns the page ($after, then $keyed), and not once that is switched off ($quiet)" test "${keyed%% *}" -gt "${after%% *}" -a "$quiet" = "$keyed"
 all_settings
 turn "Volume keys turn pages" true
+back
+adb shell input keyevent KEYCODE_VOLUME_DOWN
+sleep 0.8
+centre
+keyed=$(label)
+check "T42 a key of the volume leaves the page ($after, then $quiet) until the reader has it turn pages ($keyed)" test "$quiet" = "$after" -a "${keyed%% *}" -gt "${quiet%% *}"
+all_settings
+turn "Volume keys turn pages" false
 back
 sheet
 tap 'content-desc="Theme: Black"' 1.2
