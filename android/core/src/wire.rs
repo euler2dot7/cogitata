@@ -81,8 +81,9 @@ numbers! {
         /// To a bookmark or a highlight.
         TO_MARK = 8,
         REMOVE_MARK = 9,
-        /// Use a quiet moment: count the pages of one more chapter, or
-        /// draw the fixed page that will be wanted next.
+        /// Use a quiet moment: look through a little more of the book
+        /// for the list of places (`PLACES`), count the pages of one more
+        /// chapter, or draw the fixed page that will be wanted next.
         QUIET = 10,
         /// To a page by its number, from 1: `id`.
         PAGE = 11,
@@ -123,6 +124,13 @@ numbers! {
         /// how the app has pictures of the strip painted where it wants
         /// them.
         STRIP = 25,
+        /// From now on, list all the places where the words looked for
+        /// stand (`list::FOUND`): the list is made in quiet moments.
+        /// Nothing comes of it if no words are being looked for.
+        PLACES = 26,
+        /// To a place of that list: `id` is its number in it, from 0. The
+        /// search goes on from there.
+        TO_PLACE = 27,
     }
 }
 
@@ -141,6 +149,10 @@ numbers! {
         MARK = 4,
         /// A note of the book is ready to be shown where the reader is.
         NOTE = 5,
+        /// The list of all the places found is worth asking for again: it
+        /// has grown, or is complete. There may be more to do in a quiet
+        /// moment.
+        FOUND = 6,
     }
 }
 
@@ -150,6 +162,10 @@ numbers! {
         CONTENTS = 0,
         BOOKMARKS = 1,
         HIGHLIGHTS = 2,
+        /// All the places where the words looked for stand, as far as the
+        /// book has been looked through. A row: the page, from 1; 1 if the
+        /// search is at this place; the words with the text around them.
+        FOUND = 3,
     }
 }
 
@@ -165,6 +181,10 @@ numbers! {
         NOTE = 3,
         /// The width and height of the note that is shown, in pixels.
         NOTE_SIZE = 4,
+        /// What there is to say about the list of places: 1 if it is
+        /// complete, and a sentence with how many there are. Empty while
+        /// there is no such list.
+        FOUND = 5,
     }
 }
 
@@ -384,6 +404,7 @@ pub const TEXTS: &[(&str, Text)] = &[
     ("LOCK_ROTATION", say::LOCK_ROTATION),
     ("CROP_MARGINS", say::CROP_MARGINS),
     ("RESET_DEFAULTS", say::RESET_DEFAULTS),
+    ("FOUND_PLACES", say::DO_FOUND_PLACES),
 ];
 
 /// The texts of the interface in the language spoken, in the order of

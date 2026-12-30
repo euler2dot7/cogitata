@@ -29,7 +29,7 @@ final class Wire {
         /** To a bookmark or a highlight. */
         static final int TO_MARK = 8;
         static final int REMOVE_MARK = 9;
-        /** Use a quiet moment: count the pages of one more chapter, or draw the fixed page that will be wanted next. */
+        /** Use a quiet moment: look through a little more of the book for the list of places (`PLACES`), count the pages of one more chapter, or draw the fixed page that will be wanted next. */
         static final int QUIET = 10;
         /** To a page by its number, from 1: `id`. */
         static final int PAGE = 11;
@@ -58,6 +58,10 @@ final class Wire {
         static final int REST = 24;
         /** Move the strip of scrolled text to where its travel (`field::TRAVEL`) is `id` hundredths of a pixel, as near as the book goes; the page is painted after it in any case. This is how the app has pictures of the strip painted where it wants them. */
         static final int STRIP = 25;
+        /** From now on, list all the places where the words looked for stand (`list::FOUND`): the list is made in quiet moments. Nothing comes of it if no words are being looked for. */
+        static final int PLACES = 26;
+        /** To a place of that list: `id` is its number in it, from 0. The search goes on from there. */
+        static final int TO_PLACE = 27;
 
         // What came of it: the lowest byte of the answer.
         /** Nothing to show for it. */
@@ -72,11 +76,15 @@ final class Wire {
         static final int MARK = 4;
         /** A note of the book is ready to be shown where the reader is. */
         static final int NOTE = 5;
+        /** The list of all the places found is worth asking for again: it has grown, or is complete. There may be more to do in a quiet moment. */
+        static final int FOUND = 6;
 
         // Which list is asked for.
         static final int LIST_CONTENTS = 0;
         static final int LIST_BOOKMARKS = 1;
         static final int LIST_HIGHLIGHTS = 2;
+        /** All the places where the words looked for stand, as far as the book has been looked through. A row: the page, from 1; 1 if the search is at this place; the words with the text around them. */
+        static final int LIST_FOUND = 3;
 
         // Which text is asked for.
         static final int TEXT_SELECTED = 0;
@@ -88,6 +96,8 @@ final class Wire {
         static final int TEXT_NOTE = 3;
         /** The width and height of the note that is shown, in pixels. */
         static final int TEXT_NOTE_SIZE = 4;
+        /** What there is to say about the list of places: 1 if it is complete, and a sentence with how many there are. Empty while there is no such list. */
+        static final int TEXT_FOUND = 5;
 
         // Why a book was not opened: the digit before the words.
         static final int REFUSED_UNREADABLE = 0;
@@ -181,7 +191,8 @@ final class Wire {
         static final int LOCK_ROTATION = 79;
         static final int CROP_MARGINS = 80;
         static final int RESET_DEFAULTS = 81;
-        static final int COUNT = 82;
+        static final int FOUND_PLACES = 82;
+        static final int COUNT = 83;
     }
 
     static final class Field {

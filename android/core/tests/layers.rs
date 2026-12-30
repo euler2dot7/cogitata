@@ -57,7 +57,7 @@ const FOR_A_BOOK: [&str; 12] =
     ["open", "close", "view", "paint", "state", "act", "list", "note", "find", "paintNote", "error", "cover"];
 /// Classes that show and take touch, and what each may not name: they
 /// are told what to show, and say what the hand did.
-const VIEWS: [(&str, &[&str]); 18] = [
+const VIEWS: [(&str, &[&str]); 19] = [
     // The chooser of our own, for systems that have none: it shows files and says which was
     // taken; it knows no book and no screen.
     (
@@ -70,6 +70,7 @@ const VIEWS: [(&str, &[&str]); 18] = [
     // The rows of all settings: told the look and the book, it says what was chosen.
     ("Settings", &["Desk", "OpenBook", "Core", "Parts", "Stage"]),
     ("Lists", &["Desk", "Shelf", "Library", "Parts", "Stage"]),
+    ("Places", &["Desk", "Shelf", "Library", "Parts", "Stage"]),
     // They ask one thing and say what was typed: they know no book and no screen.
     (
         "Dialogs",

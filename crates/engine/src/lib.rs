@@ -22,6 +22,8 @@ mod pagemap;
 #[cfg(feature = "fixed-pages")]
 mod pageview;
 mod progress;
+#[cfg(feature = "fixed-pages")]
+mod results;
 mod search;
 mod session;
 mod settings;
@@ -38,6 +40,8 @@ pub use pagemap::BookPages;
 #[cfg(feature = "fixed-pages")]
 pub use pageview::{Arrangement, Finished, Frame, Limits, Margins, PageView, Trimming, Wanted, Zoom};
 pub use progress::{marks as progress_marks, read as progress_read, Mark, ProgressLine};
+#[cfg(feature = "fixed-pages")]
+pub use results::{Place, Results};
 pub use search::{words_around, Found};
 pub use session::{Activation, NoSuchPlace, PageInfo, Session};
 pub use settings::{PageMode, ViewSettings};

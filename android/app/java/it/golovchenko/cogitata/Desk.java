@@ -233,6 +233,9 @@ final class Desk implements OpenBook, Portraits {
             // A new highlight comes back as a mark, and shows on the page.
             if (outcome == Core.CHANGED || (outcome == Core.MARK && what == Core.HIGHLIGHT)) {
                 paint();
+            } else if (outcome == Core.MORE) {
+                // Something was asked for that is made in quiet moments.
+                quietly(4);
             }
             if (then != null) {
                 screen.post(() -> then.of(outcome, came >> 8));
@@ -479,28 +482,49 @@ final class Desk implements OpenBook, Portraits {
                 watcher.shown(page, state);
             }
         });
-        if (state.work && !working) {
+        if (state.work) {
+            quietly(60);
+        }
+    }
+
+    /** Use the quiet moments from now on, the first after so many milliseconds; if they are not used already. */
+    private void quietly(int after) {
+        if (!working) {
             working = true;
-            work.postDelayed(this::quiet, 60);
+            work.postDelayed(this::quiet, after);
         }
     }
 
     /**
      * Let the core use a quiet moment, a piece of work at a time between
-     * what the reader asks for: it counts the pages of a book of text, a
-     * chapter at a time, or draws the fixed page that will be wanted
-     * next. What is asked waits for one such piece at most.
+     * what the reader asks for: it lists the places a search found, once
+     * that is asked for, counts the pages of a book of text, a chapter
+     * at a time, or draws the fixed page that will be wanted next. What
+     * is asked waits for one such piece at most.
      */
     private void quiet() {
         if (book == 0) {
             working = false;
             return;
         }
+        long began = System.nanoTime();
         long came = Core.act(book, Core.QUIET, 0, 0, 0);
+        long took = (System.nanoTime() - began) / 1000;
+        if (took > 1000 && Log.isLoggable(TAG, Log.DEBUG)) {
+            // For measuring: so long would a page that is asked for now have waited.
+            Log.d(TAG, "quiet work of " + took + " us");
+        }
         if (came < 0) {
             working = false;
             broke();
-        } else if ((came & 0xFF) == Core.MORE) {
+        } else if ((came & 0xFF) == Core.MORE || (came & 0xFF) == Core.FOUND) {
+            if ((came & 0xFF) == Core.FOUND) {
+                screen.post(() -> {
+                    if (watcher != null) {
+                        watcher.found();
+                    }
+                });
+            }
             work.postDelayed(this::quiet, 4);
         } else {
             working = false;

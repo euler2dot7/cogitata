@@ -63,6 +63,11 @@ final class Ui {
         return Math.round(points * context.getResources().getDisplayMetrics().density);
     }
 
+    /** How wide a panel at the side is, on a screen so many pixels wide: something of the page stays in view. */
+    static int side(Context context, int screen) {
+        return Math.min(dp(context, 360), Math.round(screen * 0.88f));
+    }
+
     static TextView text(Context context, String words, float size, int colour) {
         TextView view = new TextView(context);
         view.setText(words);

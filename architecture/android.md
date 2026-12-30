@@ -54,10 +54,10 @@ support for Android 4.3, then in a branch of its own, tested on an emulator (N7,
 | R29 | choose how many columns the text of a book stands in: as many as are comfortable, always one, or two wherever two fit - on a tablet held upright too | useful |
 | R31 | change the look in two places, each made of the system's own parts: a short sheet over the page with what is changed often and is seen on the page as it changes (the theme, the light, and for text its size, line spacing and margins, each on a slider, its typeface and whether it is scrolled; for a PDF or DjVu how a page is fitted and whether the pages are scrolled), and a screen of all settings in rows, as the system's settings are; put every setting back to what it was at first. At first the look suits the device: on a phone the text is a little smaller, and a PDF is as wide as the screen and scrolled | important |
 | R32 | have the volume keys turn the pages, by switching that on (at first they are the volume's); while something is playing, the keys change the volume as everywhere else | useful |
+| R33 | see all the places where the words looked for stand, in one list - the words with the text around them, and the page - and go to one of them; the search goes on from there | useful |
 | R34 | on the pages of a PDF or DjVu that carry their text, do what is done in a book of text: hold a word and draw the selection out by its two handles; copy, search for, share and highlight the words, and write a note on a highlight; tap a highlight to change it or take it away; follow a link on a page of a PDF and come back | important |
 
-Not in this version: a list of
-all places a search found; a password that is remembered.
+Not in this version: a password that is remembered.
 
 ### Non-functional requirements
 
@@ -93,7 +93,7 @@ The customer gave no numbers. These are **assumptions**, to be confirmed or chan
 |---|---|---|
 | UC1 | Open a book | R1, R3, R4, R16, R17, R22, N6 |
 | UC2 | Read | R2, R6, R8, R12, R18, R19, R20, R24, R26, R27, R28 |
-| UC3 | Go to a place | R5, R6, R9, R11 |
+| UC3 | Go to a place | R5, R6, R9, R11, R33 |
 | UC6 | Mark the text | R14, R15, R21 |
 | UC4 | Change the look | R7, R25, R29, R31, R32 |
 | UC5 | Enlarge a page | R10, R23 |
@@ -123,6 +123,14 @@ the book is a PDF or DjVu: its pages lie one under another on the strip, as larg
 when they were turned (R28, below); words are looked for: what is found is shown a third of the way down the screen, not
 under the bar at its top; the screen is wide enough for two pages side by side (a tablet on its
 side): scrolled text is one column there, and its pages are counted anew.
+
+**UC3, the places a search found (R33).** 1. The reader looks for words in the bar that is
+searched with, and touches the sign of the list. 2. A panel at the side says how many places
+there are and shows them; it grows while the book is still being looked through. The place the
+search is at is tinted. 3. The reader touches a row. 4. The panel closes and the page of that
+place is shown; the bar stays, and "next" and "previous" go on from there. *Alternatives:*
+"back" closes the panel, and the search stays as it was; the words were not looked for yet:
+they are, first; the search ends or other words are looked for: the list is gone.
 
 **UC5, main scenario.** 1. The reader opens a PDF or DjVu. 2. The app shows its pages as
 printed, a whole page in view, without its empty margins. 3. The reader spreads two fingers, or
@@ -155,6 +163,9 @@ is back (D30).
 | UC1 | What was kept by an older version of the app | It is read as it is | `LookTests`, `ShelfTests` |
 | UC2 | A tap forward on the last page, or back on the first | Nothing happens | core tests |
 | UC3 | Words that are nowhere in the book | Says so once; the reader stays where they are | core tests; `test.sh` T21 |
+| UC3 | The list of places is asked for, and the words are nowhere | The reader is told so, as by the search; no list is opened | core tests; by hand |
+| UC3 | The words are everywhere in the book | The list ends at 1000 places, and says that these are the first | core tests; by hand |
+| UC3 | The reader turns a page, or leaves the list, while it is still being made | The page waits for one step at most (a chapter, or eight fixed pages); the list is finished in quiet moments | core tests; by hand (section 6) |
 | UC3 | A page number beyond the last | Nothing happens | core tests |
 | UC4 | A file chosen as the reader's font is not a font | It is passed over; the device's serif stands in | `fonts.rs` test |
 | UC4 | The reader leaves the chooser of fonts without choosing | The font stays | not tested |
@@ -277,6 +288,8 @@ These are done first.
 | D46 | A handle taken on a fixed page says which end of the selection stays (`ask::SELECT_FROM` with 1 or 2, `Paged::draw_from`), and the finger means the end it took exactly: how far it is below and beside that end when it comes down is kept for as long as it is down (`PageView`: `under`, `aside`) | For text the shell names a point a little above the other handle, and takes the finger to be 16 points under its line. A whole PDF page on a phone has lines of 5 pixels: such a point is in another line, and the selection would jump when a handle is only touched | The same points as for text |
 | D47 | A word that was held stays whole while the selection is drawn out from it (`Paged`: `held`): drawn out to before it, the selection ends where the word ends | A finger that is held and lifted where it was would else leave the part of the word before it; in a book of text the session widens a selection to whole words | Whole words everywhere on pages: a handle could then not end a selection inside a word, which the window allows |
 | D42 | Of many looks asked for one after another, only the last is laid out (`Desk.view` counts what was asked) | A slider that is moved asks for a look at every step; each is a layout of the chapter | Waiting in the sheet until the finger rests: the page would not follow the slider |
+| D43 | The list of places is the engine's (`engine::Results`): what is in it, how it is made step by step, when it is worth showing anew, which place the search is at, going to one, and the sentence about it. It was in the window's crate; the window and the app now use the same | One rule for both front ends, tested once. The app adds only the numbers that carry it (`wire.rs`) | A list of the app's own in the core or in Java: a second copy of the cap, the steps and the sentence |
+| D44 | The list is made by the worker in quiet moments, one step at a time, before the other quiet work, and only once it was asked for (`ask::PLACES`). The core answers a quiet moment with "found" when the list is worth asking for again: at its first places, then every tenth of a second at most, and when it is complete. Only then does the panel ask for it | A page turn waits for one step at most; nothing runs when nothing changes; a search without the list costs what it did | A timer in the panel that asks again and again: it keeps the processor busy, and is late or early. The whole list in one call: a large book would hold up the page for a second |
 | D35 | While scrolled text moves, the screen moves pictures of it and the text is not painted. A picture of the strip shows it through a window of so many rows; one taken with the strip a window further on goes on where it ends, to the pixel. The shell keeps three such pictures (`Strip`: the two in view and the one the reader goes towards), asks the core for the next by its place on the strip (`ask::STRIP`, `field::TRAVEL`, `field::WINDOW`), and when the strip stops has the picture of that place taken, which is the page again. Before anything else is asked of the book the strip is put where the reader sees it (`Desk.settle`) | Measured on the tablet: 15 strokes cost 28.8 s of processor time in 20 s, 52% of it painting the text anew for each of 1765 frames (8 ms each) and 35% handing each picture, 9.6 MB, to the graphics chip. Moved as pictures the same strokes cost 7.4 s, with 26 pictures painted. The strip stays the engine's: the shell knows no line and no chapter, only places along the strip and rows | A picture taller than the screen, moved until its edge comes near: two and a half screens painted and handed over at once, 14 ms on the thread that draws frames. Painting straight into the window's own buffer from native code: no handing over, but the text is still painted for every frame. Tiles laid by the engine with their own geometry in Java: the place of every line worked out twice |
 | D34 | How many columns the text stands in is the session's rule (`engine::PageMode`: `Auto`, `One`, `Two`), as in the window; the app only sends the reader's choice (`line::COLUMNS`), in a row named "Pages" with the window's words (since D37 the row is "Columns", with words of its own for one and two: in Chinese the words for one and two pages do not suit columns) | A tablet held upright is too narrow for the two comfortable columns the engine chooses by itself (20 times the text size each), and wide enough for two that the reader asks for (16 times). One rule and one set of words for the window and the app; no new text to translate | A rule of the app's own for when two columns fit: two rules for one thing. A name of its own for the row ("Columns"): clearer beside "Show as: Pages, Text" of a PDF read as text, but a new text in ten languages for one row |
 | D32 | The worker that paints the book in view runs with the priority of what is shown (`THREAD_PRIORITY_DISPLAY`); the one that makes covers for the library with the usual one | On the tablet a painting at the usual priority took up to 25 ms now and then, while its median was 10 ms: the worker was kept waiting. The page under a finger is part of what is shown | The usual priority for both |
@@ -288,7 +301,7 @@ flowchart TB
     subgraph shell["Shell: Java, android/app"]
         direction TB
         screens["Screens<br/>LibraryActivity, ReaderActivity and its parts"]
-        views["Views<br/>PageView, Lists, LookSheet, Settings"]
+        views["Views<br/>PageView, Lists, Places, LookSheet, Settings"]
         rules["Rules without Android<br/>Catalogue, Zones, State, Shelf"]
         ports["Interfaces<br/>OpenBook, Portraits, Library, Store, Folders"]
         adapters["Adapters<br/>Desk, PrefStore, TreeFolders"]
@@ -395,6 +408,7 @@ Layout of the folder:
 | T45 | UC5, R34, D45–D47 | In a PDF, hold a word; highlight it; tap the highlight; take it away | The tools for a selection are shown, with handles at the word; the tools for a highlight; none after it is gone. In the core: the same by numbers, with the handles' places, a selection drawn out and taken by each end, the highlight in the list and painted |
 | T46 | UC5, R34, D45 | On a page of a PDF with links (its own contents), tap a line; press "back" | Another page is shown; then the page of the contents again. In the core: a link out of the book gives its address |
 | T43 | UC4, R31 | Choose "Reset to defaults", and say yes | It is asked first. The rows say what they said at first, and the page is light again |
+| T44 | UC3, R33, D43, D44 | In a book of text and in a PDF: look for a sign, open the list; move it on; touch a row; open the list again and press "back", twice | The list says how many places there are, and has rows with a page; the touch closes it and the bar stays; the first "back" closes the list, the second ends the search; the page is that of the row |
 | T36 | N9, D35 | In a short book with "Scrolling", throw the text past its end, and back past its beginning | It stops at the last page and at the first, and the app lives. (T26 counts the pictures painted for one throw: a handful, where there were more than a hundred) |
 | T37 | N9, D35 | In the engine: paint the strip, moved by part of a window, by a whole one, back; move it past the ends of the book. In the core: the window and the travel in the record; the strip moved to a place by name. In plain Java (`StripTests`): which picture is asked for, kept and let go as the view moves on, turns round, meets an end, stops, is touched again; a picture that comes unasked | The pictures join without a seam and the way back ends on the same picture; the distance told is the distance gone, less at the ends; never more than three pictures, never one asked for twice, an unasked one is no end of the book |
 | T31 | D30 | In the core: paint a page of pictures, a page of text with marks, and a note, as for a window and in Android's order | The same picture, each pixel in its order, every one opaque |
@@ -428,6 +442,7 @@ Layout of the folder:
 | R29, D34 | `engine/session.rs` (`spread`), `core/wire.rs` (`line::COLUMNS`), `core/view.rs` (`columns`, `pages`), `shell/Shelf.java` (`Look.columns`, `choose`, `columnsInForce`, `line`, `look`, `keep`), `shell/Settings.java` (the row "Columns") | `view.rs` test; core test T35 (`text_is_set_in_as_many_columns_as_the_reader_wants`); `LookTests`; `test.sh` T34 |
 | R31, D37–D40, D42 | `shell/LookSheet.java`, `shell/Settings.java`, `shell/Sheets.java` (`look`, `settings`, `chosen`), `shell/Dialogs.java` (`choose`, `sure`), `shell/Shelf.java` (`Look.fresh`, `set`, `scrolled`, `look`, `step`), `shell/Parts.java` (`small`), `shell/Desk.java` (`view`), `core/wire.rs` (`choices`, `line::ALIGN`), `core/view.rs` (`SPACINGS`, `MARGINS`, `WIDEST_MARGIN`, `ragged`), `core/reading.rs` (`breaks`) | `view.rs` test; Java `LookTests`; `test.sh` T40, T41, T43, T18, T19; `test-old.sh` T38; pictures looked at |
 | R32, D41 | `shell/Shelf.java` (`Look.volume`, `keysTurn`), `shell/Ambient.java` (`sounding`), `shell/ReaderActivity.java` (`onKeyDown`, `turns`, `onKeyUp`) | Java `LookTests`; `test.sh` T42. With music playing: not tested on a device |
+| R33, D43, D44 | `engine/results.rs` (`Results`, `Place`), `core/reading.rs` (`list_places`, `look_on`, `go_to_place`, `find`), `core/telling.rs` (`list`, `text`), `core/wire.rs` (`ask::PLACES`, `ask::TO_PLACE`, `came::FOUND`, `list::FOUND`, `text::FOUND`), `shell/Places.java`, `shell/SearchBar.java` (`list`, `panel`, `found`), `shell/Desk.java` (`quiet`, `quietly`) | engine tests; the window's tests; core tests (`all_the_places_found_in_a_text_...`, `..._on_fixed_pages_...`); `test.sh` T44 |
 | R34, D45–D47 | `engine/paged.rs` (`select_word`, `extend_selection`, `draw_from`, `selection_ends`, `highlight_selection`, `highlight_at`, `link_at`), `core/pages.rs` (`select_word`, `select_from`, `select_to`, `selection_ends`, `highlight`, `tapped`), `core/reading.rs` (`do_it`, `tap`), `core/telling.rs` (`state`, `text`), `shell/PageView.java` (`onLongPress`, `under`, `aside`), `shell/ReaderActivity.java` (`from`) | engine tests (a held word, a selection taken by its ends, a highlight under a point); core test (`words_on_fixed_pages_are_selected_marked_and_followed`); `test.sh` T45, T46; `test-old.sh` (a link) |
 | N7, R30, D36 | `android/build.sh` (four processor types, `NDK_OLD`, both signatures, `--no-version-vectors`), `core/bridge.rs` (`dl_iterate_phdr`), `core/examples/draw.rs`, `shell/Newer.java`, `Edges`, `Handles`, `Ripples`, `Icon`, `IconPath`, `PathChooser`, `PathList`, `FileFolders`, `Parts` (`folders`), `AndroidManifest.xml`, `res/values` and `values-v21` | `OldTests`; `lint-old.sh`; `test-old.sh` T38 on the Android 4.3 emulator; `test.sh` on today's; the library for ARM of 32 bits was built and its needs checked against Android 4.3's, but not run (section 6) |
 | N9, D35 | `engine/session/scroll.rs` (`scroll_distance`, `strip_window`), `core/reading.rs` (`ask::STRIP`, `travel`), `core/telling.rs` (`field::WINDOW`, `field::TRAVEL`), `shell/Strip.java`, `shell/PageView.java` (`carry`, `pump`, `rest`, `settleNow`, `strip`), `shell/Desk.java` (`strip`, `settle`, `paint(answer)`), `shell/State.java` | engine test (`pictures_of_the_strip_a_window_apart_show_it_without_a_seam`); core test (`the_core_says_where_a_picture_of_the_strip_belongs`); `StripTests`; `test.sh` T26, T36; measured on a tablet (section 6) |
@@ -530,6 +545,17 @@ are a little longer than those of one alone).
   built, and it needs no function that Android 4.3 lacks. Not tried on 4.3: a book handed
   over by another app as a `content://` address, the reader's own font, exporting notes,
   selecting and highlighting, a turned screen, Android 4.4 to 7.
+- **The list of places (R33, D44)**, on the tablet emulator, 30 December 2026, by hand, one run
+  each. From the start of the making to the complete list: 0.12 s for a colon in an EPUB of 25
+  chapters (129 places), 0.08 s for a digit in a PDF of 62 pages (72 places), 1.2 s for a word
+  in a large FB2 (246 steps, 11 places). The panel shows the complete list 0.11 to 0.13 s after
+  it was made (EPUB, PDF), and 1.1 s (FB2). The longest single step, for which a page turn may
+  have to wait: 2 ms in the books of text (5 ms for a comma, of which there are a thousand at
+  once), 9 to 15 ms in the PDF. In the FB2 eight pages were turned
+  while the list was being made, each painted in 4 to 11 ms as without it. In the EPUB and the
+  PDF it was complete before a page could be turned. A DjVu (466 places of a digit, the
+  emulator set to the size of a phone): complete 0.17 s after the panel was made. Not measured:
+  a real device, a long PDF.
 - **Marks on fixed pages** (30 December 2026, D45–D47). What a selection needs of a page is
   its text, read once and kept for the eight pages last used: for the PDF of the tests (62
   pages, 5050 pieces of text) reading it takes 0.39 ms a page at the middle and 1.4 ms at the

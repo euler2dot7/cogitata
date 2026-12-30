@@ -366,6 +366,52 @@ adb shell input keyevent BACK
 sleep 0.8
 check "T21 the app is alive" alive
 
+echo "== T44: all the places a search found, in a list"
+# (adb types Latin letters only, and the books may be in any language: a colon and a digit are
+# in all of them.)
+places='content-desc="All the places found by a search"'
+listed() {
+    local kind=$1 file=$2 words=$3 before said row to after took
+    open "$file" 2.5
+    centre
+    before=$(label)
+    tap 'content-desc="Search"' 1
+    adb shell input text "$words"
+    adb shell input keyevent ENTER
+    sleep 1.5
+    adb logcat -c
+    tap "$places" 2
+    said=$(screen | grep -o 'text="[^"]*[0-9] places"' | head -1 | cut -d'"' -f2) || true
+    took=$(log | grep -o 'listed after [0-9]*' | grep -o '[0-9]*' | head -1) || true
+    check "T44 $kind: the list says how many places there are ($said, complete after ${took:-?} ms)" test -n "$said" -a -n "$took"
+    adb exec-out screencap -p >"$shots/$device-places-$kind.png"
+    # Further down the list, for a page other than the one in view; the last row but one is whole.
+    adb shell input swipe $((width / 5)) $((height * 3 / 4)) $((width / 5)) $((height / 4)) 300
+    sleep 1.5
+    row=$(screen | tr '>' '\n' | grep 'class="android.widget.TextView"' | grep 'text="[0-9][0-9]*"' | tail -2 | head -1) || true
+    to=$(printf '%s' "$row" | grep -o 'text="[0-9]*"' | tr -dc '0-9') || true
+    row=$(printf '%s' "$row" | grep -o 'bounds="[^"]*"' | tr -c '0-9' ' ') || true
+    # shellcheck disable=SC2086
+    set -- $row
+    check "T44 $kind: its rows have the words and their page (one on page ${to:-?})" test $# = 4 -a -n "$to"
+    [ $# = 4 ] || return 0
+    adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+    sleep 1.2
+    check "T44 $kind: a touch on a row closes the list, and the bar that is searched with stays" eval 'on_screen "$places" && ! on_screen "class=\"android.widget.ListView\""'
+    # "Back" takes the list away first, and only then ends the search.
+    tap "$places" 1.5
+    back
+    check "T44 $kind: \"back\" closes the list and not the search" eval 'on_screen "$places" && ! on_screen "class=\"android.widget.ListView\""'
+    back
+    centre
+    after=$(label)
+    centre
+    check "T44 $kind: the page is that of the row ($before, then $after)" test "${after%%[!0-9]*}" = "$to" -a "$after" != "$before"
+}
+listed epub "$book" ":"
+listed pdf "$pdf" "1"
+check "T44 the app is alive" alive
+
 echo "== T45, T46: words on the pages of a PDF are marked, and its links followed"
 open "$pdf" 2.5
 # The third page of this PDF is its own contents: lines of words, each a link to its page.

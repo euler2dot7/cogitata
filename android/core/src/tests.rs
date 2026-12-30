@@ -749,6 +749,138 @@ fn words_on_fixed_pages_are_selected_marked_and_followed() {
     assert_eq!(told(&mut reading, field::LABEL), "2 / 12");
 }
 
+/// Quiet moments until the list of places is complete; how many times
+/// it was worth asking for.
+fn list_found(reading: &mut Reading) -> usize {
+    let mut told = 0;
+    for _ in 0..10_000 {
+        match reading.act(ask::QUIET, 0.0, 0.0, 0) {
+            Outcome::Found => told += 1,
+            Outcome::More | Outcome::Changed => {}
+            other => panic!("{other:?} before the list was complete"),
+        }
+        if reading.text(text::FOUND, 0).starts_with('1') {
+            return told;
+        }
+    }
+    panic!("the list is never complete");
+}
+
+fn rows_found(reading: &Reading) -> Vec<Vec<String>> {
+    let rows = reading.list(list::FOUND);
+    if rows.is_empty() {
+        Vec::new()
+    } else {
+        rows.split(RECORD).map(fields).collect()
+    }
+}
+
+/// The rows of the list that the search is said to be at.
+fn here(reading: &Reading) -> Vec<usize> {
+    let rows = rows_found(reading);
+    rows.iter().enumerate().filter(|(_, row)| row[1] == "1").map(|(number, _)| number).collect()
+}
+
+/// R33: the places found in a book of text, all in a list.
+#[test]
+fn all_the_places_found_in_a_text_are_listed_and_gone_to() {
+    let folder = book("found");
+    let mut reading =
+        Reading::open(&folder.join("book.fb2"), "book.fb2", None, view(), None, "", false).unwrap();
+    let nothing = |reading: &mut Reading| (reading.text(text::FOUND, 0), reading.list(list::FOUND));
+    // Nothing is looked for: there is no list to make, and no place to go to.
+    assert_eq!(reading.act(ask::PLACES, 0.0, 0.0, 0), Outcome::Nothing);
+    assert_eq!(reading.act(ask::TO_PLACE, 0.0, 0.0, 0), Outcome::Nothing);
+    assert!(reading.find("Remarkable", true));
+    // The list is made only once it is asked for, and not in the asking.
+    reading.act(ask::QUIET, 0.0, 0.0, 0);
+    assert_eq!(nothing(&mut reading), Default::default());
+    assert_eq!(reading.act(ask::PLACES, 0.0, 0.0, 0), Outcome::More);
+    assert_eq!(
+        fields(&reading.text(text::FOUND, 0)),
+        ["0", "Looking for \u{201c}Remarkable\u{201d}\u{2026}"]
+    );
+    assert!(rows_found(&reading).is_empty());
+    // A chapter for each quiet moment; the page can be turned between two.
+    assert_eq!(reading.act(ask::QUIET, 0.0, 0.0, 0), Outcome::Found, "its first places");
+    assert_eq!(rows_found(&reading).len(), 60, "a chapter of the two");
+    assert!(reading.text(text::FOUND, 0).contains("60 places so far"));
+    assert_eq!(reading.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Changed);
+    assert!(list_found(&mut reading) >= 1, "told when it is complete");
+    assert_eq!(fields(&reading.text(text::FOUND, 0)), ["1", "\u{201c}Remarkable\u{201d}: 120 places"]);
+    let rows = rows_found(&reading);
+    assert_eq!(rows.len(), 120);
+    assert!(rows[70][2].contains("has a remarkable word in it"), "{:?}", rows[70]);
+    let page = |row: &Vec<String>| row[0].parse::<usize>().unwrap();
+    assert!(page(&rows[0]) == 1 && page(&rows[119]) > page(&rows[60]), "{:?}", rows[119]);
+
+    // A place is gone to by its number: it is what is marked, and next and previous go on from it.
+    assert_eq!(reading.act(ask::TO_PLACE, 0.0, 0.0, 70), Outcome::Changed);
+    assert_eq!((here(&reading), reading.text(text::SELECTED, 0)), (vec![70], "remarkable".to_owned()));
+    while reading.act(ask::QUIET, 0.0, 0.0, 0) == Outcome::More {}
+    let on = told(&mut reading, field::LABEL);
+    assert!(on.starts_with(&format!("{} /", rows_found(&reading)[70][0])), "{on}");
+    assert!(reading.find("Remarkable", true));
+    assert_eq!(here(&reading), [71]);
+    assert!(reading.find("Remarkable", false) && reading.find("Remarkable", false));
+    assert_eq!(here(&reading), [69]);
+    // Asked for again, it is there; numbers it does not have lead nowhere.
+    assert_eq!(reading.act(ask::PLACES, 0.0, 0.0, 0), Outcome::Found);
+    assert_eq!(reading.act(ask::TO_PLACE, 0.0, 0.0, 120), Outcome::Nothing);
+    assert_eq!(reading.act(ask::TO_PLACE, 0.0, 0.0, -1), Outcome::Nothing);
+
+    // Other words, words that are nowhere, the end of the search: the list goes.
+    assert!(reading.find("narrow page", true));
+    assert_eq!(nothing(&mut reading), Default::default());
+    assert_eq!(reading.act(ask::PLACES, 0.0, 0.0, 0), Outcome::More);
+    assert!(!reading.find("zebra", true));
+    assert_eq!(nothing(&mut reading), Default::default());
+    assert_eq!(reading.act(ask::PLACES, 0.0, 0.0, 0), Outcome::Nothing);
+    assert!(reading.find("narrow page", true));
+    assert_eq!(reading.act(ask::PLACES, 0.0, 0.0, 0), Outcome::More);
+    reading.act(ask::END_SEARCH, 0.0, 0.0, 0);
+    assert_eq!(nothing(&mut reading), Default::default());
+    assert_eq!(reading.act(ask::PLACES, 0.0, 0.0, 0), Outcome::Nothing);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// R33: and those on the pages of a PDF.
+#[test]
+fn all_the_places_found_on_fixed_pages_are_listed_and_gone_to() {
+    let mut reading = sheets("360 640 1 0 18 2 4 0 0 0 0 0 1 1 0 0 0 0");
+    assert!(reading.find("line 7", true));
+    assert_eq!(reading.act(ask::PLACES, 0.0, 0.0, 0), Outcome::More);
+    // Eight pages for each quiet moment.
+    assert_eq!(reading.act(ask::QUIET, 0.0, 0.0, 0), Outcome::Found);
+    assert_eq!(rows_found(&reading).len(), 8);
+    assert_eq!(reading.act(ask::NEXT, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(list_found(&mut reading), 1);
+    let rows = rows_found(&reading);
+    assert_eq!((rows.len(), rows[9][0].as_str(), here(&reading)), (12, "10", vec![0]));
+    assert!(rows[9][2].contains("page 10 line 7"), "{:?}", rows[9]);
+    assert_eq!(reading.act(ask::TO_PLACE, 0.0, 0.0, 9), Outcome::Changed);
+    assert_eq!((told(&mut reading, field::LABEL).as_str(), here(&reading)), ("10 / 12", vec![9]));
+    assert!(reading.find("line 7", true));
+    assert_eq!((told(&mut reading, field::LABEL).as_str(), here(&reading)), ("11 / 12", vec![10]));
+    // The quiet work goes on after the list, and ends.
+    let mut turns = 0;
+    while reading.act(ask::QUIET, 0.0, 0.0, 0) != Outcome::Nothing {
+        turns += 1;
+        assert!(turns < 100, "the quiet work does not end");
+    }
+    assert_eq!(reading.act(ask::END_SEARCH, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(reading.text(text::FOUND, 0), "");
+
+    // Words that are everywhere: the list ends at a thousand.
+    let many = Box::new(Sheets::new(60));
+    let mut reading = Reading::of(many, "sheets.pdf", "sheets", None, view(), None);
+    assert!(reading.find("line", true));
+    assert_eq!(reading.act(ask::PLACES, 0.0, 0.0, 0), Outcome::More);
+    list_found(&mut reading);
+    assert_eq!(rows_found(&reading).len(), 1000);
+    assert!(reading.text(text::FOUND, 0).contains("the first 1000 places"));
+}
+
 // ----- Scrolled text, and the line of progress -----------------------------
 
 /// R26, D26: a book of text scrolled under the finger - the engine's
