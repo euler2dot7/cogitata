@@ -301,6 +301,7 @@ volume_keys = Mit Lautstärketasten blättern
 lock_rotation = Drehung sperren
 crop_margins = Ränder beschneiden
 reset_defaults = Auf Standardeinstellungen zurücksetzen
+privacy_policy = Datenschutzerklärung
 add_a_folder = Ordner hinzufügen
 sort_by_name = Nach Namen sortieren
 share = Teilen

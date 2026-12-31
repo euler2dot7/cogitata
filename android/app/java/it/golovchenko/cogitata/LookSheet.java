@@ -46,6 +46,8 @@ final class LookSheet extends ScrollView {
         int ALL = 7;
         /** Every setting is to be as it was at first. */
         int RESET = 8;
+        /** Not a setting: what is said of the reader's privacy is to be shown. */
+        int PRIVACY = 9;
 
         void look(int what);
     }

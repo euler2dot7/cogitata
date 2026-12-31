@@ -301,6 +301,7 @@ volume_keys = Листать кнопками громкости
 lock_rotation = Блокировать поворот
 crop_margins = Обрезать поля
 reset_defaults = Сбросить настройки
+privacy_policy = Политика конфиденциальности
 add_a_folder = Добавить папку
 sort_by_name = Сортировать по названию
 share = Поделиться

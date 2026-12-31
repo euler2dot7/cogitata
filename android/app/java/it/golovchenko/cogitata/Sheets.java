@@ -20,7 +20,13 @@ final class Sheets {
 
         /** The book is to be opened again, shown the other way. */
         void again();
+
+        /** A page outside the book is to be shown, in the browser. */
+        void outside(String address);
     }
+
+    /** What the app keeps, and that it sends nothing: the page Google Play has linked too. */
+    private static final String PRIVACY = "https://github.com/euler2dot7/cogitata/blob/master/docs/privacy.md";
 
     private final Stage stage;
     private final Bars bars;
@@ -152,6 +158,9 @@ final class Sheets {
                 break;
             case LookSheet.Chosen.SHOW_AS:
                 asked.again();
+                break;
+            case LookSheet.Chosen.PRIVACY:
+                asked.outside(PRIVACY);
                 break;
             default:
                 break;

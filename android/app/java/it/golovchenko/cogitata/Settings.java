@@ -109,6 +109,7 @@ final class Settings extends LinearLayout {
         LinearLayout last = row(reset);
         last.setOnClickListener(v -> Dialogs.sure(getContext(), p.dark, T.of(T.RESET_DEFAULTS),
                 () -> chosen.look(LookSheet.Chosen.RESET)));
+        row(name(T.PRIVACY_POLICY)).setOnClickListener(v -> chosen.look(LookSheet.Chosen.PRIVACY));
     }
 
     private interface Which {

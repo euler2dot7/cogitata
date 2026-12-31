@@ -301,6 +301,7 @@ volume_keys = Pasar página con las teclas de volumen
 lock_rotation = Bloquear rotación
 crop_margins = Recortar márgenes
 reset_defaults = Restablecer valores predeterminados
+privacy_policy = Política de privacidad
 add_a_folder = Añadir una carpeta
 sort_by_name = Ordenar por nombre
 share = Compartir

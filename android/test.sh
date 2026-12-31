@@ -764,6 +764,18 @@ paper=$(pixel 3 $((height / 2)))
 check "T43 and the page is light again, by day (#$paper)" test "${paper:0:6}" = FBFAF7
 check "T43 the app is alive" alive
 
+echo "== T47: what is said of the reader's privacy"
+open "$book" 2.5
+settings
+# (The last row: on a small screen it is below the edge until the list is moved.)
+adb shell input swipe $((width / 2)) $((height * 3 / 4)) $((width / 2)) $((height / 4)) 300
+sleep 0.8
+tap 'text="Privacy policy"' 2.5
+front=$(adb shell dumpsys activity activities | grep -m1 topResumedActivity | grep -o 'u0 [^ ]*' | cut -d' ' -f2) || true
+check "T47 the privacy policy is opened by the browser (${front:-nothing} is in front)" test -n "$front" -a "${front%%/*}" != "$app"
+[ -z "$front" ] || adb shell am force-stop "${front%%/*}"
+check "T47 the app is alive" alive
+
 echo "== T11: size and memory"
 open "$book" 2
 for _ in $(seq 1 20); do next; done

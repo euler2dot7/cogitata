@@ -377,6 +377,8 @@ crop_margins <=28 = Crop margins
 # Put every setting back to what it was at first. Also the question
 # asked before that is done.
 reset_defaults <=40 = Reset to defaults
+# A row that opens a page in the browser: what the app keeps, and that it sends nothing.
+privacy_policy <=40 = Privacy policy
 # --- The phone's own commands.
 # Take a whole folder of books into the list.
 add_a_folder <=24 = Add a folder

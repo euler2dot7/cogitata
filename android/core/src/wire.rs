@@ -405,6 +405,7 @@ pub const TEXTS: &[(&str, Text)] = &[
     ("CROP_MARGINS", say::CROP_MARGINS),
     ("RESET_DEFAULTS", say::RESET_DEFAULTS),
     ("FOUND_PLACES", say::DO_FOUND_PLACES),
+    ("PRIVACY_POLICY", say::PRIVACY_POLICY),
 ];
 
 /// The texts of the interface in the language spoken, in the order of

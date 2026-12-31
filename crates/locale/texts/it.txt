@@ -301,6 +301,7 @@ volume_keys = Volta pagina con i tasti del volume
 lock_rotation = Blocca la rotazione
 crop_margins = Ritaglia i margini
 reset_defaults = Ripristina impostazioni predefinite
+privacy_policy = Informativa sulla privacy
 add_a_folder = Aggiungi una cartella
 sort_by_name = Ordina per nome
 share = Condividi

@@ -85,6 +85,11 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
         public void again() {
             ReaderActivity.this.again();
         }
+
+        @Override
+        public void outside(String address) {
+            ReaderActivity.this.outside(address);
+        }
     });
 
     private long started;

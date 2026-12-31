@@ -301,6 +301,7 @@ volume_keys = Balik halaman dengan tombol volume
 lock_rotation = Kunci rotasi
 crop_margins = Pangkas margin
 reset_defaults = Kembalikan ke pengaturan bawaan
+privacy_policy = Kebijakan privasi
 add_a_folder = Tambah folder
 sort_by_name = Urutkan menurut nama
 share = Bagikan

@@ -301,6 +301,7 @@ volume_keys = 音量键翻页
 lock_rotation = 锁定旋转
 crop_margins = 裁剪页边距
 reset_defaults = 恢复默认设置
+privacy_policy = 隐私政策
 add_a_folder = 添加文件夹
 sort_by_name = 按名称排序
 share = 分享

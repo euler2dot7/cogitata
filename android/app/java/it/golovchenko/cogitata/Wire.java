@@ -192,7 +192,8 @@ final class Wire {
         static final int CROP_MARGINS = 80;
         static final int RESET_DEFAULTS = 81;
         static final int FOUND_PLACES = 82;
-        static final int COUNT = 83;
+        static final int PRIVACY_POLICY = 83;
+        static final int COUNT = 84;
     }
 
     static final class Field {
