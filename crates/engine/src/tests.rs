@@ -1517,3 +1517,20 @@ mod scrolling {
         assert_eq!(s.scroll_distance(10.0), 0.0);
     }
 }
+
+/// A finger held beside a word means that word: a hand is not as exact as
+/// a pointer, and a space is a few pixels wide.
+#[test]
+fn a_hold_beside_a_word_is_on_the_word() {
+    let text = "one, two  --------  three.";
+    let run = TextRun { text: text.into(), style: TextStyle::default(), link: None };
+    let paragraph = Paragraph { inlines: vec![Inline::Text(run)], ..Default::default() };
+    let chapter = Chapter { blocks: vec![Block::Paragraph(paragraph)], ..Default::default() };
+    let held = |byte: u32| {
+        let at = Position { block: 0, inline: 0, byte };
+        crate::session::word_at(&chapter, at).map(|(from, to)| &text[from.byte as usize..to.byte as usize])
+    };
+    assert_eq!((held(1), held(3), held(4), held(5)), (Some("one"), Some("one"), Some("one"), Some("two")));
+    assert_eq!((held(9), held(14), held(19)), (Some("two"), None, Some("three")));
+    assert_eq!((held(25), held(26)), (Some("three"), Some("three")));
+}

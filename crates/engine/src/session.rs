@@ -1637,12 +1637,26 @@ pub(crate) fn word_at(chapter: &Chapter, at: Position) -> Option<(Position, Posi
     let text = run_text(chapter, at)?;
     let (before, after) = text.split_at_checked(at.byte as usize).unwrap_or((text, ""));
     let letters = |c: &char| c.is_alphanumeric();
+    let place = |byte: usize| Position { byte: byte as u32, ..at };
     let back: usize = before.chars().rev().take_while(letters).map(char::len_utf8).sum();
     let on: usize = after.chars().take_while(letters).map(char::len_utf8).sum();
-    (back + on > 0).then(|| {
-        (Position { byte: at.byte - back as u32, ..at }, Position { byte: at.byte + on as u32, ..at })
-    })
+    if back + on > 0 {
+        return Some((place(before.len() - back), place(before.len() + on)));
+    }
+    // Beside a word - on the space after it, or its full stop - the nearer
+    // word is meant.
+    let near = |c: &(usize, (usize, char))| c.1 .1.is_alphanumeric();
+    let last = before.char_indices().rev().enumerate().take(BESIDE_A_WORD + 1).find(near);
+    let next = after.char_indices().enumerate().take(BESIDE_A_WORD + 1).find(near);
+    let beside = match (last, next) {
+        (Some((far, (byte, c))), next) if next.is_none_or(|(on, _)| far <= on) => byte + c.len_utf8(),
+        (_, next) => before.len() + next?.1 .0,
+    };
+    word_at(chapter, place(beside))
 }
+
+/// So many characters from a word a finger is still on it.
+pub(crate) const BESIDE_A_WORD: usize = 3;
 
 /// A one-paragraph chapter carrying a message for the reader.
 fn notice(message: &str) -> Chapter {

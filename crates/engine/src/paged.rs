@@ -11,6 +11,7 @@
 use std::io;
 use std::rc::Rc;
 
+use crate::session::BESIDE_A_WORD;
 use crate::{words_around, Session, Stretch};
 use cogitata_annotations::{AnnotationId, Annotations, HighlightColor};
 use cogitata_locale::say;
@@ -189,6 +190,14 @@ impl PageText {
         }
         while inside(to) {
             to += 1;
+        }
+        if from == to {
+            // Beside a word the nearer one is meant, as in a book of text.
+            let beside = (1..=BESIDE_A_WORD).find_map(|far| match from.checked_sub(far + 1) {
+                Some(last) if inside(last) => Some(last),
+                _ => inside(from + far).then_some(from + far),
+            });
+            return beside.map_or((from, to), |letter| self.word_at(letter));
         }
         (from, to)
     }
@@ -750,6 +759,9 @@ mod tests {
         // "quick brown": the end of one piece and the start of the next.
         assert_eq!(text.boxes(4, 15), [[90.0, 100.0, 50.0, 20.0], [150.0, 100.0, 50.0, 20.0]]);
         assert_eq!((text.word_at(5), text.slice(4, 9)), ((4, 9), "quick".to_owned()));
+        // "A Fox again, and": on the comma's far side "and" is nearer; nothing far from any word.
+        let gaps = PageText::new(vec![run(0.0, 0.0, "again, and   -----   on")]);
+        assert_eq!((gaps.word_at(6), gaps.word_at(5), gaps.word_at(15)), ((0, 5), (0, 5), (15, 15)));
         assert_eq!(text.find(&fold("FOX  jumps")), [(16, 25)], "across a line, whatever the case");
         let hyphened = PageText::new(vec![run(0.0, 0.0, "philo-"), run(0.0, 30.0, "sophy")]);
         assert_eq!(hyphened.slice(0, 99), "philosophy");
