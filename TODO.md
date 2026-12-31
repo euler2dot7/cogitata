@@ -11,7 +11,7 @@ Other lists:
 - `PERFORMANCE.md`, section 6: work on speed and memory.
 - `PERFORMANCE.md`, section 8: defects from the code review that are
   not corrected (most need a damaged file or a file made to cause them).
-- `README.md`, "Not implemented yet": the short list for users.
+- `docs/manual.md`, "Not implemented yet": the short list for users.
 
 The first part is about the formats and the text. The section
 "Interface of the window" is about the controls.

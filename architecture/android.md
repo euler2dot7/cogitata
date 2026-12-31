@@ -2,7 +2,7 @@
 
 This file is the model of the Android app in `android/`: what it must do, how it is divided,
 why, and how it is tested. It is short on purpose. The desktop program is described in
-`README.md` and `architecture/assessment.md`.
+`docs/manual.md` and `architecture/assessment.md`.
 
 ## 1. Requirements
 
