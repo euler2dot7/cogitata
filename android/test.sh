@@ -16,7 +16,9 @@ serial=$("$here/emulator.sh" serial "$device")
 app=it.golovchenko.cogitata
 shots=$here/build/test
 files=/sdcard/Android/data/$app/files
-mkdir -p "$shots"
+# What the test makes for itself: apart for each device, for several are tested at a time.
+made=$shots/made-$device
+mkdir -p "$shots" "$made"
 adb() { command adb -s "$serial" "$@"; }
 passed=0 failed=0
 ok() { passed=$((passed + 1)); printf '  ok    %s\n' "$*"; }
@@ -112,10 +114,10 @@ adb shell setprop log.tag.cogitata DEBUG
 adb shell cmd locale set-app-locales $app --locales en-US
 adb shell pm clear $app >/dev/null
 adb shell "mkdir -p $files"
-printf 'These are not the bytes of a book.\n' >"$shots/notabook.epub"
+printf 'These are not the bytes of a book.\n' >"$made/notabook.epub"
 # A book whose first page is all numbers of one note: a tap in its middle meets one.
 words=$(printf '<a l:href="#n1" type="note">[1]</a> %.0s' $(seq 1 1500))
-cat >"$shots/notes.fb2" <<BOOK
+cat >"$made/notes.fb2" <<BOOK
 <?xml version="1.0" encoding="utf-8"?>
 <FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
 <description><title-info><book-title>Notes</book-title><lang>en</lang></title-info></description>
@@ -125,13 +127,13 @@ cat >"$shots/notes.fb2" <<BOOK
 BOOK
 # A short book of plain text: a few screens, with nothing in it to tap on.
 lines=$(printf '<p>A line of a short book, long enough to fill a line or two of a narrow page, number %s.</p>' $(seq 1 90))
-cat >"$shots/short.fb2" <<BOOK
+cat >"$made/short.fb2" <<BOOK
 <?xml version="1.0" encoding="utf-8"?>
 <FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
 <description><title-info><book-title>Short</book-title><lang>en</lang></title-info></description>
 <body><section>$lines</section></body></FictionBook>
 BOOK
-for file in "$books"/* "$shots/notabook.epub" "$shots/notes.fb2" "$shots/short.fb2"; do
+for file in "$books"/* "$made/notabook.epub" "$made/notes.fb2" "$made/short.fb2"; do
     name=$(basename "$file")
     case ${name,,} in *.epub | *.fb2 | *.fb2.zip | *.pdf | *.djvu) ;; *) continue ;; esac
     command adb -s "$serial" push "$file" "/sdcard/Download/$name" >/dev/null
@@ -244,8 +246,16 @@ sleep 0.6
 echo "== T15, T16, T17, T18: the hand on the page, and the look (the EPUB)"
 open "$book" 2
 adb exec-out screencap -p >"$shots/$device-statusline.png"
-adb shell input swipe $((width / 2)) $((height / 2)) $((width / 2)) $((height / 2)) 900
-sleep 1
+# (Where a line of the page is, and where it ends, is the look's to say: a word is looked for
+# down the middle of the page.)
+for part in 50 47 53 44 56 41; do
+    at="$((width * 2 / 5)) $((height * part / 100))"
+    # shellcheck disable=SC2086
+    adb shell input swipe $at $at 900
+    sleep 1
+    on_screen 'content-desc="Share"' && break
+    # (Held where there is no word nothing happens: no bar has come that has to go.)
+done
 check "T15 held words can be copied, searched for and shared" on_screen 'content-desc="Share"'
 check "T15 a selection has its tools for marking" on_screen 'content-desc="Write a note"'
 adb exec-out screencap -p >"$shots/$device-selection.png"
@@ -335,8 +345,8 @@ pdf=$(adb shell ls $files | grep -m1 -i '\.pdf$' | tr -d '\r')
 open "$pdf" 2.5
 # Two taps in the middle make the pages larger; "back" then fits them again and stays in the book.
 printf 'type= user\ncount= 10\nspeed= 1.0\nstart data >>\nTap(%s,%s)\nUserWait(60)\nTap(%s,%s)\nUserWait(900)\n' \
-    $((width / 2)) $((height / 2)) $((width / 2)) $((height / 2)) >"$shots/taps.txt"
-command adb -s "$serial" push "$shots/taps.txt" /sdcard/taps.txt >/dev/null
+    $((width / 2)) $((height / 2)) $((width / 2)) $((height / 2)) >"$made/taps.txt"
+command adb -s "$serial" push "$made/taps.txt" /sdcard/taps.txt >/dev/null
 adb shell monkey -f /sdcard/taps.txt 1 >/dev/null 2>&1
 adb exec-out screencap -p >"$shots/$device-pdf-larger.png"
 adb shell input swipe $((width / 2)) $((height * 2 / 3)) $((width / 3)) $((height / 3)) 300
@@ -603,7 +613,7 @@ turn Scrolling true
 none=$(chosen Columns)
 adb exec-out screencap -p >"$shots/$device-settings-scrolled.png"
 back
-check "T34 scrolled text has the row of the columns too, with none chosen in it (after it: $none)" test "$none" = Controls -o "$none" = "Show as"
+check "T34 scrolled text has the row of the columns too, with none chosen in it (after it: $none)" test "$none" = "Top of the screen"
 
 echo "== T36: scrolled text stops where the book begins and ends"
 # A short book, thrown past its end and back past its beginning. The pictures of the strip
