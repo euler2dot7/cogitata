@@ -1,0 +1,100 @@
+# A tag "v<version>" makes a release: the AppImage for Linux and the four Android packages,
+# signed with the key of the releases, are built here and put on the release's page.
+# Run by hand (without a tag) it builds the same files and keeps them with the run.
+#
+# It needs two secrets of the repository: RELEASE_KEYSTORE (the key's file, in base64) and
+# RELEASE_KEYSTORE_PASSWORD. The key itself is in no repository.
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: AppImage for Linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build in a container with an old C library
+        run: packaging/build-appimage.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: packaging/build/cogitata-*-x86_64.AppImage
+          if-no-files-found: error
+
+  android:
+    name: Android packages
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: The parts of the Android SDK the build names
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-34" "build-tools;36.0.0" \
+            "ndk;28.2.13676358" "ndk;23.1.7779620" >/dev/null
+      - name: Rust, the version the project is built with
+        run: |
+          version=$(cat android/rust-version)
+          rustup toolchain install "$version" --profile minimal \
+            --target aarch64-linux-android,x86_64-linux-android,armv7-linux-androideabi,i686-linux-android
+          rustup default "$version"
+      - name: The key of the releases
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE }}
+        run: |
+          [ -n "$KEYSTORE_B64" ] || { echo "::error::the secret RELEASE_KEYSTORE is not set"; exit 1; }
+          printf '%s' "$KEYSTORE_B64" | base64 -d >"$RUNNER_TEMP/release.keystore"
+      - name: Build and sign the four packages
+        env:
+          KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+        run: ONLINE=1 TOOLCHAIN=system SIGN=release KEYSTORE="$RUNNER_TEMP/release.keystore" android/build.sh
+      - name: Forget the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: android/build/out/cogitata-*.apk
+          if-no-files-found: error
+
+  publish:
+    name: The release's page
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          [ "$version" = "$(sed -n 's/^version = "\(.*\)".*/\1/p' Cargo.toml | head -n 1)" ] ||
+            { echo "::error::the tag $GITHUB_REF_NAME is not the version of Cargo.toml"; exit 1; }
+          cd files
+          sha256sum cogitata-* >SHA256SUMS.txt
+          # What is new: the text the stores show for this version (that of ARM of 64 bits).
+          IFS=. read -r major minor patch <<<"$version"
+          notes=../fastlane/metadata/android/en-US/changelogs/$(((major * 10000 + minor * 100 + patch) * 10 + 2)).txt
+          [ -f "$notes" ] || { echo "::error::no $notes for this version"; exit 1; }
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "cogitata $version" \
+            --notes-file "$notes" cogitata-* SHA256SUMS.txt
