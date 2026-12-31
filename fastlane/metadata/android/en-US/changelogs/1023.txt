@@ -1,0 +1,3 @@
+Choose what is at the top of the screen while you read, beside the camera: the status bar, the time and page number, nothing, or the page itself.
+Lines end evenly in almost every paragraph, and words of Spanish, Portuguese and Italian are broken where they should be.
+A heading is no longer left alone at the foot of a page.

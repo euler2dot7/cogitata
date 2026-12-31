@@ -56,7 +56,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "cogitata-android"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ab_glyph",
  "cogitata-annotations",
@@ -74,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "cogitata-annotations"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cogitata-locale",
  "cogitata-model",
@@ -82,18 +82,18 @@ dependencies = [
 
 [[package]]
 name = "cogitata-css"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "cogitata-djvu"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cogitata-model",
 ]
 
 [[package]]
 name = "cogitata-engine"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cogitata-annotations",
  "cogitata-fonts",
@@ -105,7 +105,7 @@ dependencies = [
 
 [[package]]
 name = "cogitata-epub"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cogitata-css",
  "cogitata-markup",
@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "cogitata-fb2"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cogitata-markup",
  "cogitata-model",
@@ -124,25 +124,25 @@ dependencies = [
 
 [[package]]
 name = "cogitata-fonts"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ab_glyph",
 ]
 
 [[package]]
 name = "cogitata-hyphen"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cogitata-layout",
 ]
 
 [[package]]
 name = "cogitata-jpeg"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "cogitata-layout"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cogitata-fonts",
  "cogitata-model",
@@ -150,22 +150,22 @@ dependencies = [
 
 [[package]]
 name = "cogitata-locale"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "miniz_oxide 0.8.9",
 ]
 
 [[package]]
 name = "cogitata-markup"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "cogitata-model"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "cogitata-pdf"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cogitata-model",
  "miniz_oxide 0.8.9",
@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "cogitata-render"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cogitata-fonts",
  "cogitata-jpeg",
@@ -186,7 +186,7 @@ dependencies = [
 
 [[package]]
 name = "cogitata-zip"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "miniz_oxide 0.8.9",
 ]
