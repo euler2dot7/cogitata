@@ -273,6 +273,36 @@ fn page_breaks_and_keep_with_next() {
 }
 
 #[test]
+fn a_centred_line_is_not_left_alone_at_the_foot_of_a_page() {
+    let centred = BlockStyle { align: Align::Center, ..BlockStyle::default() };
+    let page_of = |second: BlockStyle| {
+        let plain = |words: &str| paragraph(vec![text(words)], BlockStyle::default());
+        let c = chapter(vec![
+            plain("one"),
+            plain("two"),
+            plain("three"),
+            plain("four"),
+            paragraph(vec![text("AXIOMATA")], centred),
+            paragraph(vec![text("body")], second),
+        ]);
+        let l = layout(&c);
+        l.pages.iter().map(|p| strings(&c, p).len()).collect::<Vec<_>>()
+    };
+    // It looks like a heading, and goes on with the text it is over...
+    assert_eq!(page_of(BlockStyle::default()), [4, 2]);
+    // ... but centred lines one after another are a poem, or a title page.
+    assert_eq!(page_of(centred), [5, 1]);
+}
+
+#[test]
+fn words_with_an_apostrophe_are_broken_after_it() {
+    let c = chapter(vec![paragraph(vec![text("aaaaaaaaaaaa b'cccccccccc dddd")], BlockStyle::default())]);
+    let l = layout_chapter(&c, &CONFIG, &Fixed, &Images, &EveryTwo);
+    let words = strings(&c, &l.pages[0]);
+    assert_eq!(words, ["aaaaaaaaaaaa b'cccc-", "cccccc dddd"]);
+}
+
+#[test]
 fn points_map_to_positions_and_ranges_to_rectangles() {
     let justified = BlockStyle { align: Align::Justify, ..BlockStyle::default() };
     let c = chapter(vec![

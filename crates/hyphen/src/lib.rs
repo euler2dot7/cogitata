@@ -44,7 +44,12 @@ pub fn for_language(tag: &str) -> Option<Box<dyn Hyphenator>> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Rules {
     Cyrillic,
+    /// Italian and Latin: "s" goes with the consonant after it.
     Romance,
+    /// Portuguese and Romanian: "s" stays with the vowel before it.
+    Iberian,
+    /// Spanish: the same, and "ll" and "rr" are one letter.
+    Spanish,
 }
 
 /// Hyphenates by syllable rules; see the crate documentation.
@@ -60,9 +65,9 @@ impl SyllableHyphenator {
         let primary = tag.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase();
         let rules = match primary.as_str() {
             "ru" | "rus" | "uk" | "ukr" | "be" | "bel" | "bg" | "bul" => Rules::Cyrillic,
-            "it" | "ita" | "es" | "spa" | "pt" | "por" | "la" | "lat" | "ro" | "ron" | "rum" => {
-                Rules::Romance
-            }
+            "it" | "ita" | "la" | "lat" => Rules::Romance,
+            "es" | "spa" => Rules::Spanish,
+            "pt" | "por" | "ro" | "ron" | "rum" => Rules::Iberian,
             _ => return None,
         };
         Some(Self { rules })
@@ -71,7 +76,9 @@ impl SyllableHyphenator {
     fn is_vowel(self, ch: char) -> bool {
         match self.rules {
             Rules::Cyrillic => "аеёиоуыэюяіїє".contains(ch),
-            Rules::Romance => "aeiouàáâãèéêìíîòóôõùúûăîy".contains(ch),
+            Rules::Romance | Rules::Iberian | Rules::Spanish => {
+                "aeiouàáâãäèéêëìíîïòóôõöùúûüăyæœ".contains(ch)
+            }
         }
     }
 
@@ -79,10 +86,15 @@ impl SyllableHyphenator {
     fn is_cluster(self, first: char, second: char) -> bool {
         match self.rules {
             Rules::Cyrillic => false,
-            Rules::Romance => {
-                first != second
-                    && (matches!(second, 'l' | 'r' | 'h') || first == 's' || (first, second) == ('g', 'n'))
-            }
+            Rules::Romance | Rules::Iberian | Rules::Spanish => match second {
+                // "pa-dre", but "car-lo", "on-ra".
+                'l' | 'r' if first == second => self.rules == Rules::Spanish,
+                'l' | 'r' => matches!(first, 'b' | 'c' | 'd' | 'f' | 'g' | 'k' | 'p' | 't' | 'v'),
+                'h' if self.rules == Rules::Spanish => first == 'c',
+                'h' => matches!(first, 'c' | 'g' | 'l' | 'n' | 'p' | 't'),
+                'n' if first == 'g' => self.rules == Rules::Romance,
+                _ => first == 's' && second != 's' && self.rules == Rules::Romance,
+            },
         }
     }
 
@@ -126,7 +138,15 @@ impl Hyphenator for SyllableHyphenator {
             } else {
                 // VC|C: split two consonants unless they belong together.
                 let consonant = if after_sign { i - 2 } else { i - 1 };
-                consonant >= 1 && vowel(consonant - 1) && !self.is_cluster(letters[consonant].1, current)
+                let after_vowel = consonant >= 1 && vowel(consonant - 1);
+                if matches!(self.rules, Rules::Iberian | Rules::Spanish) {
+                    // "ins-tan-te": the "s" after another consonant stays before the break.
+                    let stays = current == 's' && !vowel(i + 1);
+                    let after_s = previous == 's' && i >= 3 && !vowel(i - 2) && vowel(i - 3);
+                    (after_vowel && !stays || after_s) && !self.is_cluster(previous, current)
+                } else {
+                    after_vowel && !self.is_cluster(letters[consonant].1, current)
+                }
             };
             if allowed {
                 breaks.push(letters[i].0);
@@ -188,8 +208,43 @@ mod tests {
             "Am-ster-dam",
             "più",
             "idea",
+            "car-lo",
+            "en-ri-co",
+            "pro-ble-ma",
         ] {
             assert_eq!(split("it", &expected.replace('-', "")), expected);
+        }
+        for expected in ["sub-stan-tia", "co-gni-tio", "es-sen-tia", "af-fec-tus"] {
+            assert_eq!(split("la", &expected.replace('-', "")), expected);
+        }
+    }
+
+    #[test]
+    fn spanish_and_portuguese() {
+        for expected in [
+            "des-de",
+            "es-te",
+            "nos-tro",
+            "hon-ra",
+            "per-la",
+            "pa-dre",
+            "dig-no",
+            "mu-cho",
+            "ca-lle",
+            "pe-rro",
+            "ins-tan-te",
+            "obs-tá-cu-lo",
+            "cons-truir",
+            "ca-ba-lle-ro",
+            "her-mo-su-ra",
+            "ver-güen-za",
+        ] {
+            assert_eq!(split("es", &expected.replace('-', "")), expected);
+        }
+        for expected in
+            ["des-de", "gos-to", "car-ro", "pas-so", "mi-nha", "fi-lho", "pa-la-vra", "ins-tan-te"]
+        {
+            assert_eq!(split("pt-BR", &expected.replace('-', "")), expected);
         }
     }
 

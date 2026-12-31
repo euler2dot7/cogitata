@@ -404,6 +404,11 @@ fn hyphenate_atom<'t>(
         return false;
     };
     let word = &text[first..last + last_char.len_utf8()];
+    // What is written together with an apostrophe ("senz'altro",
+    // "aujourd'hui") is words of their own: the longest of them is broken.
+    let part = word.split(['\'', '\u{2019}']).max_by_key(|part| part.len()).unwrap_or(word);
+    let first = first + (part.as_ptr() as usize - word.as_ptr() as usize);
+    let word = part;
     if word.chars().count() < MIN_HYPHENATED_WORD || !word.chars().all(char::is_alphabetic) {
         return false;
     }

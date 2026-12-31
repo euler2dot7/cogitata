@@ -11,8 +11,13 @@ use crate::{ChapterLayout, Hyphenator, ImageItem, ImageSizes, LayoutConfig, Link
 /// Side margins from the book may take at most this share of the page each.
 const MAX_SIDE_MARGIN: f32 = 0.3;
 /// Do not justify a line if that would stretch its spaces by more than
-/// this many em; a ragged line reads better than rivers of white.
-const MAX_JUSTIFY_STRETCH_EM: f32 = 0.75;
+/// this: a hole of that width is worse than a line that ends early. (It
+/// is rare: at half of this, one line in twenty of a book on a phone
+/// ended early, and looked like the end of a paragraph.)
+const MAX_JUSTIFY_STRETCH_EM: f32 = 1.5;
+/// A centred line of no more letters than this, before a paragraph that
+/// is not centred, is taken for a heading that the book does not call one.
+const HEADING_LETTERS: usize = 60;
 /// A block that must stay with the next one moves to a new page unless
 /// this many lines still fit below its top.
 const KEEP_WITH_NEXT_LINES: f32 = 4.0;
@@ -49,13 +54,36 @@ pub(crate) fn run(
         }
         match block {
             Block::Paragraph(paragraph) => {
-                paginator.paragraph(index as u32, paragraph, fonts, images, hyphenator)
+                let leads = leads(paragraph, chapter.blocks.get(index + 1));
+                paginator.paragraph(index as u32, paragraph, leads, fonts, images, hyphenator)
             }
             Block::Rule => paginator.rule(index as u32),
         }
         index += 1;
     }
     paginator.finish()
+}
+
+/// Whether a paragraph is not to be left alone at the foot of a page: a
+/// heading, or what looks like one - a short centred line before a
+/// paragraph that is not centred.
+fn leads(paragraph: &Paragraph, next: Option<&Block>) -> bool {
+    if paragraph.style.keep_with_next {
+        return true;
+    }
+    let Some(Block::Paragraph(next)) = next else { return false };
+    if paragraph.style.align != Align::Center || next.style.align == Align::Center {
+        return false;
+    }
+    let mut letters = 0;
+    for inline in &paragraph.inlines {
+        match inline {
+            Inline::Text(run) => letters += run.text.chars().take(HEADING_LETTERS + 1).count(),
+            Inline::Image(_) => return false,
+            _ => {}
+        }
+    }
+    (1..=HEADING_LETTERS).contains(&letters)
 }
 
 pub(crate) struct Paginator<'a> {
@@ -142,6 +170,7 @@ impl Paginator<'_> {
         &mut self,
         block: u32,
         paragraph: &Paragraph,
+        leads: bool,
         fonts: &dyn FontMetrics,
         images: &dyn ImageSizes,
         hyphenator: &dyn Hyphenator,
@@ -166,7 +195,7 @@ impl Paginator<'_> {
         if style.break_before {
             self.new_page();
         }
-        if style.keep_with_next && self.page_used {
+        if leads && self.page_used {
             let needed = KEEP_WITH_NEXT_LINES * em * config.line_height;
             if self.y + self.margin_below.max(style.margin_top * em) + needed > config.height {
                 self.new_page();

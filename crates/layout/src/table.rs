@@ -234,7 +234,7 @@ impl Paginator<'_> {
         let Some(Measures { config, edges, side, .. }) = measures else {
             // Too many columns for the page: the cells as text.
             for entry in cells {
-                self.paragraph(entry.block, entry.paragraph, fonts, images, hyphenator);
+                self.paragraph(entry.block, entry.paragraph, false, fonts, images, hyphenator);
             }
             return;
         };
