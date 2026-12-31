@@ -96,3 +96,34 @@ fn a_dependency_in_the_wrong_direction_is_a_fault() {
     assert!(!uses("pdf", "cogitata-fonts") && !uses("pdf", "cogitata-djvu"));
     assert!(!uses("engine", "winit") && !uses("model", "miniz_oxide") && !uses("new", "cogitata-model"));
 }
+
+/// The crates that a file of notices names, each with its version: the
+/// rows of its table, "| [name](where) version | ...".
+fn noticed(notices: &str) -> Vec<(&str, &str)> {
+    notices
+        .lines()
+        .filter_map(|line| line.strip_prefix("| ["))
+        .filter_map(|line| {
+            let (name, rest) = line.split_once("](")?;
+            let version = rest.split_once(") ")?.1.split(' ').next()?;
+            Some((name, version))
+        })
+        .collect()
+}
+
+/// The notices that go with the program (`THIRD-PARTY.md`) are of the
+/// crates it is built from now: a crate that was changed for another
+/// version, or is gone, makes them stale.
+#[test]
+fn the_notices_are_of_the_crates_the_program_is_built_from() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let notices = std::fs::read_to_string(format!("{root}/THIRD-PARTY.md")).unwrap();
+    let lock = std::fs::read_to_string(format!("{root}/Cargo.lock")).unwrap();
+    let named = noticed(&notices);
+    assert!(named.len() >= 50 && named.iter().any(|(name, _)| *name == "winit"), "the notices are read");
+    let stale: Vec<_> = named
+        .iter()
+        .filter(|(name, version)| !lock.contains(&format!("name = \"{name}\"\nversion = \"{version}\"\n")))
+        .collect();
+    assert!(stale.is_empty(), "not built in any more: {stale:?} (run packaging/third-party.py)");
+}

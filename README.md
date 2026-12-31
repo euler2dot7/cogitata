@@ -462,4 +462,7 @@ MathML, DRM-protected books, and formats other than EPUB, FB2, PDF and DjVu.
 cogitata is free software under the GNU General Public License, version 3 or (at your option)
 any later version; see [LICENSE](LICENSE). The bundled typeface, Noto Serif, is under the SIL
 Open Font License; see [OFL.txt](crates/bundled-fonts/fonts/OFL.txt). The Android app carries
-no typeface.
+no typeface. The crates of others that are built into the program, their licences and the notices
+those ask for are in [THIRD-PARTY.md](THIRD-PARTY.md) (Linux) and
+[android/THIRD-PARTY.md](android/THIRD-PARTY.md) (Android); all of them allow the whole to be
+given on under this licence.

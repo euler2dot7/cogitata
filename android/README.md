@@ -95,9 +95,42 @@ There is one APK for each kind of processor: `arm64-v8a` and `x86_64` (Android 5
 `armeabi-v7a` and `x86` (Android 4.3 and later).
 
 The first run downloads a Rust toolchain with the Android targets into `android/build/rust`;
-nothing is installed outside the project. The APK is signed with a debug key made on the spot:
-for a release, sign `android/build/out/*.apk` with your own. The licence (GPL-3.0-or-later) and the
-notices of the hyphenation patterns are in the APK's `assets`.
+nothing is installed outside the project. Its version is the one in `android/rust-version`: the
+app is built and tested with that one. The APK is signed with a debug key made on the spot. The
+licence (GPL-3.0-or-later), the notices of the crates that are built in (`android/THIRD-PARTY.md`)
+and those of the hyphenation patterns are in the APK's `assets`.
+
+## Release
+
+The version is the one of the root `Cargo.toml`. Android wants it as a number too: major x 10000
++ minor x 100 + patch, and after it one digit for the kind of processor, higher for the kind a
+device would rather run: `armeabi-v7a` 1, `arm64-v8a` 2, `x86` 3, `x86_64` 4. Version 0.1.0 is
+1001 to 1004. A release is the commit that has the tag `v` and the version (`v0.1.0`): the build
+refuses to go on where the tag says another version than the files.
+
+```
+SIGN=none android/build.sh                     # android/build/out/cogitata-<abi>-unsigned.apk
+TOOLCHAIN=system SIGN=none ABIS=arm64-v8a android/build.sh
+packaging/third-party.py                       # after a crate was added, removed or updated
+```
+
+- `SIGN=none` leaves the APKs unsigned, for whoever signs the release (your own key, kept outside
+  this repository, or F-Droid's). Built twice from the same files on one machine, an unsigned APK
+  is the same, byte for byte; across machines this was not tried.
+- `TOOLCHAIN=system` builds with the `cargo` and `rustc` on `PATH`, which need the Android
+  targets, instead of downloading a toolchain. A build server that installs Rust itself (F-Droid's)
+  uses this; it is warned if the version is not the one of `android/rust-version`.
+- What a store shows is in `fastlane/metadata/android/` at the root: the title, the short and the
+  full description, the icon, screenshots, and what is new in each version
+  (`changelogs/<number of the version>.txt`, one for each kind of processor). F-Droid reads it
+  from there.
+- `THIRD-PARTY.md` (Linux) and `android/THIRD-PARTY.md` (Android) are written by
+  `packaging/third-party.py` from what cargo says is built in; `--check` says whether they are
+  up to date, and a test fails when they name a version that is no longer built in.
+
+Not done yet for F-Droid: the repository is not public, the recipe for F-Droid's own repository
+is not written, and whether its build server has the old NDK that the two builds of 32 bits need
+is not known.
 
 ## Test
 
