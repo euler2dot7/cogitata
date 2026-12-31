@@ -114,6 +114,17 @@ TOOLCHAIN=system SIGN=none ABIS=arm64-v8a android/build.sh
 packaging/third-party.py                       # after a crate was added, removed or updated
 ```
 
+- `SIGN=release` signs the APKs with the key of the releases: `KEYSTORE` is its file,
+  `KEYSTORE_PASS` its password, `KEY_ALIAS` the name of the key in it (`cogitata`, if not given).
+  The key is in no repository. Every release has to be signed with the same key, or a device
+  will not take the new version over the old one.
+- On GitHub a tag `v<version>` makes the release (`.github/workflows/release.yml`): the AppImage
+  for Linux and the four APKs, signed, are built there and put on the release's page, with their
+  checksums and with what is new (the changelog of `fastlane/metadata/android`). The key comes
+  from two secrets of the repository, `RELEASE_KEYSTORE` (the file, in base64) and
+  `RELEASE_KEYSTORE_PASSWORD`. Every push is built and tested there too (`ci.yml`).
+- The libraries name their sources by paths from the project and from `~`, not by where they
+  were on the machine that built them.
 - `SIGN=none` leaves the APKs unsigned, for whoever signs the release (your own key, kept outside
   this repository, or F-Droid's). Built twice from the same files on one machine, an unsigned APK
   is the same, byte for byte; across machines this was not tried.

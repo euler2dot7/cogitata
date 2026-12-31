@@ -18,7 +18,10 @@
 #                  android/build/rust, and downloaded once; system: cargo and rustc are those on
 #                  PATH, with the targets of the processor types installed
 #   SIGN           debug: signed with a key made here, to be installed and tested; none: left
-#                  unsigned, as cogitata-<type>-unsigned.apk, for whoever signs a release
+#                  unsigned, as cogitata-<type>-unsigned.apk, for whoever signs a release;
+#                  release: signed with the key of the releases, which is not in the repository:
+#                  KEYSTORE is its file, KEYSTORE_PASS its password, KEY_ALIAS the key's name
+#                  in it (cogitata, if not given)
 #
 # The version is the one of Cargo.toml (0.1.0). Its number for Android is major * 10000 +
 # minor * 100 + patch (100), and each processor type has its own after it, so that a device that
@@ -79,7 +82,13 @@ done
 [ -f "$core/Cargo.toml" ] || die "no Cargo.toml in $core"
 case $NATIVE_LIBS in compressed | stored) ;; *) die "NATIVE_LIBS is 'compressed' or 'stored'" ;; esac
 case $TOOLCHAIN in private | system) ;; *) die "TOOLCHAIN is 'private' or 'system'" ;; esac
-case $SIGN in debug | none) ;; *) die "SIGN is 'debug' or 'none'" ;; esac
+case $SIGN in debug | none | release) ;; *) die "SIGN is 'debug', 'none' or 'release'" ;; esac
+if [ "$SIGN" = release ]; then
+    [ -f "${KEYSTORE:-}" ] || die "SIGN=release: KEYSTORE is not a file"
+    [ -n "${KEYSTORE_PASS:-}" ] || die "SIGN=release: KEYSTORE_PASS is not set"
+    KEYSTORE=$(realpath "$KEYSTORE")
+    export KEYSTORE_PASS
+fi
 version_name=$(sed -n 's/^version = "\(.*\)".*/\1/p' Cargo.toml | head -n 1)
 [ -n "$version_name" ] || die "no version line in $root/Cargo.toml"
 # The version as one number, unless one is given: 1.2.3 is 10203.
@@ -217,6 +226,9 @@ build_rust() {
     [ -d "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin" ] || die "no NDK in $NDK (set NDK)"
     local offline=--offline
     if [ "${ONLINE:-}" = 1 ]; then offline=; fi
+    # A library says where in the sources a fault is: by paths from the project and from the
+    # folder of crates, not by where those are on the machine that built it.
+    local plain="--remap-path-prefix=$root=. --remap-path-prefix=$HOME=~"
     rm -rf ./android/build/tmp/lib ./android/build/tmp/core-dir
     local abi target clang lower
     for abi in $ABIS; do
@@ -226,7 +238,7 @@ build_rust() {
         [ -x "$clang" ] || die "no $clang"
         lower=${target//-/_}
         say "Rust for $abi"
-        env PATH="$path" RUSTC="$rustc" \
+        env PATH="$path" RUSTC="$rustc" RUSTFLAGS="${RUSTFLAGS:-} $plain" \
             "CARGO_TARGET_${lower^^}_LINKER=$clang" "CC_$lower=$clang" "AR_$lower=$llvm/llvm-ar" \
             "$cargo" build --release $offline --manifest-path "$core/Cargo.toml" \
             --target "$target" --target-dir "$build/target"
@@ -344,6 +356,13 @@ for abi in $ABIS; do
     if [ "$SIGN" = none ]; then
         # Whoever signs the release takes it as it is: aligned, and nothing more.
         cp "$tmp/apk/$abi-aligned.apk" "$apk"
+    elif [ "$SIGN" = release ]; then
+        "$BUILD_TOOLS/apksigner" $quiet sign --ks "$KEYSTORE" --ks-key-alias "${KEY_ALIAS:-cogitata}" \
+            --ks-pass env:KEYSTORE_PASS --key-pass env:KEYSTORE_PASS --min-sdk-version $min_sdk \
+            --v1-signing-enabled true --v2-signing-enabled true \
+            --v3-signing-enabled false --v4-signing-enabled false \
+            --out "$apk" "$tmp/apk/$abi-aligned.apk"
+        "$BUILD_TOOLS/apksigner" $quiet verify --min-sdk-version $min_sdk "$apk" || die "the signature of $apk is not valid"
     else
         # From Android 7 on, v2 is the only signature that is needed; before it the old one, of
         # the files in the package one by one, is the only one that is read.
