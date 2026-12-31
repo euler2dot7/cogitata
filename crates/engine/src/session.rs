@@ -1224,6 +1224,15 @@ impl Session {
         let Some(word) = word_at(&self.chapter, at) else {
             return false;
         };
+        // (Not from far out beyond the end of a line: nothing is there.)
+        let near = self.page_under(x, y).is_some_and(|(page, x, _)| {
+            let reach = self.settings.font_px * NEAR_A_WORD;
+            let words = page.range_rects(word.0, word.1, &self.chapter, &*self.fonts);
+            words.iter().any(|word| x >= word.x - reach && x <= word.x + word.w + reach)
+        });
+        if !near {
+            return false;
+        }
         self.selection = Some(word);
         self.held = self.selection;
         self.selected_in = self.chapter_index;
@@ -1672,6 +1681,9 @@ pub(crate) fn word_at(chapter: &Chapter, at: Position) -> Option<(Position, Posi
     word_at(chapter, place(beside))
 }
 
+/// How far to the side of a word a finger may be to mean it, in sizes of
+/// the text.
+const NEAR_A_WORD: f32 = 1.5;
 /// So many characters from a word a finger is still on it.
 pub(crate) const BESIDE_A_WORD: usize = 3;
 
