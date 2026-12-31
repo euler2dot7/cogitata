@@ -31,7 +31,6 @@ work that remains. Use it to continue the work later.
   findings that are not corrected.
 - Clippy gives no warnings for the three builds (both front ends, the
   window only, the terminal only).
-- `names.md` (notes about a new name for the project) is not committed.
 
 ## 2. How to measure
 
@@ -541,10 +540,6 @@ Rules for each task:
   `packaging/build-appimage.sh`.
 - The Flatpak manifest `packaging/it.golovchenko.Cogitata.yml` is not tested.
   `flatpak-builder` is not installed.
-- The project has no final name. `names.md` has the candidates. The best
-  free names were Parerga, Peripatos and Kepos. Before you publish, do a
-  check of GitHub, trademarks and application stores.
-- The application ID `it.golovchenko.Cogitata` is a placeholder.
 
 ## 8. Review findings that are not corrected
 
