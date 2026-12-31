@@ -17,11 +17,22 @@
     </ul>
   </description>
   <launchable type="desktop-id">it.golovchenko.Cogitata.desktop</launchable>
+  <url type="homepage">https://github.com/euler2dot7/cogitata</url>
+  <url type="bugtracker">https://github.com/euler2dot7/cogitata/issues</url>
+  <developer id="io.github.euler2dot7">
+    <name>euler2dot7</name>
+  </developer>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Two pages of a book, with a highlighted passage</caption>
+      <image>https://raw.githubusercontent.com/euler2dot7/cogitata/master/docs/pictures/desktop.png</image>
+    </screenshot>
+  </screenshots>
   <content_rating type="oars-1.1"/>
   <provides>
     <binary>cogitata</binary>
   </provides>
   <releases>
-    <release version="0.1.0" date="2026-11-25"/>
+    <release version="0.1.0" date="2026-12-31"/>
   </releases>
 </component>
