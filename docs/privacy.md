@@ -1,6 +1,11 @@
-# Privacy
+# Privacy policy of cogitata
 
-cogitata collects nothing.
+*In force since 31 December 2026. Developer: euler2dot7.*
+
+This is the privacy policy of the book reader cogitata, for Android and for Linux
+(`it.golovchenko.cogitata` on Google Play).
+
+**cogitata collects no data about you, and shares none.**
 
 - **No network.** The Android app has no permission to use the network, and the Linux program
   never opens a connection. Nothing can be sent anywhere: no statistics, no crash reports, no
@@ -21,4 +26,8 @@ cogitata collects nothing.
   app's settings in your Google account. That is Android's doing, under Google's terms; the
   app sends nothing itself.
 
-Questions: open an issue at https://github.com/euler2dot7/cogitata/issues.
+- **Children.** The same holds for everyone who uses the app, of any age: nothing is collected.
+
+If this policy changes, the new text will be on this page with a new date.
+
+Contact: euler2dot7, by an issue at <https://github.com/euler2dot7/cogitata/issues>.
