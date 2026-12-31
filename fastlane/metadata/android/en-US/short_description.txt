@@ -1,0 +1,1 @@
+A small, fast reader for EPUB, FB2, PDF and DjVu books
