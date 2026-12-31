@@ -81,7 +81,7 @@ Known limits there, found by review and not yet dealt with:
 
 ## Build
 
-Needs the Android SDK (platform 34, build-tools 36, NDK 28) and a JDK. Gradle is not used. For
+Needs the Android SDK (platform 36, build-tools 36, NDK 28) and a JDK. Gradle is not used. For
 devices of 32 bits, which are built for Android 4.3, it also needs NDK r23 (the NDK of today
 begins at Android 5.0); without it (`NDK_OLD`) those two builds are left out.
 
@@ -110,6 +110,7 @@ refuses to go on where the tag says another version than the files.
 
 ```
 SIGN=none android/build.sh                     # android/build/out/cogitata-<abi>-unsigned.apk
+android/build.sh bundle                        # also cogitata-<version>.aab, for Google Play
 TOOLCHAIN=system SIGN=none ABIS=arm64-v8a android/build.sh
 packaging/third-party.py                       # after a crate was added, removed or updated
 ```
@@ -123,6 +124,17 @@ packaging/third-party.py                       # after a crate was added, remove
   checksums and with what is new (the changelog of `fastlane/metadata/android`). The key comes
   from two secrets of the repository, `RELEASE_KEYSTORE` (the file, in base64) and
   `RELEASE_KEYSTORE_PASSWORD`. Every push is built and tested there too (`ci.yml`).
+- `android/build.sh bundle` makes, beside the APKs, one bundle with every kind of processor in
+  it, which is what Google Play takes. Its number is the version's with a 0 after it (1010 for
+  0.1.1). With `SIGN=release` it is signed with the key given, which for Google Play is the
+  upload key of the developer's account (Google signs what devices get with a key it keeps).
+  The tool that makes a bundle, Google's bundletool, is fetched once into `android/build/tools`
+  and checked against the file that was tried.
+- The app is built for Android 16 (`target_sdk` in `build.sh`), as Google Play asks of new
+  apps, and runs from Android 4.3 on. Two things Android 16 does otherwise are switched off in
+  the manifest for now: "back" is told to the app as before (`enableOnBackInvokedCallback`),
+  and "Lock rotation" is still heard on tablets. A window lies under the system's bars from
+  Android 15 on whatever it asks: the library keeps clear of them itself (`Edges.clear`).
 - The libraries name their sources by paths from the project and from `~`, not by where they
   were on the machine that built them.
 - `SIGN=none` leaves the APKs unsigned, for whoever signs the release (your own key, kept outside

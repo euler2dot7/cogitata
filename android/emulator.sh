@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The two emulators the app is tested on: a phone and a tablet, without a window
+# The emulators the app is tested on: a phone and a tablet (Android 14), a phone with the
+# newest Android the app is built for (16), and a tablet of Android 4.3 - without a window
 # (WINDOW=1 android/emulator.sh start phone shows one).
 # They live in android/build/avd, apart from any other emulator of this machine.
 set -eu
@@ -23,7 +24,7 @@ usage: emulator.sh start  DEVICE            start it and wait until it is ready
        emulator.sh shot   DEVICE FILE.png   save a picture of its screen
        emulator.sh rotate DEVICE 0|1        0 portrait, 1 landscape
        emulator.sh status                   say which of the two run
-DEVICE is phone, tablet or old (Android 4.3).
+DEVICE is phone, tablet, new (Android 16) or old (Android 4.3).
 TEXT
 }
 
@@ -38,7 +39,10 @@ choose() {
         tablet) port=5572 ;;
         # Android 4.3 on a small tablet of its time, 800 by 1280: the oldest the app is built for.
         old) port=5574 ;;
-        *) die "unknown device '$device' (phone, tablet or old)" ;;
+        # A phone with Android 16, which the app is built for: what that system does
+        # otherwise than those before it (its bars, its "back") is tried here.
+        new) port=5576 ;;
+        *) die "unknown device '$device' (phone, tablet, new or old)" ;;
     esac
     avd="cogitata_$device"
     serial="emulator-$port"

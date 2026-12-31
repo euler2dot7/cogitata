@@ -26,6 +26,20 @@ final class Edges {
         });
     }
 
+    /**
+     * Keep what a screen shows clear of the system's bars. From Android 15 on a window lies
+     * under them whatever it asks for; before that the system keeps it clear itself, and what
+     * is told here is nothing.
+     */
+    @SuppressWarnings("deprecation")
+    static void clear(View root) {
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+    }
+
     @SuppressWarnings("deprecation")
     private static boolean take(Space space, WindowInsets insets) {
         space.above = insets.getSystemWindowInsetTop();

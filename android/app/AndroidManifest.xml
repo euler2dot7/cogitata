@@ -31,7 +31,14 @@
         android:icon="@mipmap/ic_launcher"
         android:label="cogitata"
         android:resizeableActivity="true"
+        android:enableOnBackInvokedCallback="false"
         android:theme="@style/App">
+
+        <!-- The reader may keep the page as it is when the device is turned ("Lock rotation"):
+             on large screens Android 16 would no longer hear that without this. -->
+        <property
+            android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
+            android:value="true" />
 
         <activity
             android:name=".LibraryActivity"

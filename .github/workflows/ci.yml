@@ -63,7 +63,7 @@ jobs:
       - name: The parts of the Android SDK the build names
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
-            "platforms;android-34" "platforms;android-18" "build-tools;36.0.0" \
+            "platforms;android-36" "platforms;android-18" "build-tools;36.0.0" \
             "ndk;28.2.13676358" "ndk;23.1.7779620" >/dev/null
       - name: Rust, the version the project is built with
         run: |

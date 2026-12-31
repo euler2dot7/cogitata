@@ -154,6 +154,9 @@ public final class LibraryActivity extends Activity {
         corner.rightMargin = Ui.dp(this, 20);
         corner.bottomMargin = Ui.dp(this, 24);
         root.addView(open, corner);
+        if (Newer.SYSTEM >= 35) {
+            Edges.clear(root);
+        }
         setContentView(root);
 
         // Started from its icon while a book was being read: on with that book.

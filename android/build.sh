@@ -3,6 +3,8 @@
 #
 #   android/build.sh          everything: Rust, Java, one APK per ABI in android/build/out
 #   android/build.sh java     the same, but keeps the native libraries of the last build
+#   android/build.sh bundle   everything, and one bundle for Google Play with every processor
+#                             type in it: android/build/out/cogitata-<version>.aab
 #   android/build.sh clean    removes android/build/tmp and android/build/out
 #
 # Environment (relative paths are taken from the repository root):
@@ -42,9 +44,9 @@ out=$build/out
 # What is removed is always written out in full, never made from a variable.
 command=${1:-all}
 case $command in
-    all | java) ;;
+    all | java | bundle) ;;
     clean) rm -rf ./android/build/tmp ./android/build/out; exit 0 ;;
-    *) die "unknown command '$command' (nothing, java or clean)" ;;
+    *) die "unknown command '$command' (nothing, java, bundle or clean)" ;;
 esac
 
 ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
@@ -61,7 +63,11 @@ SIGN=${SIGN:-debug}
 min_sdk=18
 # What a library is built for: devices of 64 bits came with Android 5.0.
 min_sdk_64=21
-target_sdk=34
+target_sdk=36
+# Google's tool that makes a bundle of what the SDK's tools make: fetched once, and only as the
+# very file that was tried.
+bundletool_version=1.18.3
+bundletool_sha256=a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
 platform=$ANDROID_HOME/platforms/android-$target_sdk
 android_jar=$platform/android.jar
 app=$(realpath -m "${APP_DIR:-android/app}")
@@ -112,7 +118,7 @@ rust_version=$(tr -d '[:space:]' <android/rust-version 2>/dev/null || true)
 [ -n "$rust_version" ] || die "no version of Rust in $root/android/rust-version"
 
 # The number of the version for a processor type: after the version's own, one digit that is
-# higher for the type a device would rather run.
+# higher for the type a device would rather run. (The bundle, which has them all, has 0.)
 code_of() {
     case $1 in
         armeabi-v7a) echo $((VERSION_CODE * 10 + 1)) ;;
@@ -377,6 +383,58 @@ for abi in $ABIS; do
     say "$apk: $(stat -c %s "$apk") bytes, version $(code_of "$abi"), native library $NATIVE_LIBS, signed: $SIGN"
     unzip -lv "$apk"
 done
+
+# ---- the bundle for Google Play ------------------------------------------------------------------
+
+if [ "$command" = bundle ]; then
+    tool=$build/tools/bundletool-all-$bundletool_version.jar
+    if [ ! -f "$tool" ]; then
+        say "fetching bundletool $bundletool_version"
+        command -v curl >/dev/null || die "'curl' is not on PATH"
+        mkdir -p "$build/tools"
+        curl -fsSL -o "$tool.part" \
+            "https://github.com/google/bundletool/releases/download/$bundletool_version/bundletool-all-$bundletool_version.jar"
+        mv "$tool.part" "$tool"
+    fi
+    echo "$bundletool_sha256  $tool" | sha256sum --check --quiet || die "$tool is not the bundletool that was tried"
+    say "bundle"
+    rm -rf ./android/build/tmp/bundle
+    module=$tmp/bundle/base
+    mkdir -p "$module/manifest" "$module/dex"
+    # The same resources and manifest, as a bundle wants them written.
+    "$BUILD_TOOLS/aapt2" link --proto-format -I "$android_jar" --manifest "$app/AndroidManifest.xml" \
+        --min-sdk-version $min_sdk --target-sdk-version $target_sdk --no-version-vectors \
+        --version-code "$((VERSION_CODE * 10))" --version-name "$version_name" \
+        -A "$tmp/assets" -o "$tmp/bundle/base.apk" "$tmp/res.zip"
+    unzip -q "$tmp/bundle/base.apk" -d "$module"
+    mv "$module/AndroidManifest.xml" "$module/manifest/"
+    cp "$tmp/dex/"*.dex "$module/dex/"
+    for abi in $ABIS; do
+        mkdir -p "$module/lib/$abi"
+        cp "$tmp/lib/$abi/libcogitata.so" "$module/lib/$abi/"
+    done
+    find "$module" -exec touch -t 198001010000 {} +
+    (cd "$module" && find . -type f | sed 's,^\./,,' | LC_ALL=C sort | zip -q -X -D "$tmp/bundle/base.zip" -@)
+    aab=$out/cogitata-$version_name.aab
+    [ "$SIGN" = none ] && aab=$out/cogitata-$version_name-unsigned.aab
+    rm -f "$aab"
+    java -jar "$tool" build-bundle --modules="$tmp/bundle/base.zip" --output="$aab"
+    # A bundle is signed as a jar is: Google Play takes it from whoever has the upload key, and
+    # signs what devices get with the key it keeps itself.
+    case $SIGN in
+        release)
+            jarsigner -keystore "$KEYSTORE" -storepass:env KEYSTORE_PASS -keypass:env KEYSTORE_PASS \
+                -sigalg SHA256withRSA -digestalg SHA-256 "$aab" "${KEY_ALIAS:-cogitata}" >/dev/null
+            jarsigner -verify "$aab" >/dev/null || die "the signature of $aab is not valid"
+            ;;
+        debug)
+            jarsigner -keystore "$keystore" -storepass android -keypass android \
+                -sigalg SHA256withRSA -digestalg SHA-256 "$aab" androiddebugkey >/dev/null
+            ;;
+    esac
+    java -jar "$tool" validate --bundle="$aab" >/dev/null || die "$aab is not a bundle that Google's tool accepts"
+    say "$aab: $(stat -c %s "$aab") bytes, version $((VERSION_CODE * 10)), signed: $SIGN"
+fi
 
 say "total"
 ending=.apk
