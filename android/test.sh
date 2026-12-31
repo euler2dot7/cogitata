@@ -611,18 +611,23 @@ echo "== T36: scrolled text stops where the book begins and ends"
 up() { adb shell input swipe $((width / 2)) $((height * 3 / 4)) $((width / 2)) $((height / 4)) 90; sleep 0.7; }
 down() { adb shell input swipe $((width / 2)) $((height / 4)) $((width / 2)) $((height * 3 / 4)) 90; sleep 0.7; }
 open short.fb2 2.5
-for _ in 1 2 3 4 5 6; do up; done
-sleep 1.5
-centre
-end=$(label)
-centre
+# (How far a throw goes is the machine's to say: thrown on until the page is the same twice.)
+end=
+for _ in 1 2 3 4 5 6; do
+    for _ in 1 2 3 4; do up; done
+    sleep 1.2
+    centre
+    before=$end end=$(label)
+    centre
+    [ -n "$end" ] && [ "$end" = "$before" ] && break
+done
 up
 sleep 1.5
 adb exec-out screencap -p >"$shots/$device-strip-end.png"
 centre
 still=$(label)
 centre
-for _ in 1 2 3 4 5 6 7 8; do down; done
+for _ in $(seq 1 16); do down; done
 sleep 1.5
 centre
 begin=$(label)
