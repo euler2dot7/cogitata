@@ -158,6 +158,9 @@ pub struct Session {
     /// and stays while the text moves: it is there again when that
     /// chapter is.
     selection: Option<(Position, Position)>,
+    /// The word the selection began with ([`Session::select_word`]): it
+    /// stays whole however the selection is drawn out from it.
+    held: Option<(Position, Position)>,
     selected_in: usize,
     /// While the text is scrolled instead of turned (`scroll.rs`): how
     /// far the top of the view is below the top of the line the reader
@@ -220,6 +223,7 @@ impl Session {
             annotations: Annotations::empty(Box::new(MemoryStore::default())),
             hyphenator: Box::new(NoHyphenation),
             selection: None,
+            held: None,
             selected_in: 0,
             scrolled: None,
             after: None,
@@ -1173,6 +1177,7 @@ impl Session {
 
     /// Start selecting text at a point (mouse button down).
     pub fn begin_selection(&mut self, x: f32, y: f32) {
+        self.held = None;
         self.selection = self.position_at(x, y).map(|position| (position, position));
         self.selected_in = self.chapter_index;
     }
@@ -1197,8 +1202,17 @@ impl Session {
         let (Some((origin, focus)), Some(position)) = (self.selection, self.drawn_out_to(x, y)) else {
             return false;
         };
-        self.selection = Some((origin, position));
-        focus != position
+        // A word that was held stays whole: drawn out to before it, the
+        // selection runs from its end; else from its start, and at least to
+        // its end. (A finger lifted where it was held may be before the
+        // word's first letter: that would leave nothing selected.)
+        let now = match self.held {
+            Some((from, to)) if position < from => (to, position),
+            Some((from, to)) => (from, position.max(to)),
+            None => (origin, position),
+        };
+        self.selection = Some(now);
+        now != (origin, focus)
     }
 
     /// Select the word at a point (a double click). `false` if there is
@@ -1211,11 +1225,13 @@ impl Session {
             return false;
         };
         self.selection = Some(word);
+        self.held = self.selection;
         self.selected_in = self.chapter_index;
         true
     }
 
     pub fn clear_selection(&mut self) {
+        self.held = None;
         self.selection = None;
     }
 
@@ -1326,6 +1342,7 @@ impl Session {
     }
 
     fn select_found(&mut self, start: Locator, end: Position) {
+        self.held = None;
         self.selection = Some((start.position, end));
         self.selected_in = start.chapter;
         self.show_what_was_found();

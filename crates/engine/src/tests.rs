@@ -1518,6 +1518,24 @@ mod scrolling {
     }
 }
 
+/// A word is held and the finger lifted where it was - before the word's
+/// first letter, at its last, or anywhere between: the word stays selected.
+#[test]
+fn a_held_word_stays_whole_wherever_the_finger_is_lifted() {
+    let mut s = open(None);
+    for x in [0.0, 1.0, 10.0, 19.0] {
+        assert!(s.select_word(x, 2.0));
+        s.extend_selection(x, 2.0);
+        assert_eq!(s.selected_text().as_deref(), Some("c0p0"), "held and lifted at {x}");
+    }
+    // Drawn out to the next line, the word is in it from its start.
+    assert!(s.extend_selection(19.0, 12.0));
+    assert!(s.selected_text().is_some_and(|text| text.starts_with("c0p0") && text.contains("c0p1")));
+    // Begun without a word, it is as the points say.
+    s.begin_selection(0.0, 2.0);
+    assert!(!s.extend_selection(0.0, 2.0) && s.selection().is_none());
+}
+
 /// A finger held beside a word means that word: a hand is not as exact as
 /// a pointer, and a space is a few pixels wide.
 #[test]
