@@ -9,12 +9,12 @@ final class LookTests {
 
     static void all() {
         check("R7 R25 R31 the look at first, on a tablet", () -> same(
-                "-1 18.0 3 4 0 0 true true false false false 0 0 false false -1.0",
+                "-1 18.0 3 4 0 0 true true false false false 0 0 false false 0 -1.0",
                 words(new Fakes.Room().shelf().look())));
         check("R31 the look at first on a phone: smaller text, and fixed pages as wide as the screen on a strip", () -> {
             Fakes.Room room = new Fakes.Room();
             room.small = true;
-            same("-1 17.0 3 4 0 0 true true true false true 0 0 false false -1.0", words(room.shelf().look()));
+            same("-1 17.0 3 4 0 0 true true true false true 0 0 false false 0 -1.0", words(room.shelf().look()));
             same(words(room.shelf().look()), words(room.shelf().freshLook()));
             // What the reader has chosen is not made a phone's: only what was never chosen is.
             Shelf.Look chosen = room.shelf().look();
@@ -22,12 +22,12 @@ final class LookTests {
             chosen.fitWidth = false;
             chosen.scrollPages = false;
             room.shelf().keep(chosen);
-            same("-1 20.0 3 4 0 0 true true false false false 0 0 false false -1.0", words(room.shelf().look()));
+            same("-1 20.0 3 4 0 0 true true false false false 0 0 false false 0 -1.0", words(room.shelf().look()));
         });
         check("R7 R25 the look is there after the app is started again", () -> {
             Fakes.Room room = new Fakes.Room();
             room.shelf().keep(other());
-            same("3 21.5 7 1 2 2 false false true true true 2 2 true true 0.37", words(room.shelf().look()));
+            same("3 21.5 7 1 2 2 false false true true true 2 2 true true 3 0.37", words(room.shelf().look()));
         });
         check("R31 the look can be put back to what it was at first", () -> {
             Fakes.Room room = new Fakes.Room();
@@ -53,11 +53,11 @@ final class LookTests {
             // pages are turned, as it turned them, the text has as many columns as are
             // comfortable, and the keys are the volume's until the reader says otherwise. Its three line spacings
             // and margins are the steps that are the same, and its uneven edge stays uneven.)
-            same("3 21.5 4 2 2 2 false false true false false 0 2 true false 0.37", words(room.shelf().look()));
+            same("3 21.5 4 2 2 2 false false true false false 0 2 true false 0 0.37", words(room.shelf().look()));
             // Kept anew it is text, and says the same.
             room.shelf().keep(room.shelf().look());
             same("3", room.kept.values.get("theme"));
-            same("3 21.5 4 2 2 2 false false true false false 0 2 true false 0.37", words(room.shelf().look()));
+            same("3 21.5 4 2 2 2 false false true false false 0 2 true false 0 0.37", words(room.shelf().look()));
         });
         check("R31 three line spacings and three margins of an earlier version are the same on the page", () -> {
             // The core has 1.4, 1.5, 1.6 as its steps 2, 3, 4 and 14, 24, 40 points as its steps 2, 4, 6.
@@ -111,7 +111,7 @@ final class LookTests {
             room.kept.values.put("hyphens", "perhaps");
             room.kept.values.put("align", "left");
             room.kept.values.put("volume", 1);
-            same("-1 18.0 7 1 2 0 true false true true true 2 2 true false 0.37", words(room.shelf().look()));
+            same("-1 18.0 7 1 2 0 true false true true true 2 2 true false 3 0.37", words(room.shelf().look()));
         });
         check("R29 R23 a number of columns, or a side for taps, that there is not is the nearest that there is", () -> {
             Fakes.Room room = new Fakes.Room();
@@ -136,7 +136,7 @@ final class LookTests {
             }
         });
         check("R7 R25 D18 the line for the core at first: each number where the core looks for it", () -> {
-            String[] n = new Shelf.Look().line(1080, 2400, 2.625f, 1f, false, false, new int[4]).split(" ");
+            String[] n = new Shelf.Look().line(1080, 2400, 2.625f, 1f, false, false, new int[4], true).split(" ");
             same(Wire.Line.COUNT, n.length);
             same("1080 2400 2.625", n[Wire.Line.WIDTH] + " " + n[Wire.Line.HEIGHT] + " " + n[Wire.Line.DENSITY]);
             same("0 18 3 4 0", n[Wire.Line.THEME] + " " + n[Wire.Line.SIZE] + " " + n[Wire.Line.SPACING] + " "
@@ -145,7 +145,7 @@ final class LookTests {
                     + n[Wire.Line.FIT_WIDTH]);
         });
         check("R7 R23 R25 D18 the line for the core has every choice in its place", () -> {
-            String[] n = other().line(1080, 2400, 3f, 2f, false, false, new int[] {11, 12, 13, 14}).split(" ");
+            String[] n = other().line(1080, 2400, 3f, 2f, false, false, new int[] {11, 12, 13, 14}, true).split(" ");
             same(Wire.Line.COUNT, n.length);
             same("3 3 43 7 1 2", n[Wire.Line.DENSITY] + " " + n[Wire.Line.THEME] + " " + n[Wire.Line.SIZE] + " "
                     + n[Wire.Line.SPACING] + " " + n[Wire.Line.MARGINS] + " " + n[Wire.Line.TYPEFACE]);
@@ -164,15 +164,15 @@ final class LookTests {
             same("0 1", scroll(look, false) + " " + scroll(look, true));
         });
         check("R29 text is set in as many columns as are comfortable at first; the reader's choice is told", () -> {
-            same("0", new Shelf.Look().line(1, 1, 1f, 1f, false, false, new int[4]).split(" ")[Wire.Line.COLUMNS]);
-            same("2", other().line(1, 1, 1f, 1f, false, false, new int[4]).split(" ")[Wire.Line.COLUMNS]);
+            same("0", new Shelf.Look().line(1, 1, 1f, 1f, false, false, new int[4], true).split(" ")[Wire.Line.COLUMNS]);
+            same("2", other().line(1, 1, 1f, 1f, false, false, new int[4], true).split(" ")[Wire.Line.COLUMNS]);
         });
         check("R7 the line for the core has the dark theme by night", () -> same("2",
-                new Shelf.Look().line(1, 1, 1f, 1f, true, false, new int[4]).split(" ")[Wire.Line.THEME]));
+                new Shelf.Look().line(1, 1, 1f, 1f, true, false, new int[4], true).split(" ")[Wire.Line.THEME]));
         check("R7 a size that is no whole number keeps its part", () -> {
             Shelf.Look look = new Shelf.Look();
             look.size = 17.5f;
-            same("17.5", look.line(1, 1, 1f, 1f, false, false, new int[4]).split(" ")[Wire.Line.SIZE]);
+            same("17.5", look.line(1, 1, 1f, 1f, false, false, new int[4], true).split(" ")[Wire.Line.SIZE]);
         });
         check("R7 two fingers make the text no smaller and no larger than the core sets it", () -> {
             Shelf.Look look = new Shelf.Look();
@@ -203,7 +203,7 @@ final class LookTests {
     }
 
     private static String scroll(Shelf.Look look, boolean pictures) {
-        return look.line(1, 1, 1f, 1f, false, pictures, new int[4]).split(" ")[Wire.Line.SCROLL];
+        return look.line(1, 1, 1f, 1f, false, pictures, new int[4], true).split(" ")[Wire.Line.SCROLL];
     }
 
     /** A look with every choice other than at first. */
@@ -224,6 +224,7 @@ final class LookTests {
         look.taps = 2;
         look.locked = true;
         look.volume = true;
+        look.top = Top.WHOLE;
         look.brightness = 0.37f;
         return look;
     }
@@ -232,6 +233,6 @@ final class LookTests {
         return look.theme + " " + look.size + " " + look.spacing + " " + look.margins + " " + look.typeface + " "
                 + look.align + " " + look.hyphens + " " + look.trim + " " + look.fitWidth + " " + look.scroll + " "
                 + look.scrollPages + " " + look.columns + " " + look.taps + " " + look.locked + " " + look.volume + " "
-                + look.brightness;
+                + look.top + " " + look.brightness;
     }
 }

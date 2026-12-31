@@ -181,8 +181,17 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
         boolean night = (system.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         // (Asked of the book, not of what is shown: this is said before anything is.)
         boolean pictures = book.fixed() && !book.asText;
+        Top top = top();
+        page.setTop(top, space.cameraLeft, space.cameraRight);
+        int[] keeps = {space.cut[0], top.kept, space.cut[2], space.cut[3]};
         return look.line(page.getWidth(), page.getHeight(), getResources().getDisplayMetrics().density,
-                system.fontScale, night, pictures, space.cut);
+                system.fontScale, night, pictures, keeps, !top.line);
+    }
+
+    /** What is at the top of the screen now: as the reader has it, beside the camera there is. */
+    private Top top() {
+        boolean fits = page.lineFits(page.getWidth(), space.cut[0], space.cut[2], space.cameraLeft, space.cameraRight);
+        return Top.of(look.top, space.cut[1], space.bar, fits, page.lineHeight());
     }
 
     @Override

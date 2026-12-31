@@ -1,5 +1,6 @@
 package it.golovchenko.cogitata;
 
+import android.graphics.Rect;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -51,11 +52,34 @@ final class Edges {
             now[2] = insets.getDisplayCutout().getSafeInsetRight();
             now[3] = insets.getDisplayCutout().getSafeInsetBottom();
         }
-        return space.cut(now);
+        boolean other = camera(space, insets, now[1]);
+        // (Hidden or shown, the bar is as high: the page is laid out for it before it is seen.)
+        int bar = Newer.SYSTEM >= 30 ? insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
+                : insets.getStableInsetTop();
+        other |= bar != space.bar;
+        space.bar = bar;
+        return space.cut(now) | other;
     }
 
-    /** Show or hide the system's own bars as Android 11 and later do it. */
-    static void bars(Window window, boolean shown, boolean dark) {
+    /** Where along the top of the screen the camera is, which reaches `down` so far. */
+    private static boolean camera(Space space, WindowInsets insets, int down) {
+        int left = 0, right = 0;
+        if (Newer.SYSTEM >= 28 && down > 0) {
+            for (Rect hole : insets.getDisplayCutout().getBoundingRects()) {
+                if (hole.top < down && hole.bottom <= down && !hole.isEmpty()) {
+                    left = right == 0 ? hole.left : Math.min(left, hole.left);
+                    right = Math.max(right, hole.right);
+                }
+            }
+        }
+        boolean other = left != space.cameraLeft || right != space.cameraRight;
+        space.cameraLeft = left;
+        space.cameraRight = right;
+        return other;
+    }
+
+    /** Show or hide the system's own bars as Android 11 and later do it. `top`: the one at the top stays. */
+    static void bars(Window window, boolean shown, boolean top, boolean dark) {
         window.setDecorFitsSystemWindows(false);
         WindowInsetsController bars = window.getInsetsController();
         if (bars == null) {
@@ -68,6 +92,9 @@ final class Edges {
         bars.setSystemBarsAppearance(dark ? 0 : light, light);
         if (shown) {
             bars.show(WindowInsets.Type.systemBars());
+        } else if (top) {
+            bars.show(WindowInsets.Type.statusBars());
+            bars.hide(WindowInsets.Type.navigationBars());
         } else {
             bars.hide(WindowInsets.Type.systemBars());
         }

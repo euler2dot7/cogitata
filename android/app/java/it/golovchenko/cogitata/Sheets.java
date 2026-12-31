@@ -137,6 +137,7 @@ final class Sheets {
                 // Everything the look says is told anew, and the rows show what is chosen now.
                 ambient.brightness();
                 ambient.rotation();
+                bars.again();
                 asked.relay();
                 settings();
                 break;
@@ -158,6 +159,10 @@ final class Sheets {
                 break;
             case LookSheet.Chosen.SHOW_AS:
                 asked.again();
+                break;
+            case LookSheet.Chosen.TOP:
+                bars.again();
+                asked.relay();
                 break;
             case LookSheet.Chosen.PRIVACY:
                 asked.outside(PRIVACY);

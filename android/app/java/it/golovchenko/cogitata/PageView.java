@@ -254,6 +254,39 @@ final class PageView extends View {
         }
     }
 
+    /** What is at the top of the screen, and between which points of it the camera is. */
+    private Top top = Top.of(Top.EMPTY, 0, 0, false, 0);
+    private int cameraLeft, cameraRight;
+
+    /** How high the line of the time and the page is at the top of the screen. */
+    int lineHeight() {
+        return Math.round(words.getTextSize() + 10f * density);
+    }
+
+    /** Whether that line has room at the top beside the camera: a page number of four digits, and the rest. */
+    boolean lineFits(int width, int left, int right, int cameraLeft, int cameraRight) {
+        return place("00:00 AM   100%", "8888 / 8888", width, left, right, cameraLeft, cameraRight) != null;
+    }
+
+    private float[] place(String first, String second, int width, int left, int right, int cameraLeft,
+            int cameraRight) {
+        float side = 18f * density;
+        return Top.place(words.measureText(first), words.measureText(second), left + side, width - right - side,
+                cameraLeft, cameraRight, 10f * density);
+    }
+
+    void setTop(Top top, int cameraLeft, int cameraRight) {
+        this.top = top;
+        this.cameraLeft = cameraLeft;
+        this.cameraRight = cameraRight;
+        invalidate();
+    }
+
+    /** How much of the foot of the page the line there takes. */
+    private float footHeight() {
+        return (top.line ? 14f : 34f) * density;
+    }
+
     /** What the screen keeps for itself at the left, the right and below. */
     void setKept(int left, int right, int below) {
         this.atLeft = left;
@@ -565,7 +598,7 @@ final class PageView extends View {
             canvas.restore();
             // The line of the page number stays where it is, on paper of its own.
             fill.setColor(state.paper);
-            canvas.drawRect(0f, getHeight() - below - 34f * density, getWidth(), getHeight(), fill);
+            canvas.drawRect(0f, getHeight() - below - footHeight(), getWidth(), getHeight(), fill);
         } else if (whole) {
             canvas.drawBitmap(page, 0f, 0f, null);
         } else {
@@ -578,11 +611,13 @@ final class PageView extends View {
             // A ribbon at the top of a page that has a bookmark.
             float w = 11f * density, h = 22f * density, x = getWidth() - atRight - 30f * density;
             shape.rewind();
-            shape.moveTo(x, 0f);
-            shape.lineTo(x + w, 0f);
-            shape.lineTo(x + w, h);
-            shape.lineTo(x + w / 2f, h - 5f * density);
-            shape.lineTo(x, h);
+            // (Under what stands at the top, if anything does.)
+            float y = top.line || !top.clock ? top.kept : 0f;
+            shape.moveTo(x, y);
+            shape.lineTo(x + w, y);
+            shape.lineTo(x + w, y + h);
+            shape.lineTo(x + w / 2f, y + h - 5f * density);
+            shape.lineTo(x, y + h);
             shape.close();
             fill.setColor(state.link);
             canvas.drawPath(shape, fill);
@@ -623,15 +658,40 @@ final class PageView extends View {
 
     /** The line under the page: the time and the battery, the page number, the pages left in this part. */
     private void foot(Canvas canvas) {
+        if (top.line) {
+            head(canvas);
+            return;
+        }
         float line = getHeight() - below - 13f * density, side = 18f * density;
         words.setColor(state.muted);
         words.setTextAlign(Paint.Align.CENTER);
         canvas.drawText(state.label, getWidth() / 2f, line, words);
         words.setTextAlign(Paint.Align.LEFT);
-        canvas.drawText(clock, atLeft + side, line, words);
+        if (top.clock) {
+            canvas.drawText(clock, atLeft + side, line, words);
+        }
         if (state.left > 0) {
             words.setTextAlign(Paint.Align.RIGHT);
             canvas.drawText("\u2192 " + state.left, getWidth() - atRight - side, line, words);
+        }
+    }
+
+    /** The same line at the top of the screen, beside the camera: as much of it as there is room for. */
+    private void head(Canvas canvas) {
+        float line = top.kept / 2f - (words.ascent() + words.descent()) / 2f;
+        String[] ends = {state.label + (state.left > 0 ? "   \u2192 " + state.left : ""), state.label};
+        for (String end : ends) {
+            for (String begin : new String[] {clock, ""}) {
+                float[] at = place(begin, end, getWidth(), atLeft, atRight, cameraLeft, cameraRight);
+                if (at != null) {
+                    words.setColor(state.muted);
+                    words.setTextAlign(Paint.Align.LEFT);
+                    canvas.drawText(begin, at[0], line, words);
+                    words.setTextAlign(Paint.Align.RIGHT);
+                    canvas.drawText(end, at[1], line, words);
+                    return;
+                }
+            }
         }
     }
 

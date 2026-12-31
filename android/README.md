@@ -50,7 +50,8 @@ test plan, and what was measured.
   one column of text or two (two also on a tablet held upright, where they fit; choosing
   either ends scrolling); for a PDF or DjVu how a page is fitted, whether its margins are cut,
   scrolling, and a PDF as text; which side of the screen turns the page (for the right hand,
-  for one thumb, for the left hand), the volume keys, and whether the screen turns with the
+  for one thumb, for the left hand), what is at the top of the screen beside the camera (Android's
+  bar, the time and the page number, nothing, or the page itself), the volume keys, and whether the screen turns with the
   device. "Reset to defaults" puts everything back. Two fingers on a page of text change its
   size.
 - **Marks:** hold a word, then draw the selection out by its two handles. Highlight in four
@@ -125,8 +126,8 @@ packaging/third-party.py                       # after a crate was added, remove
   from two secrets of the repository, `RELEASE_KEYSTORE` (the file, in base64) and
   `RELEASE_KEYSTORE_PASSWORD`. Every push is built and tested there too (`ci.yml`).
 - `android/build.sh bundle` makes, beside the APKs, one bundle with every kind of processor in
-  it, which is what Google Play takes. Its number is the version's with a 0 after it (1010 for
-  0.1.1). With `SIGN=release` it is signed with the key given, which for Google Play is the
+  it, which is what Google Play takes. Its number is the version's with a 0 after it (1020 for
+  0.1.2). With `SIGN=release` it is signed with the key given, which for Google Play is the
   upload key of the developer's account (Google signs what devices get with a key it keeps).
   The tool that makes a bundle, Google's bundletool, is fetched once into `android/build/tools`
   and checked against the file that was tried.

@@ -193,7 +193,12 @@ final class Wire {
         static final int RESET_DEFAULTS = 81;
         static final int FOUND_PLACES = 82;
         static final int PRIVACY_POLICY = 83;
-        static final int COUNT = 84;
+        static final int TOP = 84;
+        static final int TOP_STATUS = 85;
+        static final int TOP_INFO = 86;
+        static final int TOP_EMPTY = 87;
+        static final int TOP_WHOLE = 88;
+        static final int COUNT = 89;
     }
 
     static final class Field {
@@ -288,7 +293,9 @@ final class Wire {
         static final int SCROLL = 16;
         /** How many columns the text of a book is set in, side by side: 0 as many as are comfortable to read, 1 one, 2 two wherever two fit. */
         static final int COLUMNS = 17;
-        static final int COUNT = 18;
+        /** 1: the line with the page number stands at the foot of the page; 0: it stands at the top, in what the screen keeps there. */
+        static final int FOOT = 18;
+        static final int COUNT = 19;
     }
 
     static final class Choices {

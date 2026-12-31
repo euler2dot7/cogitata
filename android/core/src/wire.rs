@@ -303,6 +303,9 @@ numbers! {
         /// 0 as many as are comfortable to read, 1 one, 2 two wherever
         /// two fit.
         COLUMNS = 17,
+        /// 1: the line with the page number stands at the foot of the page;
+        /// 0: it stands at the top, in what the screen keeps there.
+        FOOT = 18,
     }
 }
 
@@ -406,6 +409,11 @@ pub const TEXTS: &[(&str, Text)] = &[
     ("RESET_DEFAULTS", say::RESET_DEFAULTS),
     ("FOUND_PLACES", say::DO_FOUND_PLACES),
     ("PRIVACY_POLICY", say::PRIVACY_POLICY),
+    ("TOP", say::LOOK_TOP),
+    ("TOP_STATUS", say::TOP_STATUS),
+    ("TOP_INFO", say::TOP_INFO),
+    ("TOP_EMPTY", say::TOP_EMPTY),
+    ("TOP_WHOLE", say::TOP_WHOLE),
 ];
 
 /// The texts of the interface in the language spoken, in the order of

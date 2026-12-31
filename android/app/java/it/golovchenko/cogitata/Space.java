@@ -5,6 +5,10 @@ import android.content.Context;
 /** What the system keeps of the screen for itself: bars at the top and bottom, and a camera's cut-out. */
 final class Space {
     int above, below;
+    /** How high the system's bar at the top is, shown or not. */
+    int bar;
+    /** Between which points of the screen's top the camera is; the same twice where there is none. */
+    int cameraLeft, cameraRight;
     /** The cut-out: left, top, right, bottom. */
     final int[] cut = new int[4];
 
@@ -24,7 +28,7 @@ final class Space {
      */
     void old(Context context) {
         int height = context.getResources().getIdentifier("status_bar_height", "dimen", "android");
-        above = height > 0 ? context.getResources().getDimensionPixelSize(height) : 0;
+        above = bar = height > 0 ? context.getResources().getDimensionPixelSize(height) : 0;
         below = 0;
     }
 }

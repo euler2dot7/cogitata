@@ -377,6 +377,14 @@ crop_margins <=28 = Crop margins
 # Put every setting back to what it was at first. Also the question
 # asked before that is done.
 reset_defaults <=40 = Reset to defaults
+# What is at the top of the screen while a book is read, where a phone has its camera:
+# Android's own bar; the time and the page number; nothing (the page begins below the
+# camera); or the page itself, over the whole screen.
+look_top <=28 = Top of the screen
+top_status <=32 = Status bar
+top_info <=32 = Time and page number
+top_empty <=32 = Empty
+top_whole <=32 = Page on the whole screen
 # A row that opens a page in the browser: what the app keeps, and that it sends nothing.
 privacy_policy <=40 = Privacy policy
 # --- The phone's own commands.

@@ -95,6 +95,8 @@ final class Settings extends LinearLayout {
                         scrolling[0].setChecked(false);
                     });
         }
+        choice(T.TOP, new int[] {T.TOP_STATUS, T.TOP_INFO, T.TOP_EMPTY, T.TOP_WHOLE}, look.top,
+                LookSheet.Chosen.TOP, false, which -> look.top = which);
         if (book.canBeText()) {
             choice(T.SHOW_AS, new int[] {T.PAGES, T.TEXT}, book.asText ? 1 : 0, LookSheet.Chosen.SHOW_AS, false,
                     which -> book.asText = which == 1);

@@ -165,20 +165,22 @@ final class Newer {
      * The page lies under the bars either way, so it never jumps. Before 4.4 a hidden bar at
      * the foot comes back at the first touch and takes it: there it is only dimmed. Before
      * 5.0 the app is not told how high that bar is, so the page does not reach under it and
-     * it is never hidden: or the app's own buttons would lie under the system's.
+     * it is never hidden: or the app's own buttons would lie under the system's. `top`: the
+     * bar at the top stays when the others go.
      */
     @SuppressWarnings("deprecation")
-    static void bars(Window window, boolean shown, boolean dark) {
+    static void bars(Window window, boolean shown, boolean top, boolean dark) {
         int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
         if (SYSTEM >= 21) {
             flags |= View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
         }
         if (!shown && SYSTEM >= 21) {
-            flags |= View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            flags |= (top ? 0 : View.SYSTEM_UI_FLAG_FULLSCREEN) | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                     | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
-        } else if (!shown) {
+        } else if (!shown && !top) {
             flags |= View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_LOW_PROFILE;
-        } else if (!dark) {
+        }
+        if ((shown || top) && !dark) {
             flags |= (SYSTEM >= 23 ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0)
                     | (SYSTEM >= 26 ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
         }
@@ -188,7 +190,7 @@ final class Newer {
         // given a shade of their own there, or the signs could not be seen.
         boolean light = shown && !dark;
         if (SYSTEM >= 21 && SYSTEM < 23) {
-            window.setStatusBarColor(light ? SHADE : 0);
+            window.setStatusBarColor((shown || top) && !dark ? SHADE : 0);
         }
         if (SYSTEM >= 21 && SYSTEM < 26) {
             window.setNavigationBarColor(light ? SHADE : 0);

@@ -27,9 +27,14 @@ const MARGINS: [f32; choices::MARGINS as usize] = [6.0, 10.0, 14.0, 19.0, 24.0, 
 /// However wide the reader has the margins, each takes no more of the
 /// width than this: on a narrow screen there are words between them still.
 const WIDEST_MARGIN: f32 = 0.2;
-/// Space above the text and below it, where the page number stands.
+/// Space above the text and below it, where the page number stands - or,
+/// where it stands at the top of the screen, only the line of progress.
 const MARGIN_TOP: f32 = 22.0;
 const MARGIN_BOTTOM: f32 = 34.0;
+const MARGIN_BOTTOM_BARE: f32 = 14.0;
+/// Space between what the screen keeps at the top and the text: what is
+/// kept is empty enough by itself, and the space above is not added to it.
+const BELOW_KEPT: f32 = 8.0;
 /// The least height of a screen on its side, in density-independent
 /// pixels, at which two pictures of pages are shown side by side: that
 /// of a tablet, not of a phone.
@@ -71,6 +76,9 @@ pub struct View {
     /// The columns the text of a book is set in: 0 as many as are
     /// comfortable to read, 1 one, 2 two wherever two fit.
     pub columns: usize,
+    /// The line with the page number stands at the foot of the page, not at
+    /// the top of the screen.
+    pub foot: bool,
 }
 
 impl View {
@@ -108,6 +116,7 @@ impl View {
             fit_width: at(line::FIT_WIDTH) >= 1.0,
             scroll: at(line::SCROLL) >= 1.0,
             columns: (at(line::COLUMNS).max(0.0) as usize).min(2),
+            foot: at(line::FOOT) >= 1.0,
         })
     }
 
@@ -138,12 +147,22 @@ impl View {
             font_px: self.text_size * self.density,
             line_height: SPACINGS[self.spacing],
             margin_x: side + left.max(right),
-            margin_top: if fixed { 0.0 } else { MARGIN_TOP * self.density } + top,
-            margin_bottom: MARGIN_BOTTOM * self.density + bottom,
+            margin_top: match (fixed, top > 0.0) {
+                (true, _) => top,
+                (false, true) => (top + BELOW_KEPT * self.density).max(MARGIN_TOP * self.density),
+                (false, false) => MARGIN_TOP * self.density,
+            },
+            margin_bottom: self.margin_bottom() + bottom,
             pages: self.pages(fixed),
             theme: self.theme(),
             ..ViewSettings::default()
         }
+    }
+
+    /// What is kept free at the foot of the page, but for what the screen
+    /// keeps there itself.
+    fn margin_bottom(&self) -> f32 {
+        self.density * if self.foot { MARGIN_BOTTOM } else { MARGIN_BOTTOM_BARE }
     }
 
     /// One page or two. Text is the session's to judge, unless the reader
@@ -166,7 +185,7 @@ impl View {
     /// left, top, width and height in whole pixels.
     pub fn page_area(&self) -> (u32, u32, u32, u32) {
         let [left, top, right, bottom] = self.insets;
-        let below = MARGIN_BOTTOM * self.density + bottom;
+        let below = self.margin_bottom() + bottom;
         let (width, height) = (self.width as f32 - left - right, self.height as f32 - top - below);
         (left.round() as u32, top.round() as u32, width.max(1.0) as u32, height.max(1.0) as u32)
     }
@@ -200,7 +219,7 @@ mod tests {
 
     #[test]
     fn a_view_is_a_line_of_numbers_and_nothing_else() {
-        let view = View::parse("1080 2400 2.625 2 18 3 2 1 0 96 0 48 1 1 0 0 0 0").unwrap();
+        let view = View::parse("1080 2400 2.625 2 18 3 2 1 0 96 0 48 1 1 0 0 0 0 1").unwrap();
         assert_eq!((view.width, view.height, view.theme, view.typeface), (1080, 2400, 2, 1));
         let settings = view.settings(false);
         assert_eq!((settings.font_px, settings.line_height), (47.25, 1.5));
@@ -215,50 +234,60 @@ mod tests {
             ([1.4, 1.5, 1.6], [14.0, 24.0, 40.0])
         );
         // The widest margins leave words between them on a narrow screen: a fifth of the width each.
-        let narrow = View::parse("320 640 1 0 18 3 9 0 0 0 0 0 1 1 0 0 0 0").unwrap();
+        let narrow = View::parse("320 640 1 0 18 3 9 0 0 0 0 0 1 1 0 0 0 0 1").unwrap();
         assert_eq!(narrow.settings(false).margin_x, 64.0);
-        let tablet = View::parse("800 1280 1 0 18 3 9 0 0 0 0 0 1 1 0 0 0 0").unwrap();
+        let tablet = View::parse("800 1280 1 0 18 3 9 0 0 0 0 0 1 1 0 0 0 0 1").unwrap();
         assert_eq!(tablet.settings(false).margin_x, 82.0);
         // R31: the right edge is straight where words can be broken, unless the reader has chosen.
         let aligned = |align: u8, hyphens: u8| {
-            View::parse(&format!("360 640 1 0 18 3 4 0 0 0 0 0 {align} {hyphens} 0 0 0 0")).unwrap()
+            View::parse(&format!("360 640 1 0 18 3 4 0 0 0 0 0 {align} {hyphens} 0 0 0 0 1")).unwrap()
         };
         assert_eq!(
             (aligned(0, 1).ragged(true), aligned(0, 1).ragged(false), aligned(0, 0).ragged(true)),
             (false, true, true)
         );
         assert_eq!((aligned(1, 0).ragged(false), aligned(2, 1).ragged(true)), (false, true));
-        assert_eq!(settings.margin_top, 22.0 * 2.625 + 96.0);
+        // R36: what the screen keeps at the top is space enough: the usual one is not added.
+        assert_eq!(settings.margin_top, 8.0 * 2.625 + 96.0);
+        let top = |kept: u8, foot: u8| {
+            let line = format!("360 640 1 0 18 3 4 0 0 {kept} 0 0 0 1 0 0 0 0 {foot}");
+            let settings = View::parse(&line).unwrap().settings(false);
+            (settings.margin_top, settings.margin_bottom)
+        };
+        assert_eq!((top(0, 1), top(5, 1), top(40, 0)), ((22.0, 34.0), (22.0, 34.0), (48.0, 14.0)));
         assert_eq!(settings.theme, Theme::DARK);
         // Pictures of pages go to the edges, but not under the camera.
         assert_eq!((view.settings(true).margin_x, view.settings(true).margin_top), (0.0, 96.0));
         assert_eq!(view.page_area(), (0, 96, 1080, (2400.0 - 96.0 - 34.0 * 2.625 - 48.0) as u32));
         // Pictures of pages: two on a tablet on its side, else one.
         let pages = |line: &str| View::parse(line).unwrap().settings(true).pages;
-        assert_eq!(pages("2560 1600 2 0 18 2 2 0 0 0 0 0 1 1 0 0 0 0"), PageMode::Two);
-        assert_eq!(pages("1600 2560 2 0 18 2 2 0 0 0 0 0 1 1 0 0 0 0"), PageMode::One);
+        assert_eq!(pages("2560 1600 2 0 18 2 2 0 0 0 0 0 1 1 0 0 0 0 1"), PageMode::Two);
+        assert_eq!(pages("1600 2560 2 0 18 2 2 0 0 0 0 0 1 1 0 0 0 0 1"), PageMode::One);
         assert_eq!(
-            pages("2400 1080 2.625 0 18 2 2 0 0 0 0 0 1 1 0 0 0 0"),
+            pages("2400 1080 2.625 0 18 2 2 0 0 0 0 0 1 1 0 0 0 0 1"),
             PageMode::One,
             "a phone on its side"
         );
         assert_eq!(view.settings(false).pages, PageMode::Auto);
         // R29: the columns of text are the session's to judge, or as the reader chose - upright
         // too. Pictures of pages are not text: the choice is not for them.
-        let upright = |columns: u8| format!("1200 2000 1.75 0 18 2 2 0 0 0 0 0 1 1 0 0 0 {columns}");
+        let upright = |columns: u8| format!("1200 2000 1.75 0 18 2 2 0 0 0 0 0 1 1 0 0 0 {columns} 1");
         let chosen = |columns: u8, fixed: bool| View::parse(&upright(columns)).unwrap().settings(fixed).pages;
         assert_eq!(
             [chosen(0, false), chosen(1, false), chosen(2, false)],
             [PageMode::Auto, PageMode::One, PageMode::Two]
         );
         assert_eq!([chosen(1, true), chosen(2, true)], [PageMode::One, PageMode::One]);
-        for bad in
-            ["", "1080 2400", "a b c d e f g h i j k l m n o p q r", "0 0 1 0 18 2 2 0 0 0 0 0 1 1 0 0 0 0"]
-        {
+        for bad in [
+            "",
+            "1080 2400",
+            "a b c d e f g h i j k l m n o p q r 1",
+            "0 0 1 0 18 2 2 0 0 0 0 0 1 1 0 0 0 0 1",
+        ] {
             assert_eq!(View::parse(bad), None, "{bad}");
         }
         // What is out of range is brought into it, not refused.
-        let odd = View::parse("100 100 99 9 900 9 9 9 -5 NaN 0 0 7 0 1 0 0 9").unwrap();
+        let odd = View::parse("100 100 99 9 900 9 9 9 -5 NaN 0 0 7 0 1 0 0 9 1").unwrap();
         assert_eq!((odd.theme, odd.text_size, odd.spacing, odd.margins, odd.density), (3, 40.0, 8, 9, 8.0));
         assert_eq!((odd.typeface, odd.align, odd.hyphens, odd.trim), (2, 2, false, true));
         assert_eq!(odd.columns, 2);
@@ -268,12 +297,12 @@ mod tests {
             (view.fit(), view.arrangement().trim, view.arrangement().cover),
             (Zoom::FitPage, false, false)
         );
-        let wide = View::parse("1080 2400 2.625 2 18 3 2 1 0 96 0 48 1 1 1 1 0 0").unwrap();
+        let wide = View::parse("1080 2400 2.625 2 18 3 2 1 0 96 0 48 1 1 1 1 0 0 1").unwrap();
         assert_eq!((wide.fit(), wide.arrangement().trim), (Zoom::FitWidth, true));
         assert_eq!(View::parse("1080 2400 2.625 2 18 1 0 1 0 96 0 48 0 1 1 1"), None, "a number is missing");
         // Scrolled or turned; and where the line of progress is: above what the screen keeps at its foot.
         assert!(
-            !wide.scroll && View::parse("1080 2400 2.625 2 18 3 2 1 0 96 0 48 1 1 1 1 1 0").unwrap().scroll
+            !wide.scroll && View::parse("1080 2400 2.625 2 18 3 2 1 0 96 0 48 1 1 1 1 1 0 1").unwrap().scroll
         );
         assert_eq!(wide.progress_line(), (2.625, 2400 - 48));
         assert_eq!(odd.insets, [0.0; 4]);

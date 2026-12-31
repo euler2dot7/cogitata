@@ -755,6 +755,37 @@ settings
 turn Scrolling false
 back
 
+echo "== T48: what is at the top of the screen, beside a camera"
+hole=com.android.internal.display.cutout.emulation.hole
+adb shell cmd overlay enable --user 0 $hole >/dev/null 2>&1 || true
+sleep 3
+# Android's bar at the top is seen: "true" or "false".
+bar_seen() { adb shell dumpsys window | grep -o 'type=statusBars[^}]*visible=[a-z]*' | tail -1 | grep -o '[a-z]*$'; }
+# Choose one of the four; "yes or no, how many pages the book has then".
+top_is() {
+    settings
+    take "Top of the screen" "$1"
+    back
+    local seen
+    seen=$(bar_seen) || true
+    sleep 3
+    centre
+    echo "$seen $(label | grep -o '[0-9]*$')"
+    centre
+}
+open "$book" 2.5
+android_bar=$(top_is "Status bar") own_line=$(top_is "Time and page number")
+nothing=$(top_is "Empty") the_page=$(top_is "Page on the whole screen")
+check "T48 Android's bar is seen only where the reader has it so ($android_bar; $own_line; $nothing; $the_page)" \
+    test "${android_bar% *} ${own_line% *} ${nothing% *} ${the_page% *}" = "true false false false"
+check "T48 the page has the more room the less is kept at the top" \
+    test "${the_page#* }" -lt "${android_bar#* }" -a "${own_line#* }" -le "${nothing#* }"
+adb exec-out screencap -p >"$shots/$device-top.png"
+top_is "Status bar" >/dev/null
+check "T48 the app is alive" alive
+adb shell cmd overlay disable --user 0 $hole >/dev/null 2>&1 || true
+sleep 2
+
 echo "== T43: everything as at first"
 open "$book" 2.5
 settings

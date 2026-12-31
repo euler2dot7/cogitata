@@ -48,6 +48,8 @@ final class LookSheet extends ScrollView {
         int RESET = 8;
         /** Not a setting: what is said of the reader's privacy is to be shown. */
         int PRIVACY = 9;
+        /** What is at the top of the screen: the page is laid out anew, and the system's bar comes or goes. */
+        int TOP = 10;
 
         void look(int what);
     }

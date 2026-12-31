@@ -201,6 +201,11 @@ final class Bars {
         }
     }
 
+    /** The reader has another thing at the top of the screen: the system's bar comes or goes. */
+    void again() {
+        system(shown());
+    }
+
     /** Make way for the bar that is searched with: only the system's own bars are shown. */
     void aside() {
         show(true);
@@ -211,11 +216,11 @@ final class Bars {
     /** Show or hide the system's own bars. The page lies under them either way, so it never jumps. */
     private void system(boolean shown) {
         Window window = stage.screen().getWindow();
-        boolean dark = stage.palette().dark;
+        boolean dark = stage.palette().dark, stays = stage.look().top == Top.STATUS;
         if (Newer.SYSTEM >= 30) {
-            Edges.bars(window, shown, dark);
+            Edges.bars(window, shown, stays, dark);
         } else {
-            Newer.bars(window, shown, dark);
+            Newer.bars(window, shown, stays, dark);
         }
     }
 }

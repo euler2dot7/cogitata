@@ -92,6 +92,8 @@ final class Shelf implements Library {
         boolean locked;
         /** The keys of the volume turn the pages: only if the reader has it so. */
         boolean volume;
+        /** What is at the top of the screen while a book is read: one of {@link Top}'s. */
+        int top = Top.STATUS;
         /** How bright the screen is, 0.01 to 1; less than 0: as the system has it. */
         float brightness = -1f;
 
@@ -127,6 +129,7 @@ final class Shelf implements Library {
             taps = other.taps;
             locked = other.locked;
             volume = other.volume;
+            top = other.top;
             brightness = other.brightness;
         }
 
@@ -196,10 +199,10 @@ final class Shelf implements Library {
          * The line the core takes: the size of the view, the look, what the screen keeps.
          * `density`, `scale` and `night` are the system's: pixels to a point, how much larger
          * the reader wants all text, and whether it is dark now. `pictures`: the pages of the
-         * book are fixed ones.
+         * book are fixed ones. `foot`: the line with the page number stands under the page.
          */
         String line(int width, int height, float density, float scale, boolean night, boolean pictures,
-                int[] insets) {
+                int[] insets, boolean foot) {
             // Each number where the core looks for it.
             float[] n = new float[Wire.Line.COUNT];
             n[Wire.Line.WIDTH] = width;
@@ -220,6 +223,7 @@ final class Shelf implements Library {
             n[Wire.Line.FIT_WIDTH] = fitWidth ? 1 : 0;
             n[Wire.Line.SCROLL] = scrolled(pictures) ? 1 : 0;
             n[Wire.Line.COLUMNS] = columns;
+            n[Wire.Line.FOOT] = foot ? 1 : 0;
             StringBuilder line = new StringBuilder();
             for (float number : n) {
                 // Whole numbers without a point: they are sizes and choices.
@@ -530,6 +534,7 @@ final class Shelf implements Library {
         look.taps = within(whole("taps", look.taps), 3);
         look.locked = is("locked", look.locked);
         look.volume = is("volume", look.volume);
+        look.top = within(whole("top", look.top), Top.CHOICES);
         look.brightness = number("brightness", look.brightness);
         return look;
     }
@@ -556,6 +561,7 @@ final class Shelf implements Library {
         kept.put("taps", String.valueOf(look.taps));
         kept.put("locked", String.valueOf(look.locked));
         kept.put("volume", String.valueOf(look.volume));
+        kept.put("top", String.valueOf(look.top));
         kept.put("brightness", String.valueOf(look.brightness));
         // What earlier versions kept under other names is kept under the new ones now.
         kept.remove("spacing");
