@@ -35,14 +35,18 @@ echo "== laying out the AppDir"
 app="$out/AppDir"
 rm -rf "$app"
 mkdir -p "$app/usr/bin" "$app/usr/share/applications" "$app/usr/share/metainfo" \
-    "$app/usr/share/icons/hicolor/256x256/apps" "$app/usr/share/icons/hicolor/scalable/apps" \
+    "$app/usr/share/icons/hicolor/256x256/apps" \
     "$app/usr/share/licenses/cogitata"
 cp "$out/target/release/cogitata" "$app/usr/bin/cogitata"
 cp "$root/packaging/it.golovchenko.Cogitata.desktop" "$app/usr/share/applications/"
 cp "$root/packaging/it.golovchenko.Cogitata.metainfo.xml" "$app/usr/share/metainfo/"
-cp "$root/packaging/it.golovchenko.Cogitata.png" "$app/usr/share/icons/hicolor/256x256/apps/"
-cp "$root/packaging/it.golovchenko.Cogitata.svg" "$app/usr/share/icons/hicolor/scalable/apps/"
+# The icon in every size it was drawn in, under the name the desktop file asks for.
+for size in 16 22 24 32 48 64 128 256 512; do
+    mkdir -p "$app/usr/share/icons/hicolor/${size}x$size/apps"
+    cp "$root/packaging/icons/$size.png" "$app/usr/share/icons/hicolor/${size}x$size/apps/it.golovchenko.Cogitata.png"
+done
 cp "$root/LICENSE" "$app/usr/share/licenses/cogitata/LICENSE"
+cp "$root/THIRD-PARTY.md" "$app/usr/share/licenses/cogitata/THIRD-PARTY.md"
 cp "$root/crates/bundled-fonts/fonts/OFL.txt" "$app/usr/share/licenses/cogitata/NotoSerif-OFL.txt"
 cp "$root/crates/hyphen/patterns/LICENCES.txt" "$app/usr/share/licenses/cogitata/hyphenation-patterns.txt"
 ln -s usr/share/applications/it.golovchenko.Cogitata.desktop "$app/it.golovchenko.Cogitata.desktop"

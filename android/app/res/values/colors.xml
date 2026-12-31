@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="launcher_background">#FFF4ECD8</color>
+    <color name="launcher_background">#FFF6EAD7</color>
     <!-- The colours of the list of books: those of the light theme of
          the page, and (values-night) of the dark one. -->
     <color name="paper">#FFFBFAF7</color>
