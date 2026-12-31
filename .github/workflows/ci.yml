@@ -90,7 +90,8 @@ jobs:
       - name: Build the four packages
         run: ONLINE=1 TOOLCHAIN=system android/build.sh
       - name: Nothing that Android 4.3 lacks
-        run: android/lint-old.sh
+        # (It asks a compiler that still knows Java 8: the JDK 17 of the machine.)
+        run: JAVAC_OLD="$JAVA_HOME_17_X64/bin/javac" android/lint-old.sh
       - uses: actions/upload-artifact@v7
         with:
           name: android-debug-apks

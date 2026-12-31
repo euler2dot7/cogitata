@@ -14,20 +14,23 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 out="$root/packaging/build"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
+# The version of Rust the project is built and tested with.
+rust=$(tr -d '[:space:]' <"$root/android/rust-version")
 mkdir -p "$out/target" "$out/cargo" "$out/tools"
 
 echo "== compiling in almalinux:8"
 docker run --rm \
     -v "$root":/src:ro -v "$out/target":/target -v "$out/cargo":/cargo \
-    -e CARGO_HOME=/cargo -e RUSTUP_HOME=/cargo/rustup -e CARGO_TARGET_DIR=/target -w /src \
+    -e CARGO_HOME=/cargo -e RUSTUP_HOME=/cargo/rustup -e CARGO_TARGET_DIR=/target -e RUST="$rust" -w /src \
     almalinux:8 sh -ec '
         dnf install -y -q gcc >/dev/null
-        [ -x /cargo/bin/cargo ] || {
+        [ -x /cargo/bin/rustup ] || {
             curl -sSf -o /tmp/rustup-init https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init
             chmod +x /tmp/rustup-init
-            /tmp/rustup-init -y --profile minimal --default-toolchain stable >/dev/null
+            /tmp/rustup-init -y --profile minimal --default-toolchain none >/dev/null
         }
-        /cargo/bin/cargo build --release --locked -p cogitata
+        /cargo/bin/rustup toolchain install "$RUST" --profile minimal >/dev/null
+        /cargo/bin/cargo "+$RUST" build --release --locked -p cogitata
         chown -R '"$(id -u):$(id -g)"' /target /cargo
     '
 
