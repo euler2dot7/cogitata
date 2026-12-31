@@ -1,43 +1,36 @@
-cogitata reads EPUB and FB2 books as text set for your screen, and PDF and DjVu books as their pages. It is small (about 2 MB), opens a book in a fraction of a second, and keeps to itself: no network access, no ads, no tracking, and no permission asked on Android 6 and later.
+cogitata is a small, fast and private book reader. It reads EPUB and FB2 books as text set for your screen, and PDF and DjVu books as their pages.
 
-The four book formats are read, laid out and drawn by cogitata's own code, written in Rust and shared with its Linux version. No web view is used.
+• Small: the app is about 2 MB.
+• Fast: a book opens in a fraction of a second, and pages turn at once.
+• Private: no network access at all, no ads, no tracking, no account. On Android 6 and later it asks for no permission.
+• Free software: the source code is public, under the GPL.
 
-<b>Reading</b>
-<ul>
-<li>Turn pages by a tap or a stroke, or read the book as one strip that scrolls under the finger</li>
-<li>Light, sepia, dark and black themes, or the system's day and night</li>
-<li>Text size, serif or sans-serif type or your own font files, line spacing, margins, alignment, one or two columns</li>
-<li>Hyphenation in twelve languages</li>
-<li>Notes of the book are shown where their number stands, without leaving the page</li>
-<li>Under the page: the time, the battery, the page, and the pages left in the chapter; along the foot, how far you are and where the chapters begin</li>
-<li>Brightness by a finger along the left edge; the volume keys can turn pages</li>
-</ul>
+READING
+• Turn pages with a tap or a stroke, or scroll the book as one strip
+• Light, sepia, dark and black themes, or the system's day and night
+• Text size, serif or sans-serif type or your own fonts, line spacing, margins, alignment, one or two columns
+• Hyphenation in twelve languages
+• Footnotes are shown where their number stands, without leaving the page
+• Under the page: the time, the battery, the page, and the pages left in the chapter
+• Brightness with a finger along the left edge; the volume keys can turn pages
 
-<b>PDF and DjVu</b>
-<ul>
-<li>A page fills the screen or its width; empty margins can be cut</li>
-<li>Two fingers or a double tap make a page larger</li>
-<li>Pages turned, or one after another on a strip</li>
-<li>Scanned books, and PDFs locked with a password</li>
-<li>A PDF can be read as text, set like any other book</li>
-</ul>
+PDF AND DJVU
+• A page fills the screen or its width; empty margins can be cut
+• Two fingers or a double tap make a page larger
+• Pages turned, or one after another on a strip
+• Scanned books, and PDFs locked with a password
+• A PDF can be read as text, set like any other book
 
-<b>Finding and marking</b>
-<ul>
-<li>Contents, bookmarks, a slider, and "go to page"</li>
-<li>Search, with a list of every place found</li>
-<li>Hold a word to select; copy, share, or hand the words to a dictionary or translator app</li>
-<li>Highlights in four colours with notes, also on PDF and DjVu pages; all of them can be written to a file</li>
-<li>Links are followed, and "back" leads back</li>
-</ul>
+FINDING AND MARKING
+• Contents, bookmarks, a slider, and "go to page"
+• Search, with a list of every place found
+• Hold a word to select it; copy, share, or send the words to a dictionary or translator app
+• Highlights in four colours with notes, also on PDF and DjVu pages; export them to a file
+• Links are followed, and "back" leads back
 
-<b>Library</b>
-<ul>
-<li>Your books with their covers, the one read last first</li>
-<li>Add a folder to list every book in it; find a book by a word</li>
-<li>The app starts with the book you were reading, at the place you left it</li>
-</ul>
+LIBRARY
+• Your books with their covers, the one read last first
+• Add a folder to list every book in it; find a book by a word
+• The app opens the book you were reading, at the place you left it
 
-The interface is in English, Italian, Russian, German, French, Spanish, Portuguese (Brazil), Indonesian, Turkish and Chinese (simplified). cogitata runs on Android 4.3 and later, on phones and tablets.
-
-Not yet: JPEG 2000 pictures in PDFs, and a password that is remembered.
+The interface speaks English, Italian, Russian, German, French, Spanish, Portuguese (Brazil), Indonesian, Turkish and Chinese (simplified). cogitata works on phones and tablets, from Android 4.3 on.

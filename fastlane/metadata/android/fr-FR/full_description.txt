@@ -1,0 +1,36 @@
+cogitata est un lecteur de livres léger, rapide et respectueux de la vie privée. Il affiche les livres EPUB et FB2 sous forme de texte mis en page pour votre écran, et les livres PDF et DjVu avec leurs pages d’origine.
+
+• Léger : l’application pèse environ 2 Mo.
+• Rapide : un livre s’ouvre en une fraction de seconde et les pages se tournent aussitôt.
+• Privé : aucun accès au réseau, pas de publicité, pas de pistage, pas de compte. À partir d’Android 6, aucune autorisation n’est demandée.
+• Logiciel libre : le code source est public, sous licence GPL.
+
+LECTURE
+• Tournez les pages en touchant l’écran ou en glissant le doigt, ou faites défiler le livre d’un seul tenant
+• Thèmes clair, sépia, sombre et noir, ou jour et nuit selon le système
+• Taille du texte, police avec ou sans serif ou vos propres polices, interligne, marges, alignement, une ou deux colonnes
+• Césure en douze langues
+• Les notes de bas de page s’affichent à côté de leur numéro, sans quitter la page
+• Sous la page : l’heure, la batterie, le numéro de page et les pages restantes du chapitre
+• Luminosité réglable d’un doigt le long du bord gauche ; les touches de volume peuvent tourner les pages
+
+PDF ET DJVU
+• La page remplit l’écran ou sa largeur ; les marges vides peuvent être rognées
+• Deux doigts ou un double appui agrandissent la page
+• Pages à tourner, ou à faire défiler l’une après l’autre
+• Livres numérisés et PDF protégés par mot de passe
+• Un PDF peut aussi se lire comme du texte, mis en page comme n’importe quel autre livre
+
+RECHERCHE ET ANNOTATIONS
+• Sommaire, signets, curseur et « Aller à la page »
+• Recherche, avec la liste de tous les résultats
+• Appuyez longuement sur un mot pour le sélectionner ; copiez, partagez ou envoyez le texte vers un dictionnaire ou un traducteur
+• Surlignages en quatre couleurs avec notes, y compris sur les pages PDF et DjVu ; exportez-les dans un fichier
+• Les liens s’ouvrent, et « Retour » vous ramène où vous étiez
+
+BIBLIOTHÈQUE
+• Vos livres avec leur couverture, le dernier lu en premier
+• Ajoutez un dossier pour voir tous ses livres dans la liste ; retrouvez un livre à partir d’un mot
+• L’application rouvre le livre en cours, là où vous l’aviez laissé
+
+L’interface est disponible en français, anglais, allemand, espagnol, italien, portugais (Brésil), russe, turc, indonésien et chinois (simplifié). cogitata fonctionne sur téléphones et tablettes, à partir d’Android 4.3.

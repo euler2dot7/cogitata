@@ -1,1 +1,1 @@
-A small, fast reader for EPUB, FB2, PDF and DjVu books
+Small, fast reader for EPUB, FB2, PDF and DjVu. No ads, no tracking, offline.

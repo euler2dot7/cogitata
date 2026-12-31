@@ -1,0 +1,36 @@
+cogitata küçük, hızlı ve gizliliğe saygılı bir kitap okuyucudur. EPUB ve FB2 kitaplarını ekranınıza göre dizilmiş metin olarak, PDF ve DjVu kitaplarını ise kendi sayfalarıyla gösterir.
+
+• Küçük: uygulama yaklaşık 2 MB.
+• Hızlı: kitaplar bir saniyeden kısa sürede açılır, sayfalar anında çevrilir.
+• Gizliliğe saygılı: ağ erişimi, reklam, takip ve hesap yok. Android 6 ve sonrasında hiçbir izin istemez.
+• Özgür yazılım: kaynak kodu GPL lisansıyla herkese açıktır.
+
+OKUMA
+• Sayfaları dokunarak veya parmağınızı kaydırarak çevirin ya da kitabı tek bir şerit gibi kaydırın
+• Açık, sepya, koyu ve siyah temalar veya sistemin gündüz ve gece ayarı
+• Metin boyutu, serifli, serifsiz veya kendi yazı tipleriniz, satır aralığı, kenar boşlukları, hizalama, tek veya iki sütun
+• On iki dilde heceleme
+• Dipnotlar, sayfadan ayrılmadan numaralarının yanında gösterilir
+• Sayfanın altında: saat, pil, sayfa numarası ve bölümde kalan sayfalar
+• Parmağınızı sol kenar boyunca kaydırarak parlaklığı ayarlayın; ses tuşları sayfa çevirebilir
+
+PDF VE DJVU
+• Sayfa ekranı veya ekranın genişliğini doldurur; boş kenarlar kırpılabilir
+• İki parmakla veya çift dokunarak sayfayı yakınlaştırın
+• Sayfaları tek tek çevirin ya da şerit hâlinde art arda kaydırın
+• Taranmış kitaplar ve parola korumalı PDF’ler
+• PDF’ler, diğer kitaplar gibi dizilmiş metin olarak da okunabilir
+
+BULMA VE İŞARETLEME
+• İçindekiler, yer imleri, kaydırma çubuğu ve “Sayfaya git”
+• Bulunan tüm yerleri listeleyen arama
+• Seçmek için bir kelimeyi basılı tutun; metni kopyalayın, paylaşın veya bir sözlük ya da çeviri uygulamasına gönderin
+• PDF ve DjVu sayfalarında da dört renkte vurgular ve notlar; hepsini bir dosyaya aktarın
+• Bağlantılar açılır, “Geri” sizi kaldığınız yere döndürür
+
+KİTAPLIK
+• Kapaklarıyla kitaplarınız, en son okunan en başta
+• İçindeki tüm kitapları listelemek için bir klasör ekleyin; bir kelime yazarak kitap bulun
+• Uygulama, okumakta olduğunuz kitabı bıraktığınız yerden açar
+
+Arayüz dilleri: Türkçe, İngilizce, Almanca, Fransızca, İspanyolca, İtalyanca, Portekizce (Brezilya), Rusça, Endonezce ve Çince (basitleştirilmiş). cogitata, Android 4.3 ve sonrasını kullanan telefon ve tabletlerde çalışır.

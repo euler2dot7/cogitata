@@ -1,0 +1,36 @@
+cogitata es un lector de libros pequeño, rápido y respetuoso con tu privacidad. Muestra los libros EPUB y FB2 como texto adaptado a tu pantalla, y los libros PDF y DjVu con sus páginas originales.
+
+• Pequeño: la aplicación ocupa unos 2 MB.
+• Rápido: un libro se abre en una fracción de segundo y las páginas pasan al instante.
+• Privado: sin acceso a la red, sin anuncios, sin rastreo y sin cuenta. A partir de Android 6 no pide ningún permiso.
+• Software libre: el código fuente es público, con licencia GPL.
+
+LECTURA
+• Pasa las páginas con un toque o deslizando el dedo, o desplázate por el libro como una tira continua
+• Temas claro, sepia, oscuro y negro, o día y noche según el sistema
+• Tamaño del texto, fuente con o sin serifa o tus propias fuentes, interlineado, márgenes, alineación, una o dos columnas
+• División de palabras en doce idiomas
+• Las notas al pie se muestran junto a su número, sin salir de la página
+• Bajo la página: la hora, la batería, el número de página y las páginas que quedan del capítulo
+• Brillo con un dedo por el borde izquierdo; las teclas de volumen pueden pasar las páginas
+
+PDF Y DJVU
+• La página llena la pantalla o su ancho; los márgenes vacíos se pueden recortar
+• Con dos dedos o un doble toque se amplía la página
+• Pasa las páginas una a una o desplázalas en una tira
+• Libros escaneados y PDF protegidos con contraseña
+• Un PDF también se puede leer como texto, adaptado como cualquier otro libro
+
+BUSCAR Y MARCAR
+• Índice, marcadores, un control deslizante e «Ir a la página»
+• Búsqueda, con la lista de todos los resultados
+• Mantén pulsada una palabra para seleccionarla; copia, comparte o envía el texto a un diccionario o un traductor
+• Resaltados en cuatro colores con notas, también en páginas PDF y DjVu; expórtalos a un archivo
+• Los enlaces se pueden seguir, y «Atrás» te devuelve a donde estabas
+
+BIBLIOTECA
+• Tus libros con sus portadas, primero el último que leíste
+• Añade una carpeta para ver en la lista todos sus libros; encuentra un libro por una palabra
+• La aplicación abre el libro que estabas leyendo, en el punto donde lo dejaste
+
+La interfaz está en español, inglés, francés, alemán, italiano, portugués (Brasil), ruso, turco, indonesio y chino (simplificado). cogitata funciona en teléfonos y tabletas, a partir de Android 4.3.

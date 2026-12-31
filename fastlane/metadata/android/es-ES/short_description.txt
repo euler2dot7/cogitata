@@ -1,0 +1,1 @@
+Lector ligero de EPUB, FB2, PDF, DjVu. Rápido, offline, sin anuncios ni rastreo.

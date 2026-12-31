@@ -1,0 +1,36 @@
+cogitata é um leitor de livros pequeno, rápido e que respeita sua privacidade. Ele mostra livros EPUB e FB2 como texto formatado para a sua tela, e livros PDF e DjVu com suas páginas originais.
+
+• Pequeno: o app tem cerca de 2 MB.
+• Rápido: um livro abre em uma fração de segundo, e as páginas viram na hora.
+• Privado: nenhum acesso à rede, sem anúncios, sem rastreamento, sem conta. No Android 6 ou mais recente, não pede nenhuma permissão.
+• Software livre: o código-fonte é público, sob a licença GPL.
+
+LEITURA
+• Vire as páginas com um toque ou deslizando o dedo, ou role o livro como uma tira contínua
+• Temas claro, sépia, escuro e preto, ou dia e noite conforme o sistema
+• Tamanho do texto, fonte com ou sem serifa ou suas próprias fontes, entrelinhas, margens, alinhamento, uma ou duas colunas
+• Hifenização em doze idiomas
+• As notas de rodapé aparecem junto ao seu número, sem sair da página
+• Abaixo da página: a hora, a bateria, o número da página e quantas páginas faltam no capítulo
+• Brilho com um dedo na borda esquerda; as teclas de volume podem virar as páginas
+
+PDF E DJVU
+• A página preenche a tela ou a largura dela; as margens vazias podem ser cortadas
+• Dois dedos ou um toque duplo ampliam a página
+• Páginas para virar, ou uma após a outra em uma tira
+• Livros digitalizados e PDFs protegidos por senha
+• Um PDF também pode ser lido como texto, formatado como qualquer outro livro
+
+PESQUISAR E MARCAR
+• Sumário, marcadores, um controle deslizante e “Ir para a página”
+• Pesquisa, com a lista de todos os resultados
+• Toque e segure uma palavra para selecioná-la; copie, compartilhe ou envie o texto para um dicionário ou tradutor
+• Destaques em quatro cores com notas, também em páginas PDF e DjVu; exporte tudo para um arquivo
+• Os links podem ser seguidos, e “Voltar” leva você de volta para onde estava
+
+BIBLIOTECA
+• Seus livros com as capas, começando pelo último que você leu
+• Adicione uma pasta para listar todos os livros dela; encontre um livro por uma palavra
+• O app abre o livro que você estava lendo, no ponto em que você parou
+
+A interface está em português (Brasil), inglês, espanhol, francês, alemão, italiano, russo, turco, indonésio e chinês (simplificado). cogitata funciona em celulares e tablets, a partir do Android 4.3.

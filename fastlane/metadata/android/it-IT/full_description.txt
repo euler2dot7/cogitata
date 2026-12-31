@@ -1,0 +1,36 @@
+cogitata è un lettore di libri piccolo, veloce e rispettoso della privacy. Mostra i libri EPUB e FB2 come testo impaginato per il tuo schermo, e i libri PDF e DjVu con le loro pagine originali.
+
+• Piccolo: l'app occupa circa 2 MB.
+• Veloce: un libro si apre in una frazione di secondo e le pagine si voltano all'istante.
+• Privato: nessun accesso alla rete, niente pubblicità, niente tracciamento, nessun account. Da Android 6 in poi non chiede alcuna autorizzazione.
+• Software libero: il codice sorgente è pubblico, con licenza GPL.
+
+LETTURA
+• Volta pagina con un tocco o uno scorrimento del dito, oppure scorri il libro come un'unica striscia
+• Temi chiaro, seppia, scuro e nero, oppure giorno e notte come nel sistema
+• Dimensione del testo, carattere con o senza grazie oppure i tuoi font, interlinea, margini, allineamento, una o due colonne
+• Sillabazione in dodici lingue
+• Le note a piè di pagina si aprono accanto al loro numero, senza lasciare la pagina
+• In fondo alla pagina: ora, batteria, numero di pagina e pagine che mancano alla fine del capitolo
+• Luminosità con un dito lungo il bordo sinistro; i tasti del volume possono voltare pagina
+
+PDF E DJVU
+• La pagina riempie lo schermo o la sua larghezza; i margini vuoti si possono ritagliare
+• Due dita o un doppio tocco ingrandiscono la pagina
+• Pagine da voltare, oppure una dopo l'altra su una striscia
+• Libri scansionati e PDF protetti da password
+• Un PDF si può leggere anche come testo, impaginato come qualsiasi altro libro
+
+CERCARE E ANNOTARE
+• Indice, segnalibri, un cursore e «Vai a pagina»
+• Ricerca, con l'elenco di tutti i risultati
+• Tieni premuta una parola per selezionarla; copia, condividi o invia il testo a un dizionario o a un traduttore
+• Evidenziazioni in quattro colori con note, anche sulle pagine PDF e DjVu; si possono esportare in un file
+• I link si aprono con un tocco e «Indietro» ti riporta dov'eri
+
+LIBRERIA
+• I tuoi libri con le copertine, a partire dall'ultimo letto
+• Aggiungi una cartella per avere in elenco tutti i suoi libri; trova un libro con una parola
+• L'app riapre il libro che stavi leggendo, nel punto in cui l'avevi lasciato
+
+L'interfaccia è in italiano, inglese, francese, tedesco, spagnolo, portoghese (Brasile), russo, turco, indonesiano e cinese (semplificato). cogitata funziona su telefoni e tablet, da Android 4.3 in poi.

@@ -1,0 +1,36 @@
+cogitata adalah pembaca buku yang kecil, cepat, dan menjaga privasi. Buku EPUB dan FB2 ditampilkan sebagai teks yang ditata untuk layar Anda, sedangkan buku PDF dan DjVu ditampilkan sesuai halaman aslinya.
+
+• Kecil: ukuran aplikasi sekitar 2 MB.
+• Cepat: buku terbuka dalam sepersekian detik, dan halaman langsung berganti.
+• Privat: tanpa akses jaringan sama sekali, tanpa iklan, tanpa pelacakan, tanpa akun. Di Android 6 dan yang lebih baru, aplikasi tidak meminta izin apa pun.
+• Perangkat lunak bebas: kode sumbernya terbuka untuk umum, dengan lisensi GPL.
+
+MEMBACA
+• Balik halaman dengan ketukan atau usapan, atau gulir buku sebagai satu lembaran panjang
+• Tema terang, sepia, gelap, dan hitam, atau siang dan malam mengikuti sistem
+• Ukuran teks, font serif atau sans atau font Anda sendiri, spasi baris, margin, perataan, satu atau dua kolom
+• Pemenggalan kata dalam dua belas bahasa
+• Catatan kaki muncul di dekat nomornya, tanpa meninggalkan halaman
+• Di bawah halaman: jam, baterai, nomor halaman, dan sisa halaman dalam bab
+• Atur kecerahan dengan jari di sepanjang tepi kiri; tombol volume dapat membalik halaman
+
+PDF DAN DJVU
+• Halaman memenuhi layar atau lebarnya; margin kosong dapat dipangkas
+• Perbesar halaman dengan dua jari atau ketukan ganda
+• Halaman dibalik satu per satu, atau digulir berurutan
+• Buku hasil pindaian, dan PDF yang dikunci dengan kata sandi
+• PDF juga dapat dibaca sebagai teks, ditata seperti buku lainnya
+
+MENCARI DAN MENANDAI
+• Daftar isi, markah, penggeser, dan “Buka halaman”
+• Pencarian, dengan daftar semua hasil yang ditemukan
+• Tekan lama sebuah kata untuk memilihnya; salin, bagikan, atau kirim teksnya ke aplikasi kamus atau penerjemah
+• Sorotan dalam empat warna dengan catatan, juga di halaman PDF dan DjVu; ekspor semuanya ke sebuah file
+• Tautan dapat dibuka, dan “Kembali” membawa Anda ke tempat semula
+
+PUSTAKA
+• Buku-buku Anda beserta sampulnya, yang terakhir dibaca di urutan pertama
+• Tambah folder untuk menampilkan semua buku di dalamnya; temukan buku dengan satu kata
+• Aplikasi membuka buku yang sedang Anda baca, di tempat terakhir Anda berhenti
+
+Antarmuka tersedia dalam bahasa Indonesia, Inggris, Spanyol, Portugis (Brasil), Prancis, Jerman, Italia, Rusia, Turki, dan Tionghoa (sederhana). cogitata berjalan di ponsel dan tablet, mulai dari Android 4.3.

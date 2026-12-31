@@ -1,0 +1,36 @@
+cogitata ist ein kleiner, schneller Reader, der deine Privatsphäre achtet. EPUB- und FB2-Bücher zeigt er als Text, der für deinen Bildschirm gesetzt ist, PDF- und DjVu-Bücher als Seiten.
+
+• Klein: Die App ist etwa 2 MB groß.
+• Schnell: Ein Buch öffnet sich im Bruchteil einer Sekunde, und umgeblättert wird sofort.
+• Privat: kein Netzwerkzugriff, keine Werbung, kein Tracking, kein Konto. Ab Android 6 verlangt die App keine einzige Berechtigung.
+• Freie Software: Der Quellcode ist öffentlich und steht unter der GPL.
+
+LESEN
+• Mit Tippen oder Wischen umblättern oder das Buch als durchgehenden Streifen scrollen
+• Farbschemas Hell, Sepia, Dunkel und Schwarz oder Tag und Nacht wie im System
+• Textgröße, Schrift mit oder ohne Serifen oder eigene Schriften, Zeilenabstand, Ränder, Ausrichtung, eine oder zwei Spalten
+• Silbentrennung in zwölf Sprachen
+• Fußnoten erscheinen direkt bei ihrer Nummer, ohne dass du die Seite verlässt
+• Unter der Seite: Uhrzeit, Akkustand, Seitenzahl und die restlichen Seiten des Kapitels
+• Helligkeit mit dem Finger am linken Rand regeln; auf Wunsch mit den Lautstärketasten blättern
+
+PDF UND DJVU
+• Eine Seite füllt den Bildschirm oder seine Breite; leere Ränder lassen sich beschneiden
+• Mit zwei Fingern oder doppeltem Tippen vergrößern
+• Seiten umblättern oder als Streifen untereinander scrollen
+• Gescannte Bücher und PDFs mit Passwortschutz
+• Ein PDF lässt sich auch als Text lesen, gesetzt wie jedes andere Buch
+
+FINDEN UND MARKIEREN
+• Inhaltsverzeichnis, Lesezeichen, ein Schieberegler und „Gehe zu Seite“
+• Suche mit einer Liste aller Fundstellen
+• Ein Wort gedrückt halten, um es auszuwählen; den Text kopieren, teilen oder an eine Wörterbuch- oder Übersetzer-App senden
+• Markierungen in vier Farben mit Notizen, auch auf PDF- und DjVu-Seiten; Export in eine Datei
+• Links lassen sich öffnen, und „Zurück“ führt wieder an die alte Stelle
+
+BIBLIOTHEK
+• Deine Bücher mit Cover, das zuletzt gelesene zuerst
+• Einen Ordner hinzufügen, und alle Bücher darin stehen in der Liste; Bücher per Stichwort finden
+• Die App öffnet das Buch, das du gerade liest, an der Stelle, an der du aufgehört hast
+
+Die Oberfläche gibt es auf Deutsch, Englisch, Französisch, Italienisch, Spanisch, Portugiesisch (Brasilien), Russisch, Türkisch, Indonesisch und Chinesisch (vereinfacht). cogitata läuft auf Smartphones und Tablets ab Android 4.3.
