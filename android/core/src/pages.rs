@@ -40,6 +40,15 @@ pub enum Tapped {
     Nothing,
 }
 
+/// Pages are made no smaller than this part of a whole page in view:
+/// two rows of them are then seen at once, which is enough to look
+/// about, and what is on them can still be told apart.
+const SMALLEST: f32 = 0.5;
+
+/// A size this near to the fitted one is the fitted one: the reader
+/// comes back to it with two fingers without looking for it.
+const NEAR_FITTED: f32 = 0.04;
+
 #[derive(Debug)]
 pub struct Pages {
     paged: Paged,
@@ -47,7 +56,7 @@ pub struct Pages {
     area: (u32, u32, u32, u32),
     density: f32,
     /// How the reader has the pages fitted: what they return to after
-    /// they were made larger.
+    /// they were made larger or smaller.
     fit: Zoom,
 }
 
@@ -166,7 +175,8 @@ impl Pages {
 
     /// Make the pages larger or smaller by a factor, around a point of
     /// the view, which stays under the finger. They are never smaller
-    /// than the reader has them fitted.
+    /// than [`SMALLEST`] of a whole page in view, and as fitted when
+    /// they come near to that.
     pub fn larger(&mut self, session: &mut Session, factor: f32, x: f32, y: f32) -> bool {
         if !(factor.is_finite() && factor > 0.0 && x.is_finite() && y.is_finite()) {
             return false;
@@ -175,11 +185,16 @@ impl Pages {
         let pages = &mut self.paged.view;
         let before = (pages.arrangement().zoom, pages.zoom_factor());
         let held = pages.frame_at(x, y).map(|frame| (frame.page, frame.to_page(x, y)));
+        let whole = (self.fit != Zoom::FitPage).then(|| {
+            pages.set_zoom(Zoom::FitPage);
+            pages.zoom_factor()
+        });
         pages.set_zoom(self.fit);
-        let least = pages.zoom_factor();
-        let wanted = before.1 * factor;
-        if wanted > least * 1.02 {
-            pages.zoom_by(wanted / least);
+        let fitted = pages.zoom_factor();
+        let least = whole.map_or(fitted, |whole| whole.min(fitted)) * SMALLEST;
+        let wanted = (before.1 * factor).max(least);
+        if (wanted / fitted - 1.0).abs() > NEAR_FITTED {
+            pages.zoom_by(wanted / fitted);
         }
         // The point of the page that was under the finger is put there again.
         let frame =
@@ -194,7 +209,7 @@ impl Pages {
     }
 
     /// The pages as the reader has them fitted, after they were made
-    /// larger. `false` if they were so already.
+    /// larger or smaller. `false` if they were so already.
     pub fn fit(&mut self, session: &mut Session) -> bool {
         if self.paged.view.arrangement().zoom == self.fit {
             return false;
@@ -204,7 +219,8 @@ impl Pages {
         true
     }
 
-    /// Whether the pages are larger than the reader has them fitted.
+    /// Whether the pages are larger or smaller than the reader has them
+    /// fitted.
     pub fn enlarged(&self) -> bool {
         self.paged.view.arrangement().zoom != self.fit
     }
@@ -218,8 +234,8 @@ impl Pages {
 
     /// How far a tap at a side moves the strip, in pixels: a page where
     /// whole pages lie on it, most of a screen where they are larger.
-    /// Nothing where pages are turned, or were made larger by the reader
-    /// (a tap then calls the bars).
+    /// Nothing where pages are turned, or were made larger or smaller by
+    /// the reader (a tap then calls the bars).
     pub fn step_distance(&self) -> f32 {
         if self.enlarged() {
             0.0

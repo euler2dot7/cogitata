@@ -64,8 +64,9 @@ test plan, and what was measured.
   a page of a PDF is followed by a tap, and "back" leads back.
 - **PDF and DjVu:** a page fills the screen, or its width (then a tap moves down the page
   before it turns it); the empty margins can be cut, on all pages alike. Two fingers or a
-  double tap make the pages larger: they then lie on a strip that moves under the finger and
-  goes on when thrown, and "back" fits them again. The page that comes next is drawn ahead, by
+  double tap make the pages larger, two fingers smaller too (down to half a whole page): they
+  then lie on a strip that moves under the finger and goes on when thrown, and "back" fits
+  them again. The page that comes next is drawn ahead, by
   a thread of its own, so turning to it takes no time and moving the pages never waits for one. Words looked for are marked on the page. A PDF can be read as
   text, set like any other book. A tablet on its side shows two pages. A locked PDF asks for
   its password.

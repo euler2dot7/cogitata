@@ -573,8 +573,24 @@ fn fixed_pages_are_made_larger_moved_and_fitted_again() {
     assert_eq!(reading.act(ask::FIT, 0.0, 0.0, 0), Outcome::Changed);
     assert_eq!(flags(&mut reading) & (flag::ENLARGED | flag::MOVES), 0);
     assert_eq!(reading.act(ask::FIT, 0.0, 0.0, 0), Outcome::Nothing);
-    // Never smaller than fitted, and nothing is done with what is no number.
-    assert_eq!(reading.act(ask::LARGER, 180.0, 300.0, 500), Outcome::Nothing);
+    // Smaller than fitted too: the page under the finger stays there, paper is beside it, and
+    // the pages are fitted again as after they were larger.
+    assert_eq!(reading.act(ask::LARGER, 180.0, 300.0, 700), Outcome::Changed);
+    assert_eq!(flags(&mut reading) & (flag::ENLARGED | flag::MOVES), flag::ENLARGED | flag::MOVES);
+    assert_eq!(told(&mut reading, field::LABEL), "2–4 / 12", "more pages are in view");
+    assert!(dark(&mut reading, (360, 640), 180, 300), "what was under the finger is there still");
+    assert!(!dark(&mut reading, (360, 640), 20, 300), "the page is narrower than the view");
+    // Never smaller than half a whole page: the least they can be is once.
+    assert_eq!(reading.act(ask::LARGER, 180.0, 300.0, 100), Outcome::Changed);
+    assert_eq!(reading.act(ask::LARGER, 180.0, 300.0, 100), Outcome::Nothing);
+    assert!(dark(&mut reading, (360, 640), 180, 300));
+    // Two fingers that come near to the fitted size leave the pages fitted.
+    assert_eq!(reading.act(ask::LARGER, 180.0, 300.0, 1960), Outcome::Changed);
+    assert_eq!(flags(&mut reading) & flag::ENLARGED, 0);
+    assert_eq!(reading.act(ask::LARGER, 180.0, 300.0, 700), Outcome::Changed);
+    assert_eq!(reading.act(ask::FIT, 0.0, 0.0, 0), Outcome::Changed);
+    assert_eq!(reading.act(ask::FIT, 0.0, 0.0, 0), Outcome::Nothing);
+    // Nothing is done with what is no number.
     assert_eq!(reading.act(ask::LARGER, 180.0, 300.0, 0), Outcome::Nothing);
     assert_eq!(reading.act(ask::LARGER, f32::NAN, 300.0, 2000), Outcome::Nothing);
     assert_eq!(reading.act(ask::MOVE, f32::NAN, f32::INFINITY, 0), Outcome::Nothing);

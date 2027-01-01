@@ -15,7 +15,7 @@ final class Zones {
 
     /**
      * `taps`: which sides turn forward, as {@link Shelf.Look#taps} has it. `enlarged`: fixed pages
-     * are larger than the reader has them fitted; they are moved then, not turned.
+     * are larger or smaller than the reader has them fitted; they are moved then, not turned.
      */
     static Tap at(float x, int width, int taps, boolean enlarged) {
         float side = width * SIDE;

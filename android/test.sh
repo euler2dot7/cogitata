@@ -454,13 +454,28 @@ if [ "$turned" = 0 ] && adb shell 'command -v uinput' >/dev/null 2>&1; then
         adb shell input keyevent BACK
         sleep 1
     fi
-    # Fingers closed on pages that can be no smaller: the pages are as they were, at once.
+    # Fingers closed on fitted pages make them smaller (they once sprang back to the fit), and
+    # they stay so when a finger moves them; "back" fits them again.
     adb exec-out screencap -p >"$shots/$device-two-3.png"
     fingers pinch $((width / 2)) $((height / 2)) $((height * 9 / 20)) $((height * 3 / 10))
     sleep 1.5
     adb exec-out screencap -p >"$shots/$device-two-4.png"
-    same=$(differ two-3 two-4 "$middle_part")
-    check "T50 two fingers closed on pages that can be no smaller leave them as they were ($same pixels are other)" test "$same" -lt $((width * height / 500))
+    smaller=$(differ two-3 two-4 "$middle_part")
+    check "T50 two fingers closed on fitted pages make them smaller ($smaller pixels are other)" test "$smaller" -gt $((width * height / 50))
+    if [ "$smaller" -gt $((width * height / 50)) ]; then
+        fingers nudge $((width / 2)) $((height / 2)) $((height / 25))
+        sleep 1
+        adb exec-out screencap -p >"$shots/$device-two-5.png"
+        other=$((width * height))
+        for rows in $(seq -12 12); do
+            now=$(differ two-4 two-5 "${width}x$((height * 5 / 8))+0+$((height * 3 / 16))" $rows)
+            if [ "$now" -lt "$other" ]; then other=$now; fi
+        done
+        check "T50 and they are as small still when a finger moves them ($other pixels are other, a few rows up or down)" test "$other" -lt $((width * height / 500))
+        adb shell input keyevent BACK
+        sleep 1
+        check "T50 \"back\" fits them again, and the book stays open ($(top))" test "$(top)" = "$app/.ReaderActivity"
+    fi
     check "T50 the app is alive, and the book is open ($(top))" eval 'alive && test "$(top)" = "$app/.ReaderActivity"'
     to_page 1
 else
