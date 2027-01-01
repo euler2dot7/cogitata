@@ -7,6 +7,11 @@ final class Space {
     int above, below;
     /** How high the system's bar at the top is, shown or not. */
     int bar;
+    /**
+     * How far from the top of the screen, and from its bottom, a stroke that begins there is
+     * the system's: it calls the system's bar down, or leaves the app. The page is not moved by it.
+     */
+    int strokesTop, strokesBottom;
     /** Between which points of the screen's top the camera is; the same twice where there is none. */
     int cameraLeft, cameraRight;
     /** The cut-out: left, top, right, bottom. */
@@ -30,5 +35,7 @@ final class Space {
         int height = context.getResources().getIdentifier("status_bar_height", "dimen", "android");
         above = bar = height > 0 ? context.getResources().getDimensionPixelSize(height) : 0;
         below = 0;
+        strokesTop = bar;
+        strokesBottom = 0;
     }
 }

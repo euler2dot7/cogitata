@@ -4,8 +4,12 @@ package it.golovchenko.cogitata;
 final class StatusLine {
     private StatusLine() {}
 
-    /** `level` of `scale` is how full the battery is; a device that does not say has the time alone. */
-    static String of(String time, int level, int scale) {
-        return level < 0 || scale <= 0 ? time : time + "   " + level * 100 / scale + "%";
+    /**
+     * How full the battery is, in hundredths: `level` of `scale`, whatever it is counted in.
+     * Less than nothing for a device that does not say: it shows the time alone. (The number
+     * stands beside a small picture of a battery: alone, nothing said what it was a share of.)
+     */
+    static int charge(int level, int scale) {
+        return level < 0 || scale <= 0 ? -1 : Math.min(100, level * 100 / scale);
     }
 }

@@ -58,6 +58,18 @@ final class Edges {
                 : insets.getStableInsetTop();
         other |= bar != space.bar;
         space.bar = bar;
+        // Where a stroke from the edge is the system's: what it says itself (from Android 10
+        // on), and no less than its bars are high, shown or not - a hidden bar is called by a
+        // stroke from where it was.
+        int strokesTop = bar, strokesBottom = Newer.SYSTEM >= 30
+                ? insets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom
+                : insets.getStableInsetBottom();
+        if (Newer.SYSTEM >= 29) {
+            strokesTop = Math.max(strokesTop, insets.getMandatorySystemGestureInsets().top);
+            strokesBottom = Math.max(strokesBottom, insets.getMandatorySystemGestureInsets().bottom);
+        }
+        space.strokesTop = strokesTop;
+        space.strokesBottom = strokesBottom;
         return space.cut(now) | other;
     }
 

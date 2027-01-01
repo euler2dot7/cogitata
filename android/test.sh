@@ -104,6 +104,60 @@ step() {
     screen | tr '>' '\n' | awk -v row="content-desc=\"$1\"" 'found == 1 && match($0, /text="[0-9]+"/) { said = substr($0, RSTART + 6, RLENGTH - 7); found = 2 } index($0, row) && !found { found = 1 } END { print said }'
 }
 pixel() { adb exec-out screencap -p >"$shots/$device-pixel.png"; magick "$shots/$device-pixel.png" -format "%[hex:p{$1,$2}]" info:; }
+# How many pixels of a part ("WxH+X+Y") of two pictures of the screen differ; the part of the
+# first is taken so many rows lower, if that is said.
+differ() {
+    local part=$3 lower=${4:-0} size=${3%%+*} at
+    at=${part#*+}
+    { magick compare -metric AE \( "$shots/$device-$1.png" -crop "$size+${at%+*}+$((${at#*+} + lower))" +repage \) \
+        \( "$shots/$device-$2.png" -crop "$part" +repage \) null: 2>&1 || true; } | awk '{ print int($1); exit }'
+}
+# Fingers on the screen, by a touch screen made up for them (Android's `uinput`): the test
+# tool's own pinch arrives as one event, and is no two fingers.
+#   fingers pinch X Y FROM TO   two fingers FROM pixels apart around a point go TO pixels apart
+#   fingers nudge X Y BY        one finger goes down the screen BY pixels and back, slowly, and is lifted
+#   fingers none                no finger: the system gets to know such a screen, which takes it longest the first time
+fingers() {
+    local what=$1 x=${2:-0} y=${3:-0} i half steps=16
+    info() { printf '{"code": %s, "info": {"value": 0, "minimum": 0, "maximum": %s, "fuzz": 0, "flat": 0, "resolution": 0}}' "$1" "$2"; }
+    # Events of the screen (each a kind, a code and a number), and how long to wait after them.
+    say() { printf '{"id": 1, "command": "inject", "events": [%s, 0, 0, 0]}\n{"id": 1, "command": "delay", "duration": %s}\n' "$1" "$2"; }
+    down() { printf '3, 47, %s, 3, 57, %s, 3, 53, %s, 3, 54, %s, 3, 58, 100' "$1" "$(($1 + 1))" "$2" "$3"; }
+    at() { printf '3, 47, %s, 3, 53, %s, 3, 54, %s' "$1" "$2" "$3"; }
+    {
+        printf '{"id": 1, "command": "register", "name": "Fingers (test)", "vid": 6353, "pid": 20199, "bus": "usb", '
+        printf '"configuration": [{"type": 100, "data": [1, 3]}, {"type": 101, "data": [330]}, {"type": 103, "data": [47, 53, 54, 57, 58]}, {"type": 110, "data": [1]}], '
+        printf '"abs_info": [%s, %s, %s, %s, %s]}\n' "$(info 47 9)" "$(info 53 $((width - 1)))" "$(info 54 $((height - 1)))" "$(info 57 65535)" "$(info 58 255)"
+        # (The system takes a moment to know the new screen: longer when several devices are tested
+        # at a time. Android 16 sends what comes first at once and waits after it: so what comes
+        # first is nothing, and no finger is held down all that time and taken for one that selects.)
+        printf '{"id": 1, "command": "delay", "duration": 3000}\n'
+        say "3, 47, 0" 60
+        if [ "$what" = none ]; then
+            printf '{"id": 1, "command": "delay", "duration": 3000}\n'
+        elif [ "$what" = pinch ]; then
+            # (Both come down at the same instant: the first alone is taken for a finger held,
+            # by a system that takes a firm touch for one at once.)
+            say "$(down 0 "$x" $((y - $4 / 2))), $(down 1 "$x" $((y + $4 / 2))), 1, 330, 1" 30
+            for i in $(seq 1 $steps); do
+                half=$((($4 + ($5 - $4) * i / steps) / 2))
+                say "$(at 0 "$x" $((y - half))), $(at 1 "$x" $((y + half)))" 16
+            done
+            say "$(at 0 "$x" $((y - $5 / 2)))" 200
+            say "3, 47, 1, 3, 57, -1" 40
+            say "3, 47, 0, 3, 57, -1, 1, 330, 0" 400
+        else
+            say "$(down 0 "$x" "$y"), 1, 330, 1" 20
+            for i in $(seq 1 8); do say "$(at 0 "$x" $((y + $4 * i / 8)))" 16; done
+            say "$(at 0 "$x" $((y + $4)))" 300
+            for i in $(seq 7 -1 0); do say "$(at 0 "$x" $((y + $4 * i / 8)))" 16; done
+            say "$(at 0 "$x" "$y")" 450
+            say "3, 47, 0, 3, 57, -1, 1, 330, 0" 400
+        fi
+    } >"$made/fingers.json"
+    command adb -s "$serial" push "$made/fingers.json" /data/local/tmp/fingers.json >/dev/null 2>&1
+    adb shell uinput /data/local/tmp/fingers.json
+}
 top() { adb shell dumpsys activity activities | grep -m1 topResumedActivity | grep -o "$app/[.A-Za-z]*" || true; }
 alive() { ! adb logcat -d | grep -q 'FATAL EXCEPTION' && adb shell pidof $app >/dev/null; }
 label() { screen | grep -o 'content-desc="Go to page"[^>]*' | head -1 >/dev/null; screen | grep -o 'text="[~0-9][^"]* / [0-9]*"' | head -1 | cut -d'"' -f2; }
@@ -150,17 +204,24 @@ points=$((width * 160 / density))
 open "$(adb shell ls $files | grep -m1 -i '\.epub$' | grep -v notabook | tr -d '\r')" 2.5
 sheet
 size=$(step "Text size")
+moves=$(switched Scrolling)
+# (Pages that are turned, for the tests that follow: scrolled text has tests of its own, T26.)
+turn Scrolling false
 back
 open "$(adb shell ls $files | grep -m1 -i '\.pdf$' | tr -d '\r')" 3
 settings
 fit=$(chosen Fit)
 strip=$(switched Scrolling)
+# What is read is scrolled at first, but on a tablet on its side (520 points high or more),
+# where two pages lie side by side and are turned.
+scrolled=true
+if [ "$width" -gt "$height" ] && [ $((height * 160 / density)) -ge 520 ]; then scrolled=false; fi
 # A phone has less than 600 points at its shorter side: there a whole page of a PDF could not be read.
 shorter=$(((width < height ? width : height) * 160 / density))
 if [ "$shorter" -lt 600 ]; then
-    check "T40 on a phone: text of 17, a PDF as wide as the screen on a strip ($size, $fit, $strip)" test "$size $fit $strip" = "17 Width true"
+    check "T40 on a phone: text of 17 that is scrolled, a PDF as wide as the screen on a strip ($size $moves, $fit $strip)" test "$size $moves $fit $strip" = "17 true Width true"
 else
-    check "T40 on a tablet: text of 18, a PDF whole and turned ($size, $fit, $strip)" test "$size $fit $strip" = "18 Page false"
+    check "T40 on a tablet: text of 18 and a whole page of a PDF, scrolled unless it lies on its side ($size $moves, $fit $strip)" test "$size $moves $fit $strip" = "18 $scrolled Page $scrolled"
 fi
 adb exec-out screencap -p >"$shots/$device-settings-pdf.png"
 # Whole pages that are turned, and text of 18, for the tests that follow: they were written
@@ -311,8 +372,11 @@ sleep 0.8
 centre
 after=$(label)
 check "T17 with taps for one hand the left side turns forward ($before, then $after)" test "${after%% *}" -gt "${before%% *}"
-# The keys of the volume are the volume's, until the reader has them turn the pages.
-centre
+# The keys of the volume turn the pages at first; a reader can have them left to the volume.
+all_settings
+at_first=$(switched "Volume keys turn pages")
+turn "Volume keys turn pages" false
+back
 adb shell input keyevent KEYCODE_VOLUME_DOWN
 sleep 0.8
 centre
@@ -324,10 +388,8 @@ adb shell input keyevent KEYCODE_VOLUME_DOWN
 sleep 0.8
 centre
 keyed=$(label)
-check "T42 a key of the volume leaves the page ($after, then $quiet) until the reader has it turn pages ($keyed)" test "$quiet" = "$after" -a "${keyed%% *}" -gt "${quiet%% *}"
-all_settings
-turn "Volume keys turn pages" false
-back
+check "T42 the keys of the volume turn pages at first ($at_first); left alone, one leaves the page ($after, then $quiet); turned on again it turns it ($keyed)" test "$at_first" = true -a "$quiet" = "$after" -a "${keyed%% *}" -gt "${quiet%% *}"
+centre
 sheet
 tap 'content-desc="Theme: Black"' 1.2
 tap 'text="All settings"' 1
@@ -355,6 +417,55 @@ adb shell input keyevent BACK
 sleep 1
 check "T8 two taps make a PDF page larger: \"back\" fits it again and the book stays open ($(top))" test "$(top)" = "$app/.ReaderActivity"
 check "T8 the app is alive after the page was moved under the finger" alive
+
+echo "== T50: two fingers make the pages of a PDF larger, and they stay the size the fingers left"
+if [ "$turned" = 0 ] && adb shell 'command -v uinput' >/dev/null 2>&1; then
+    middle_part="${width}x$((height * 3 / 4))+0+$((height / 8))"
+    # A page of text further on; the book is put back at its first page after.
+    # (The bars are away after it, as the tests around this one expect them.)
+    to_page() {
+        centre
+        tap 'content-desc="Go to page"' 1
+        adb shell input text "$1"
+        tap 'text="OK"' 1.5
+        if on_screen 'content-desc="Search"'; then centre; fi
+    }
+    to_page 10
+    fingers none
+    adb exec-out screencap -p >"$shots/$device-two-0.png"
+    fingers pinch $((width / 2)) $((height / 2)) $((height * 3 / 10)) $((height * 9 / 20))
+    sleep 1.5
+    adb exec-out screencap -p >"$shots/$device-two-1.png"
+    larger=$(differ two-0 two-1 "$middle_part")
+    check "T50 two fingers spread on a page make it larger ($larger pixels are other)" test "$larger" -gt $((width * height / 50))
+    if [ "$larger" -gt $((width * height / 50)) ]; then
+        # A finger then takes the page a little down and back: the page is the size it was, a
+        # few rows from where it was. (It once changed its size at that touch.)
+        fingers nudge $((width / 2)) $((height / 2)) $((height / 25))
+        sleep 1
+        adb exec-out screencap -p >"$shots/$device-two-2.png"
+        other=$((width * height))
+        for rows in $(seq -12 12); do
+            now=$(differ two-1 two-2 "${width}x$((height * 5 / 8))+0+$((height * 3 / 16))" $rows)
+            if [ "$now" -lt "$other" ]; then other=$now; fi
+        done
+        check "T50 and it has that size still when a finger moves it ($other pixels are other, a few rows up or down)" test "$other" -lt $((width * height / 500))
+        # ("Back" fits the pages again; it would leave the book if they were not larger.)
+        adb shell input keyevent BACK
+        sleep 1
+    fi
+    # Fingers closed on pages that can be no smaller: the pages are as they were, at once.
+    adb exec-out screencap -p >"$shots/$device-two-3.png"
+    fingers pinch $((width / 2)) $((height / 2)) $((height * 9 / 20)) $((height * 3 / 10))
+    sleep 1.5
+    adb exec-out screencap -p >"$shots/$device-two-4.png"
+    same=$(differ two-3 two-4 "$middle_part")
+    check "T50 two fingers closed on pages that can be no smaller leave them as they were ($same pixels are other)" test "$same" -lt $((width * height / 500))
+    check "T50 the app is alive, and the book is open ($(top))" eval 'alive && test "$(top)" = "$app/.ReaderActivity"'
+    to_page 1
+else
+    echo "  --    T50 not tried: no two fingers can be put on this screen (it is turned, or the system has no uinput)"
+fi
 centre
 tap 'content-desc="Search"' 1
 adb shell input text "zzqx"
@@ -533,7 +644,7 @@ sleep 0.6
 adb exec-out screencap -p >"$shots/$device-progress.png"
 colours() { magick "$shots/$device-progress.png" -crop "${width}x1+0+$1" +repage -unique-colors -format '%w' info:; }
 on_line=$(colours $((height - 2)))
-above=$(colours $((height - 12)))
+above=$(colours $((height - 30)))
 check "T27 a line along the foot of the page: $on_line colours on it, $above above it" test "$on_line" -ge 3 -a "$above" -le 2
 centre
 before=$(label)
@@ -562,6 +673,44 @@ sleep 1.2
 centre
 tapped=$(label)
 check "T26 two taps at the side are two screens on ($thrown, then $tapped)" test "${tapped%% *}" -gt "${thrown%% *}"
+# The text has been moved as pictures of it. What the reader now changes of the look is shown
+# at once: the pictures are let go. (It once was painted and not shown, the strip never ending.)
+tap 'content-desc="Appearance"' 1
+above_sheet="${width}x$((height / 4))+0+$((height / 10))"
+adb exec-out screencap -p >"$shots/$device-scrolled-look-0.png"
+slide "Text size" 90
+adb exec-out screencap -p >"$shots/$device-scrolled-look-1.png"
+relaid=$(differ scrolled-look-0 scrolled-look-1 "$above_sheet")
+check "T49 text that was scrolled is shown in another size at once ($relaid pixels of the page are other)" test "$relaid" -gt $((width * height / 400))
+slide_to "Text size" 18 10 40 || true
+adb exec-out screencap -p >"$shots/$device-scrolled-look-2.png"
+again=$(differ scrolled-look-1 scrolled-look-2 "$above_sheet")
+check "T49 and in the size it had, when that is chosen again ($again pixels are other, text of $(step "Text size"))" test "$again" -gt $((width * height / 400))
+back
+centre
+# How fast a throw is, is the reader's to choose: slowly the text goes less far than fast.
+# (How far it went is where the strip stopped, which the log says, in rows.)
+stopped() { log | grep -o 'strip to [-0-9.]*' | tail -1 | awk '{ print int($3) }'; }
+thrown_at() {
+    local from
+    all_settings
+    take "Scrolling speed" "$1"
+    back
+    from=$(stopped)
+    adb shell input swipe $((width / 2)) $((height * 3 / 4)) $((width / 2)) $((height / 4)) 90
+    sleep 3
+    echo $(($(stopped) - from))
+}
+slowly=$(thrown_at Slow)
+centre
+fast=$(thrown_at Fast)
+centre
+check "T51 thrown, the text goes less far slowly than fast ($slowly rows, and $fast)" test "${slowly:-0}" -gt 0 -a "${fast:-0}" -gt $((${slowly:-0} * 3 / 2))
+all_settings
+take "Scrolling speed" Normal
+check "T51 the speed chosen stands in its row ($(chosen "Scrolling speed"))" test "$(chosen "Scrolling speed")" = Normal
+back
+centre
 check "T26 the app is alive" alive
 # Pages again, for what follows: at the page the reader scrolled to.
 all_settings
@@ -791,7 +940,7 @@ check "T48 Android's bar is seen only where the reader has it so ($android_bar; 
 check "T48 the page has the more room the less is kept at the top" \
     test "${the_page#* }" -lt "${android_bar#* }" -a "${own_line#* }" -le "${nothing#* }"
 adb exec-out screencap -p >"$shots/$device-top.png"
-top_is "Status bar" >/dev/null
+top_is "Time and page number" >/dev/null
 check "T48 the app is alive" alive
 adb shell cmd overlay disable --user 0 $hole >/dev/null 2>&1 || true
 sleep 2

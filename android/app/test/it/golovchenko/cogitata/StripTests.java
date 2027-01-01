@@ -99,6 +99,53 @@ final class StripTests {
             same(true, strip.settled());
             same("rest", strip.resting().picture);
         });
+        check("N9 D35 a strip that stops with all its pictures kept keeps the one of where it stopped (it once let it go, and never ended)", () -> {
+            // As on the phone: the pictures of this window and of the two after it are kept,
+            // all three wanted where they are, and the strip is stopped within the first.
+            Strip<String> strip = new Strip<>("p0", at(0));
+            strip.came("p1000", at(strip.wanted()), true);
+            strip.came("p2000", at(strip.wanted()), true);
+            strip.move(233);
+            same(233.0, strip.settle());
+            List<String> gone = strip.came("rest", at(233), true);
+            same(true, strip.settled());
+            same("rest", strip.resting().picture);
+            same(false, gone.contains("rest"));
+            // No more are kept for it than before.
+            same(true, strip.pieces().size() <= Strip.KEPT);
+        });
+        check("N9 D35 a picture that comes by itself where the strip stopped is the one awaited there (another look, say)", () -> {
+            Strip<String> strip = new Strip<>("p0", at(0));
+            strip.came("p1000", at(strip.wanted()), true);
+            strip.came("p2000", at(strip.wanted()), true);
+            strip.move(233);
+            strip.settle();
+            // The reader chose larger letters as the strip stopped: the page as it was comes,
+            // and then the page as it is now, unasked.
+            strip.came("rest", at(233), true);
+            List<String> gone = strip.came("relaid", at(233), false);
+            same(true, strip.settled());
+            same("relaid", strip.resting().picture);
+            same(true, gone.contains("rest"));
+        });
+        check("N9 D35 stopped again and again before the first picture came, the strip keeps what is in view", () -> {
+            Strip<String> strip = new Strip<>("p0", at(0));
+            strip.came("p1000", at(strip.wanted()), true);
+            strip.came("p2000", at(strip.wanted()), true);
+            for (double by : new double[] {100, 100, 200}) {
+                strip.move(by);
+                strip.settle();
+            }
+            // The pictures of the first two stops come: the view, at 400, still shows the
+            // windows it lies in, and the place it stopped at last is awaited.
+            strip.came("p100", at(100), true);
+            strip.came("p200", at(200), true);
+            same(false, strip.settled());
+            same(true, kept(strip).contains("p0 ") && kept(strip).contains("p1000"));
+            strip.came("rest", at(400), true);
+            same(true, strip.settled());
+            same("rest", strip.resting().picture);
+        });
         check("N9 D35 stopped while a picture is on its way: that one comes first, and is not taken for the end", () -> {
             Strip<String> strip = new Strip<>("p0", at(0));
             same(1000.0, strip.wanted());

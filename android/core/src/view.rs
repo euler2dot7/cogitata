@@ -24,6 +24,12 @@ const SPACINGS: [f32; choices::SPACINGS as usize] = [1.2, 1.3, 1.4, 1.5, 1.6, 1.
 /// steps of a slider, from next to none on a phone, where every pixel of
 /// width counts, to what a tablet has room for.
 const MARGINS: [f32; choices::MARGINS as usize] = [6.0, 10.0, 14.0, 19.0, 24.0, 30.0, 40.0, 52.0, 66.0, 82.0];
+/// The margins as they are at first: with these a column of text in a wide
+/// view is as wide as is comfortable to read ([`View::settings`]).
+const USUAL_MARGIN: usize = 4;
+/// The line of progress is half as thick again as in a window, and so are
+/// the cuts where chapters begin: it is looked at in the hand, at a glance.
+const PROGRESS_LINE: f32 = 1.5;
 /// However wide the reader has the margins, each takes no more of the
 /// width than this: on a narrow screen there are words between them still.
 const WIDEST_MARGIN: f32 = 0.2;
@@ -38,7 +44,7 @@ const BELOW_KEPT: f32 = 8.0;
 /// The least height of a screen on its side, in density-independent
 /// pixels, at which two pictures of pages are shown side by side: that
 /// of a tablet, not of a phone.
-const TWO_PAGES_FROM: f32 = 520.0;
+const TWO_PAGES_FROM: f32 = choices::WIDE_FROM as f32;
 /// The sizes of text that can be chosen, in density-independent pixels.
 pub const TEXT_SIZES: (f32, f32) = (choices::SMALLEST as f32, choices::LARGEST as f32);
 
@@ -142,9 +148,21 @@ impl View {
     pub fn settings(&self, fixed: bool) -> ViewSettings {
         let [left, top, right, bottom] = self.insets;
         let widest = self.width as f32 * WIDEST_MARGIN;
-        let side = if fixed { 0.0 } else { (MARGINS[self.margins] * self.density).min(widest) };
+        let margin = |step: usize| (MARGINS[step] * self.density).min(widest);
+        let side = if fixed { 0.0 } else { margin(self.margins) };
+        let font_px = self.text_size * self.density;
+        let usual = ViewSettings::default();
         ViewSettings {
-            font_px: self.text_size * self.density,
+            font_px,
+            // A column that is narrower than the view - one column on a tablet, or scrolled
+            // text there - is of a comfortable width with the margins as they are at first.
+            // Wider margins take from it and narrower ones give to it, as they do where the
+            // text fills the view: every step of the slider is seen.
+            max_line_em: if fixed {
+                usual.max_line_em
+            } else {
+                usual.max_line_em + 2.0 * (margin(USUAL_MARGIN) - side) / font_px
+            },
             line_height: SPACINGS[self.spacing],
             margin_x: side + left.max(right),
             margin_top: match (fixed, top > 0.0) {
@@ -155,7 +173,6 @@ impl View {
             margin_bottom: self.margin_bottom() + bottom,
             pages: self.pages(fixed),
             theme: self.theme(),
-            ..ViewSettings::default()
         }
     }
 
@@ -194,7 +211,7 @@ impl View {
     /// pixels, and how much of the view is above its foot: what the
     /// screen keeps at the bottom is below it.
     pub fn progress_line(&self) -> (f32, u32) {
-        (self.density, (self.height as f32 - self.insets[3]).max(1.0) as u32)
+        (self.density * PROGRESS_LINE, (self.height as f32 - self.insets[3]).max(1.0) as u32)
     }
 
     /// How the reader has pages that are pictures fitted.
@@ -233,6 +250,26 @@ mod tests {
             ([SPACINGS[2], SPACINGS[3], SPACINGS[4]], [MARGINS[2], MARGINS[4], MARGINS[6]]),
             ([1.4, 1.5, 1.6], [14.0, 24.0, 40.0])
         );
+        // Every step of the margins makes the text narrower, also where it is a column of
+        // comfortable width in a view that is wider: on a tablet, with one column or scrolled.
+        // (There the narrower steps once changed nothing.) With the margins as they are at
+        // first the column is as wide as it was.
+        for (width, height) in [(1200, 2000), (2000, 1200)] {
+            for size in [14.0f32, 18.0, 24.0, 30.0] {
+                let column = |margins: usize| {
+                    let line = format!("{width} {height} 1.75 0 {size} 3 {margins} 0 0 0 0 0 1 1 0 0 0 1 1");
+                    let settings = View::parse(&line).unwrap().settings(false);
+                    (width as f32 - 2.0 * settings.margin_x).min(settings.max_line_em * settings.font_px)
+                };
+                let columns: Vec<f32> = (0..MARGINS.len()).map(column).collect();
+                assert!(
+                    columns.windows(2).all(|two| two[1] < two[0]),
+                    "{width}x{height}, {size}: {columns:?}"
+                );
+                let usual = (width as f32 - 2.0 * 24.0 * 1.75).min(36.0 * size * 1.75);
+                assert_eq!(columns[USUAL_MARGIN], usual, "{width}x{height}, {size}");
+            }
+        }
         // The widest margins leave words between them on a narrow screen: a fifth of the width each.
         let narrow = View::parse("320 640 1 0 18 3 9 0 0 0 0 0 1 1 0 0 0 0 1").unwrap();
         assert_eq!(narrow.settings(false).margin_x, 64.0);
@@ -304,7 +341,7 @@ mod tests {
         assert!(
             !wide.scroll && View::parse("1080 2400 2.625 2 18 3 2 1 0 96 0 48 1 1 1 1 1 0 1").unwrap().scroll
         );
-        assert_eq!(wide.progress_line(), (2.625, 2400 - 48));
+        assert_eq!(wide.progress_line(), (2.625 * 1.5, 2400 - 48));
         assert_eq!(odd.insets, [0.0; 4]);
     }
 }

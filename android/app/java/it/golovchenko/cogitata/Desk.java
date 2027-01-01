@@ -183,7 +183,7 @@ final class Desk implements OpenBook, Portraits {
             width = w;
             height = h;
             Core.view(book, Core.bytes(view));
-            paint();
+            paint(RELAID, null);
         });
     }
 
@@ -212,7 +212,7 @@ final class Desk implements OpenBook, Portraits {
                 broke();
                 return;
             }
-            paint(true);
+            paint(OF_THE_STRIP, null);
         });
     }
 
@@ -230,15 +230,17 @@ final class Desk implements OpenBook, Portraits {
                 return;
             }
             int outcome = (int) (came & 0xFF);
+            Runnable told = then == null ? null : () -> then.of(outcome, came >> 8);
             // A new highlight comes back as a mark, and shows on the page.
+            boolean shown = false;
             if (outcome == Core.CHANGED || (outcome == Core.MARK && what == Core.HIGHLIGHT)) {
-                paint();
+                shown = paint(SHOWN, told);
             } else if (outcome == Core.MORE) {
                 // Something was asked for that is made in quiet moments.
                 quietly(4);
             }
-            if (then != null) {
-                screen.post(() -> then.of(outcome, came >> 8));
+            if (told != null && !shown) {
+                screen.post(told);
             }
         });
     }
@@ -447,14 +449,21 @@ final class Desk implements OpenBook, Portraits {
         });
     }
 
+    /** What a picture is given to the screen as: a page, one of the strip that was asked for, the page of another view. */
+    private static final int SHOWN = 0, OF_THE_STRIP = 1, RELAID = 2;
+
     private void paint() {
-        paint(false);
+        paint(SHOWN, null);
     }
 
-    /** `answer`: the picture was asked for as one of the strip, and is given as such. */
-    private void paint(boolean answer) {
+    /**
+     * `as`: what the picture is given as. `with`: what is told together with the picture,
+     * in the same turn of the screen's thread, so that nothing is drawn between the two.
+     * Returns whether it will be: if not - nothing was painted - it is the caller's to tell.
+     */
+    private boolean paint(int as, Runnable with) {
         if (book == 0 || width <= 0 || height <= 0) {
-            return;
+            return false;
         }
         Bitmap page = take(width, height);
         long began = System.nanoTime();
@@ -466,25 +475,31 @@ final class Desk implements OpenBook, Portraits {
         if (painted < 0) {
             give(page);
             broke();
-            return;
+            return false;
         }
         State state = new State(Core.text(Core.state(book)));
         if (painted == 0) {
             give(page);
-            return;
+            return false;
         }
         screen.post(() -> {
             if (watcher == null) {
                 give(page);
-            } else if (answer) {
+            } else if (as == OF_THE_STRIP) {
                 watcher.stripped(page, state);
+            } else if (as == RELAID) {
+                watcher.relaid(page, state);
             } else {
                 watcher.shown(page, state);
+            }
+            if (with != null) {
+                with.run();
             }
         });
         if (state.work) {
             quietly(60);
         }
+        return true;
     }
 
     /** Use the quiet moments from now on, the first after so many milliseconds; if they are not used already. */

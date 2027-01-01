@@ -9,12 +9,12 @@ final class LookTests {
 
     static void all() {
         check("R7 R25 R31 the look at first, on a tablet", () -> same(
-                "-1 18.0 3 4 0 0 true true false false false 0 0 false false 0 -1.0",
+                "-1 18.0 3 4 0 0 true true false true true 0 0 false true 1 -1.0 false false",
                 words(new Fakes.Room().shelf().look())));
-        check("R31 the look at first on a phone: smaller text, and fixed pages as wide as the screen on a strip", () -> {
+        check("R31 the look at first on a phone: smaller text, and fixed pages as wide as the screen", () -> {
             Fakes.Room room = new Fakes.Room();
             room.small = true;
-            same("-1 17.0 3 4 0 0 true true true false true 0 0 false false 0 -1.0", words(room.shelf().look()));
+            same("-1 17.0 3 4 0 0 true true true true true 0 0 false true 1 -1.0 false false", words(room.shelf().look()));
             same(words(room.shelf().look()), words(room.shelf().freshLook()));
             // What the reader has chosen is not made a phone's: only what was never chosen is.
             Shelf.Look chosen = room.shelf().look();
@@ -22,12 +22,12 @@ final class LookTests {
             chosen.fitWidth = false;
             chosen.scrollPages = false;
             room.shelf().keep(chosen);
-            same("-1 20.0 3 4 0 0 true true false false false 0 0 false false 0 -1.0", words(room.shelf().look()));
+            same("-1 20.0 3 4 0 0 true true false true false 0 0 false true 1 -1.0 false false", words(room.shelf().look()));
         });
         check("R7 R25 the look is there after the app is started again", () -> {
             Fakes.Room room = new Fakes.Room();
             room.shelf().keep(other());
-            same("3 21.5 7 1 2 2 false false true true true 2 2 true true 3 0.37", words(room.shelf().look()));
+            same("3 21.5 7 1 2 2 false false true false false 2 2 true false 3 0.37 true true", words(room.shelf().look()));
         });
         check("R31 the look can be put back to what it was at first", () -> {
             Fakes.Room room = new Fakes.Room();
@@ -50,14 +50,14 @@ final class LookTests {
                 room.kept.values.put((String) old[i], old[i + 1]);
             }
             // (That version knew nothing of scrolling, of columns, or of the keys of the volume:
-            // pages are turned, as it turned them, the text has as many columns as are
-            // comfortable, and the keys are the volume's until the reader says otherwise. Its three line spacings
+            // what is read is scrolled, as it is at first now, the text has as many columns as
+            // are comfortable, and the keys of the volume turn the pages, as they do at first now. Its three line spacings
             // and margins are the steps that are the same, and its uneven edge stays uneven.)
-            same("3 21.5 4 2 2 2 false false true false false 0 2 true false 0 0.37", words(room.shelf().look()));
+            same("3 21.5 4 2 2 2 false false true true true 0 2 true true 1 0.37 false false", words(room.shelf().look()));
             // Kept anew it is text, and says the same.
             room.shelf().keep(room.shelf().look());
             same("3", room.kept.values.get("theme"));
-            same("3 21.5 4 2 2 2 false false true false false 0 2 true false 0 0.37", words(room.shelf().look()));
+            same("3 21.5 4 2 2 2 false false true true true 0 2 true true 1 0.37 false false", words(room.shelf().look()));
         });
         check("R31 three line spacings and three margins of an earlier version are the same on the page", () -> {
             // The core has 1.4, 1.5, 1.6 as its steps 2, 3, 4 and 14, 24, 40 points as its steps 2, 4, 6.
@@ -96,7 +96,7 @@ final class LookTests {
             Fakes.Room room = new Fakes.Room();
             room.small = true;
             room.kept.values.put("scroll", "false");
-            // (On a phone fixed pages are scrolled at first: not for a reader who had them turned.)
+            // (What is read is scrolled at first: not for a reader who had it turned.)
             same("false false", room.shelf().look().scroll + " " + room.shelf().look().scrollPages);
             room.kept.values.put("scroll", "true");
             same("true true", room.shelf().look().scroll + " " + room.shelf().look().scrollPages);
@@ -111,7 +111,7 @@ final class LookTests {
             room.kept.values.put("hyphens", "perhaps");
             room.kept.values.put("align", "left");
             room.kept.values.put("volume", 1);
-            same("-1 18.0 7 1 2 0 true false true true true 2 2 true false 3 0.37", words(room.shelf().look()));
+            same("-1 18.0 7 1 2 0 true false true false false 2 2 true true 3 0.37 true true", words(room.shelf().look()));
         });
         check("R29 R23 a number of columns, or a side for taps, that there is not is the nearest that there is", () -> {
             Fakes.Room room = new Fakes.Room();
@@ -156,12 +156,70 @@ final class LookTests {
         });
         check("R26 R28 R31 D18 the core is told of scrolling by what the book is: text, or fixed pages", () -> {
             Shelf.Look look = new Shelf.Look();
-            same("0 0", scroll(look, false) + " " + scroll(look, true));
-            look.scroll = true;
-            same("1 0", scroll(look, false) + " " + scroll(look, true));
+            same("1 1", scroll(look, false) + " " + scroll(look, true));
             look.scroll = false;
-            look.scrollPages = true;
             same("0 1", scroll(look, false) + " " + scroll(look, true));
+            look.scroll = true;
+            look.scrollPages = false;
+            same("1 0", scroll(look, false) + " " + scroll(look, true));
+        });
+        check("R31 D53 what is thrown goes on as fast as the reader has it: at three quarters of the finger's speed at first", () -> {
+            Fakes.Room room = new Fakes.Room();
+            Shelf.Look look = room.shelf().look();
+            same("1 0.75", look.speed + " " + look.thrown());
+            look.speed = 0;
+            same(0.5f, look.thrown());
+            look.speed = 2;
+            same(1f, look.thrown());
+            room.shelf().keep(look);
+            same(2, room.shelf().look().speed);
+            // A speed that there is not is the nearest that there is; one that cannot be read, the one at first.
+            room.kept.values.put("speed", "9");
+            same(2, room.shelf().look().speed);
+            room.kept.values.put("speed", "-4");
+            same(0, room.shelf().look().speed);
+            room.kept.values.put("speed", "fast");
+            same(1, room.shelf().look().speed);
+            // Everything put back to what it was at first: the speed too.
+            look.set(room.shelf().freshLook());
+            same(1, look.speed);
+        });
+        check("R31 D52 at first what is read is scrolled, but on a tablet on its side: two pages lie there, and are turned", () -> {
+            Shelf.Look look = new Shelf.Look();
+            // A tablet upright and on its side (800 by 1280 points), a phone on its side (411 points high).
+            same("1 1", scrolled(look, 1600, 2560, 2f, false) + " " + scrolled(look, 1600, 2560, 2f, true));
+            same("0 0", scrolled(look, 2560, 1600, 2f, false) + " " + scrolled(look, 2560, 1600, 2f, true));
+            same("1 1", scrolled(look, 2400, 1080, 2.625f, false) + " " + scrolled(look, 2400, 1080, 2.625f, true));
+            // As high as the least that is wide as an open book, and a point less.
+            same("0 1", scrolled(look, 2000, Wire.Choices.WIDE_FROM, 1f, false) + " "
+                    + scrolled(look, 2000, Wire.Choices.WIDE_FROM - 1, 1f, false));
+        });
+        check("R31 D52 the choice of scrolling on a tablet on its side is one of its own, and is kept", () -> {
+            Fakes.Room room = new Fakes.Room();
+            Shelf.Look look = room.shelf().look();
+            // On its side the reader has the text scrolled: upright nothing is other.
+            look.held(2560, 1600, 2f);
+            same("false -1 false", look.scrolled(false) + " " + new Shelf.Look().columnsInForce() + " " + look.scrolled(true));
+            same(0, look.columnsInForce());
+            look.scroll(false, true);
+            same("true true false false", look.scroll + " " + look.scrollWide + " " + look.scrollPagesWide + " " + look.scrolled(true));
+            same(-1, look.columnsInForce());
+            // Upright they have the pages of a PDF turned: on its side nothing is other.
+            look.held(1600, 2560, 2f);
+            look.scroll(true, false);
+            same("true false true false", look.scroll + " " + look.scrollPages + " " + look.scrollWide + " " + look.scrollPagesWide);
+            room.shelf().keep(look);
+            Shelf.Look again = room.shelf().look();
+            same("true false true false", again.scroll + " " + again.scrollPages + " " + again.scrollWide + " " + again.scrollPagesWide);
+            // How the device is held is no choice: it is not kept, and not taken from another look.
+            same(false, again.wide);
+            look.held(2560, 1600, 2f);
+            look.set(room.shelf().freshLook());
+            same("true false", look.wide + " " + look.scrolled(false));
+            // Columns chosen there end the scrolling there, and not upright.
+            look.scroll(false, true);
+            look.choose(2);
+            same("false true", look.scrollWide + " " + look.scroll);
         });
         check("R29 text is set in as many columns as are comfortable at first; the reader's choice is told", () -> {
             same("0", new Shelf.Look().line(1, 1, 1f, 1f, false, false, new int[4], true).split(" ")[Wire.Line.COLUMNS]);
@@ -194,12 +252,17 @@ final class LookTests {
             same("false 0", look.take(0, true) + " " + look.typeface);
             same("false 2", look.take(9, true) + " " + look.typeface);
         });
-        check("R32 the keys of the volume turn the pages only if the reader has it so, and nothing sounds", () -> {
+        check("R32 the keys of the volume turn the pages unless the reader has them left alone, and while nothing sounds", () -> {
             Shelf.Look look = new Shelf.Look();
-            same("false false", look.keysTurn(false) + " " + look.keysTurn(true));
-            look.volume = true;
             same("true false", look.keysTurn(false) + " " + look.keysTurn(true));
+            look.volume = false;
+            same("false false", look.keysTurn(false) + " " + look.keysTurn(true));
         });
+    }
+
+    /** What the core is told of scrolling for a view of a size. */
+    private static String scrolled(Shelf.Look look, int width, int height, float density, boolean pictures) {
+        return look.line(width, height, density, 1f, false, pictures, new int[4], true).split(" ")[Wire.Line.SCROLL];
     }
 
     private static String scroll(Shelf.Look look, boolean pictures) {
@@ -218,12 +281,14 @@ final class LookTests {
         look.hyphens = false;
         look.trim = false;
         look.fitWidth = true;
-        look.scroll = true;
-        look.scrollPages = true;
+        look.scroll = false;
+        look.scrollPages = false;
+        look.scrollWide = true;
+        look.scrollPagesWide = true;
         look.columns = 2;
         look.taps = 2;
         look.locked = true;
-        look.volume = true;
+        look.volume = false;
         look.top = Top.WHOLE;
         look.brightness = 0.37f;
         return look;
@@ -233,6 +298,6 @@ final class LookTests {
         return look.theme + " " + look.size + " " + look.spacing + " " + look.margins + " " + look.typeface + " "
                 + look.align + " " + look.hyphens + " " + look.trim + " " + look.fitWidth + " " + look.scroll + " "
                 + look.scrollPages + " " + look.columns + " " + look.taps + " " + look.locked + " " + look.volume + " "
-                + look.top + " " + look.brightness;
+                + look.top + " " + look.brightness + " " + look.scrollWide + " " + look.scrollPagesWide;
     }
 }

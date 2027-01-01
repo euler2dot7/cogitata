@@ -134,6 +134,21 @@ final class Strip<P> {
     }
 
     /**
+     * The places a picture is kept for. A strip that has stopped wants the picture of where
+     * it stopped before any other: that one ends the moving, so it is not let go for the
+     * ones a window apart, though all of those may be kept. (It once was, and the strip
+     * never ended: whatever the reader then changed of the look was painted and not shown.)
+     * With it the two the view shows parts of until it comes; the one ahead is not gone to.
+     */
+    private double[] needs() {
+        if (!settling) {
+            return places();
+        }
+        double first = base + Math.floor((place - base) / rows) * rows;
+        return new double[] {place, Math.max(least, Math.min(most, first)), Math.max(least, Math.min(most, first + rows))};
+    }
+
+    /**
      * A picture came. Returns the pictures that are no longer kept. `answer`: it is the one
      * that was asked for longest ago; one asked for elsewhere than it came from says where
      * the strip ends: the book goes no further. A picture that comes by itself is kept where
@@ -160,7 +175,7 @@ final class Strip<P> {
         // Of those that are not wanted where they are, the furthest are let go. One that is
         // wanted is never let go for one that is not, or it would be asked for again at once,
         // and so on for ever: there are no more wanted places than pictures kept.
-        double[] needs = places();
+        double[] needs = needs();
         while (pieces.size() > KEPT) {
             Piece<P> furthest = null;
             for (Piece<P> piece : pieces) {

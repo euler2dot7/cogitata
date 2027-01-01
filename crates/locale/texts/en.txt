@@ -370,6 +370,12 @@ taps_both <=48 = Both sides forward
 taps_swapped <=48 = Left side forward, right side back
 # A switch: the phone's volume keys turn the pages.
 volume_keys <=44 = Volume keys turn pages
+# A row with three choices: how fast what is read goes on after a finger has thrown it
+# (a quick stroke up or down the page, after which the text or the pages move by themselves).
+scroll_speed <=28 = Scrolling speed
+speed_slow <=16 = Slow
+speed_normal <=16 = Normal
+speed_fast <=16 = Fast
 # A switch: the picture stays as it is when the phone is turned.
 lock_rotation <=28 = Lock rotation
 # A switch: pages of a PDF or a scan are shown without their empty margins.

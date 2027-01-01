@@ -90,7 +90,7 @@ final class Ambient {
         Intent battery = c.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         int level = battery == null ? -1 : battery.getIntExtra("level", -1);
         int scale = battery == null ? 0 : battery.getIntExtra("scale", 0);
-        stage.page().setClock(StatusLine.of(time, level, scale));
+        stage.page().setClock(time, StatusLine.charge(level, scale));
     }
 
     private final BroadcastReceiver minute = new BroadcastReceiver() {

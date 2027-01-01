@@ -18,6 +18,11 @@ const RAISED: f32 = 12.0;
 const REACH: f32 = 16.0;
 /// Chapter marks nearer to each other than this are drawn as one.
 const MARK_SPACING: f32 = 4.0;
+/// How much of the ink is in the part of the line that is still to read,
+/// of 255: a hint of it in a window; more where the line is to be seen
+/// from further away ([`ProgressLine::clearer`]).
+const TRACK: u8 = 34;
+const CLEARER_TRACK: u8 = 72;
 
 /// Where a chapter or part begins.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,6 +78,8 @@ pub struct ProgressLine {
     /// The view's size and scale at the last draw, for the pointer.
     view: (f32, f32),
     scale: f32,
+    /// How much of the ink is in the part still to read.
+    track: u8,
 }
 
 impl ProgressLine {
@@ -81,7 +88,15 @@ impl ProgressLine {
     pub fn new(mut marks: Vec<Mark>) -> Self {
         marks.retain(|mark| mark.depth <= 1 && (0.0..=1.0).contains(&mark.at));
         marks.sort_by(|a, b| a.at.total_cmp(&b.at));
-        Self { marks, pointed: None, view: (0.0, 0.0), scale: 1.0 }
+        Self { marks, pointed: None, view: (0.0, 0.0), scale: 1.0, track: TRACK }
+    }
+
+    /// A line for a screen that is read in the hand, in daylight: the part
+    /// still to read is darker, so that the cuts between chapters show on
+    /// it as they do on the part that is read.
+    pub fn clearer(mut self) -> Self {
+        self.track = CLEARER_TRACK;
+        self
     }
 
     /// The pointer moved; `true` if the line looks different now.
@@ -111,7 +126,7 @@ impl ProgressLine {
         (self.view, self.scale) = ((width, height), scale);
         let thick = ((if self.pointed.is_some() { RAISED } else { RESTING }) * scale).round().max(2.0);
         let top = (height - thick) as i32;
-        let track = theme.background.mix(theme.text, 34);
+        let track = theme.background.mix(theme.text, self.track);
         let done = theme.background.mix(theme.link, 190);
         let reached = (width * progress.clamp(0.0, 1.0)).round();
         canvas.fill_rect(0, top, width as u32, thick as u32, track);

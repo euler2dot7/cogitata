@@ -169,6 +169,7 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
 
     private void kept(boolean other) {
         page.setKept(space.cut[0], space.cut[2], space.cut[3]);
+        page.setStrokes(space.strokesTop, space.strokesBottom);
         bars.spaced();
         search.spaced();
         if (other && opened) {
@@ -252,12 +253,18 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
 
     private void open(String password) {
         opening = true;
-        desk.open(book, shelf.notes(book), lent, line(), page.getWidth(), page.getHeight(), password,
+        String view = line();
+        desk.open(book, shelf.notes(book), lent, view, page.getWidth(), page.getHeight(), password,
                 new OpenBook.Opened() {
                     @Override
                     public void opened(String uri) {
                         opened = true;
                         opening = false;
+                        // The view got another size, or the screen keeps another part of it,
+                        // while the book was opened: nobody was there to be told. It is now.
+                        if (!line().equals(view)) {
+                            relay();
+                        }
                         lent = false;
                         book.uri = uri;
                         book.opened = System.currentTimeMillis();
@@ -308,6 +315,12 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
 
     @Override
     public void shown(Bitmap next, State now) {
+        shown(next, now, false);
+    }
+
+    @Override
+    public void relaid(Bitmap next, State now) {
+        page.relaid();
         shown(next, now, false);
     }
 
@@ -610,8 +623,13 @@ public final class ReaderActivity extends Activity implements OpenBook.Watcher, 
     }
 
     @Override
-    public void larger(float factor, float x, float y) {
-        desk.act(Core.LARGER, x, y, Math.round(factor * 1000f), null);
+    public void larger(float factor, float x, float y, Runnable then) {
+        desk.act(Core.LARGER, x, y, Math.round(factor * 1000f), then == null ? null : (outcome, mark) -> then.run());
+    }
+
+    @Override
+    public float thrown() {
+        return look.thrown();
     }
 
     @Override

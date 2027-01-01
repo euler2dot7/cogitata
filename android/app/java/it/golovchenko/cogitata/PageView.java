@@ -58,14 +58,21 @@ final class PageView extends View {
         /** A picture of the strip of scrolled text is wanted, taken at a place on it. */
         void strip(double to);
 
-        /** Fixed pages are wanted larger (or smaller) by a factor, around a point. */
-        void larger(float factor, float x, float y);
+        /**
+         * Fixed pages are wanted larger (or smaller) by a factor, around a point. `then`, if
+         * there is one, is told when the core has answered: the pages are shown at that
+         * size by then, or are as they were.
+         */
+        void larger(float factor, float x, float y, Runnable then);
 
         /** Fixed pages are wanted as the reader has them fitted. */
         void fit();
 
         /** A finger moved along the left edge: so much brighter (a share of the height; less than 0 is darker). */
         void brighter(float by);
+
+        /** The share of the finger's speed at which what it has thrown goes on. */
+        float thrown();
     }
 
     /** Takes pictures that are no longer shown. */
@@ -109,17 +116,23 @@ final class PageView extends View {
     private final Rect from = new Rect(), to = new Rect();
     /** What the screen keeps for itself below the page, and at its sides. */
     private int below, atLeft, atRight;
-    /** What stands beside the page number: the time, and how full the battery is. */
+    /** What stands beside the page number: the time, and how full the battery is, in hundredths (less than 0: not known). */
     private String clock = "";
+    private int charge = -1;
+    private final RectF cell = new RectF();
 
-    // Two fingers on fixed pages: how much they stretched the picture in
-    // hand, and around which point. It is shown so until the core has
-    // painted the pages at that size.
-    private float stretch = 1f, stretchX, stretchY;
+    /**
+     * Two fingers on fixed pages: how much they stretched the picture in hand, and around
+     * which point. It is shown so until the core has painted the pages at that size.
+     */
+    private final Stretch stretch = new Stretch();
 
     // The touch going on.
     private float downX, downY, pinch = 1f;
     private boolean holding, pinching, dimming;
+    /** The stroke going on began where strokes are the system's: it moves nothing here. */
+    private boolean systems;
+    private int strokesTop, strokesBottom;
     /**
      * A handle hangs under its line and beside its letter: the finger on it is so much below
      * the text it means, and so much to its side.
@@ -162,7 +175,7 @@ final class PageView extends View {
                     if (state.enlarged) {
                         hand.fit();
                     } else {
-                        hand.larger(DOUBLE_TAP, e.getX(), e.getY());
+                        hand.larger(DOUBLE_TAP, e.getX(), e.getY(), null);
                     }
                 }
                 return true;
@@ -178,7 +191,7 @@ final class PageView extends View {
 
             @Override
             public boolean onScroll(MotionEvent first, MotionEvent now, float dx, float dy) {
-                if (pinching || holding) {
+                if (pinching || holding || systems) {
                     return true;
                 }
                 if (dimming) {
@@ -194,10 +207,12 @@ final class PageView extends View {
 
             @Override
             public boolean onFling(MotionEvent first, MotionEvent last, float vx, float vy) {
-                if (moves() && !pinching && !holding && !dimming) {
+                if (moves() && !pinching && !holding && !dimming && !systems) {
                     thrownX = thrownY = 0;
-                    thrown.fling(0, 0, Math.round(vx), Math.round(vy), Integer.MIN_VALUE, Integer.MAX_VALUE,
-                            Integer.MIN_VALUE, Integer.MAX_VALUE);
+                    // (As fast as the reader has it: a share of the speed the finger had.)
+                    float share = hand == null ? 1f : hand.thrown();
+                    thrown.fling(0, 0, Math.round(vx * share), Math.round(vy * share), Integer.MIN_VALUE,
+                            Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MAX_VALUE);
                     gliding = true;
                     postInvalidateOnAnimation();
                 }
@@ -210,6 +225,9 @@ final class PageView extends View {
                 pinching = true;
                 dimming = false;
                 pinch = 1f;
+                if (fixed()) {
+                    stretch.hold();
+                }
                 return true;
             }
 
@@ -218,9 +236,7 @@ final class PageView extends View {
                 pinch *= detector.getScaleFactor();
                 if (fixed()) {
                     // The picture in hand, stretched: the pages follow the fingers at once.
-                    stretch = Math.max(0.3f, Math.min(8f, pinch));
-                    stretchX = detector.getFocusX();
-                    stretchY = detector.getFocusY();
+                    stretch.to(pinch, detector.getFocusX(), detector.getFocusY());
                     invalidate();
                 }
                 return true;
@@ -228,16 +244,24 @@ final class PageView extends View {
 
             @Override
             public void onScaleEnd(ScaleGestureDetector detector) {
-                if (hand == null || Math.abs(pinch - 1f) <= 0.05f) {
-                    stretch = 1f;
-                    invalidate();
-                } else if (fixed()) {
-                    hand.larger(pinch, stretchX, stretchY);
+                // The picture stays stretched until the core has painted the pages at the size
+                // the fingers left, or has left them as they were: not until the next touch.
+                if (stretch.let() && hand != null) {
+                    hand.larger(stretch.by(), stretch.x(), stretch.y(), PageView.this::answered);
                 } else {
-                    hand.pinched(pinch);
+                    answered();
+                    if (hand != null && !fixed() && Math.abs(pinch - 1f) > Stretch.SLIGHT) {
+                        hand.pinched(pinch);
+                    }
                 }
             }
         });
+    }
+
+    /** The core has answered two fingers: what it painted is shown as it is. */
+    private void answered() {
+        stretch.answered();
+        invalidate();
     }
 
     void setHand(Hand hand) {
@@ -265,13 +289,13 @@ final class PageView extends View {
 
     /** Whether that line has room at the top beside the camera: a page number of four digits, and the rest. */
     boolean lineFits(int width, int left, int right, int cameraLeft, int cameraRight) {
-        return place("00:00 AM   100%", "8888 / 8888", width, left, right, cameraLeft, cameraRight) != null;
+        return place(statusWidth("00:00 AM", "100%"), "8888 / 8888", width, left, right, cameraLeft, cameraRight) != null;
     }
 
-    private float[] place(String first, String second, int width, int left, int right, int cameraLeft,
+    private float[] place(float first, String second, int width, int left, int right, int cameraLeft,
             int cameraRight) {
         float side = 18f * density;
-        return Top.place(words.measureText(first), words.measureText(second), left + side, width - right - side,
+        return Top.place(first, words.measureText(second), left + side, width - right - side,
                 cameraLeft, cameraRight, 10f * density);
     }
 
@@ -295,11 +319,51 @@ final class PageView extends View {
         invalidate();
     }
 
-    void setClock(String clock) {
-        if (!clock.equals(this.clock)) {
+    /** How far from the top and the bottom of the screen a stroke that begins there is the system's. */
+    void setStrokes(int top, int bottom) {
+        strokesTop = top;
+        strokesBottom = bottom;
+    }
+
+    void setClock(String clock, int charge) {
+        if (!clock.equals(this.clock) || charge != this.charge) {
             this.clock = clock;
+            this.charge = charge;
             invalidate();
         }
+    }
+
+    /** How wide the time is, with the battery beside it if the device says how full that is. */
+    private float statusWidth(String time, String full) {
+        float width = words.measureText(time);
+        return full == null ? width : width + (10f + 16.5f + 4f) * density + words.measureText(full);
+    }
+
+    /**
+     * Draw the time from a point on, and after it a small battery, filled as far as it is
+     * charged, with the number: the picture says what the number is of.
+     */
+    private void status(Canvas canvas, float x, float line) {
+        words.setColor(state.muted);
+        words.setTextAlign(Paint.Align.LEFT);
+        canvas.drawText(clock, x, line, words);
+        if (charge < 0) {
+            return;
+        }
+        float left = x + words.measureText(clock) + 10f * density, high = 8f * density, wide = 15f * density;
+        float top = line - high - 0.5f * density, edge = density;
+        fill.setColor(state.muted);
+        fill.setStyle(Paint.Style.STROKE);
+        fill.setStrokeWidth(edge);
+        cell.set(left + edge / 2f, top + edge / 2f, left + wide - edge / 2f, top + high - edge / 2f);
+        canvas.drawRoundRect(cell, 1.5f * density, 1.5f * density, fill);
+        fill.setStyle(Paint.Style.FILL);
+        // Its pole, and what is in it.
+        canvas.drawRect(left + wide, top + high / 4f, left + wide + 1.5f * density, top + high * 3f / 4f, fill);
+        float room = wide - 4f * edge;
+        canvas.drawRect(left + 2f * edge, top + 2f * edge, left + 2f * edge + room * charge / 100f, top + high - 2f * edge,
+                fill);
+        canvas.drawText(charge + "%", left + 16.5f * density + 4f * density, line, words);
     }
 
     /**
@@ -336,10 +400,9 @@ final class PageView extends View {
         Bitmap before = page;
         page = next;
         state = now;
-        if (!pinching) {
-            // What the fingers asked for is painted now: no more stretching.
-            stretch = 1f;
-        }
+        // (A picture that comes while two fingers hold the pages, or before the core has
+        // answered them, is shown stretched as the one before it.)
+        stretch.shown();
         invalidate();
         if (before != next) {
             give(before);
@@ -423,8 +486,23 @@ final class PageView extends View {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
+        // Pictures of another size are no strip: the one in view stays until the new page comes.
+        endStrip();
+    }
+
+    /**
+     * The text was laid out anew - for another look, say: the pictures of the strip show it
+     * as it was, and are let go. (Kept, they stayed in view beside the new ones for as long
+     * as the reader went on moving the text.) The next page that comes is the page.
+     */
+    void relaid() {
+        thrown.forceFinished(true);
+        endStrip();
+    }
+
+    /** Let go of the strip, if there is one: the picture at the top of the view is the page until another comes. */
+    private void endStrip() {
         if (strip != null) {
-            // Pictures of another size are no strip: the one in view stays until the new page comes.
             Strip.Piece<Bitmap> top = strip.top();
             dropStrip(top.picture);
             page = top.picture;
@@ -508,7 +586,9 @@ final class PageView extends View {
             // (Text that is scrolled is moved by the same stroke up and down: the edge that
             // is for the brightness is half as wide there, and the rest is for the text.)
             float edge = moves() && !fixed() ? EDGE / 2f : EDGE;
-            dimming = !large && downX < getWidth() * edge && handleAt(downX, downY) == 0;
+            // (Counted on the whole screen, which the page may not fill.)
+            systems = Zones.systems(event.getRawY(), getRootView().getHeight(), strokesTop, strokesBottom);
+            dimming = !systems && !large && downX < getWidth() * edge && handleAt(downX, downY) == 0;
             // A handle of the selection taken hold of: the selection is
             // drawn out anew from its other end.
             int handle = handleAt(downX, downY);
@@ -564,7 +644,7 @@ final class PageView extends View {
                 dimming = false;
             }
         }
-        if (event.getActionMasked() == MotionEvent.ACTION_UP && !pinching && hand != null) {
+        if (event.getActionMasked() == MotionEvent.ACTION_UP && !pinching && !systems && hand != null) {
             // A stroke to the side turns the page, as paper is turned.
             float dx = event.getX() - downX, dy = event.getY() - downY;
             boolean across = Math.abs(dx) > 40f * density && Math.abs(dx) > 1.5f * Math.abs(dy);
@@ -591,9 +671,9 @@ final class PageView extends View {
         }
         canvas.drawColor(state.paper);
         boolean whole = page.getWidth() == getWidth() && page.getHeight() == getHeight();
-        if (stretch != 1f && whole) {
+        if (stretch.on() && whole) {
             canvas.save();
-            canvas.scale(stretch, stretch, stretchX, stretchY);
+            canvas.scale(stretch.by(), stretch.by(), stretch.x(), stretch.y());
             canvas.drawBitmap(page, 0f, 0f, smooth);
             canvas.restore();
             // The line of the page number stays where it is, on paper of its own.
@@ -666,9 +746,8 @@ final class PageView extends View {
         words.setColor(state.muted);
         words.setTextAlign(Paint.Align.CENTER);
         canvas.drawText(state.label, getWidth() / 2f, line, words);
-        words.setTextAlign(Paint.Align.LEFT);
         if (top.clock) {
-            canvas.drawText(clock, atLeft + side, line, words);
+            status(canvas, atLeft + side, line);
         }
         if (state.left > 0) {
             words.setTextAlign(Paint.Align.RIGHT);
@@ -681,12 +760,14 @@ final class PageView extends View {
         float line = top.kept / 2f - (words.ascent() + words.descent()) / 2f;
         String[] ends = {state.label + (state.left > 0 ? "   \u2192 " + state.left : ""), state.label};
         for (String end : ends) {
-            for (String begin : new String[] {clock, ""}) {
+            for (boolean time : new boolean[] {true, false}) {
+                float begin = time ? statusWidth(clock, charge < 0 ? null : charge + "%") : 0f;
                 float[] at = place(begin, end, getWidth(), atLeft, atRight, cameraLeft, cameraRight);
                 if (at != null) {
+                    if (time) {
+                        status(canvas, at[0], line);
+                    }
                     words.setColor(state.muted);
-                    words.setTextAlign(Paint.Align.LEFT);
-                    canvas.drawText(begin, at[0], line, words);
                     words.setTextAlign(Paint.Align.RIGHT);
                     canvas.drawText(end, at[1], line, words);
                     return;

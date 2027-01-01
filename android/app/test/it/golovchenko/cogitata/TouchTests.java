@@ -13,19 +13,24 @@ final class TouchTests {
         zones();
         tools();
         look();
-        check("R19 the time and the battery stand beside the page number", () -> {
-            same("12:34   57%", StatusLine.of("12:34", 57, 100));
-            same("9:05 PM   0%", StatusLine.of("9:05 PM", 0, 100));
-            same("12:34   100%", StatusLine.of("12:34", 100, 100));
-        });
-        check("R19 the battery is in hundredths, whatever it is counted in", () -> {
-            same("12:34   50%", StatusLine.of("12:34", 128, 255));
-            same("12:34   33%", StatusLine.of("12:34", 1, 3));
+        stretch();
+        check("R19 how full the battery is stands beside the time, in hundredths, whatever it is counted in", () -> {
+            same("57 0 100", StatusLine.charge(57, 100) + " " + StatusLine.charge(0, 100) + " " + StatusLine.charge(100, 100));
+            same("50 33", StatusLine.charge(128, 255) + " " + StatusLine.charge(1, 3));
+            // (Never more than full, whatever a device says.)
+            same(100, StatusLine.charge(300, 200));
         });
         check("R19 a device that does not say how full its battery is shows the time alone", () -> {
-            same("12:34", StatusLine.of("12:34", -1, 100));
-            same("12:34", StatusLine.of("12:34", 57, 0));
-            same("12:34", StatusLine.of("12:34", 57, -1));
+            same("-1 -1 -1", StatusLine.charge(-1, 100) + " " + StatusLine.charge(57, 0) + " " + StatusLine.charge(57, -1));
+        });
+        check("R2 D54 a stroke that begins in the system's strip at the top or the bottom of the screen is the system's", () -> {
+            // A screen 2400 high; the bar is called down from the first 90 rows, the app left from the last 60.
+            same("true true false", Zones.systems(0f, 2400, 90, 60) + " " + Zones.systems(89f, 2400, 90, 60) + " "
+                    + Zones.systems(90f, 2400, 90, 60));
+            same("false true true", Zones.systems(2339f, 2400, 90, 60) + " " + Zones.systems(2340f, 2400, 90, 60) + " "
+                    + Zones.systems(2399f, 2400, 90, 60));
+            // A system that keeps no strip has none.
+            same("false false", Zones.systems(0f, 2400, 0, 0) + " " + Zones.systems(2399f, 2400, 0, 0));
         });
         check("R6 the slider leads from the first page to the last", () -> {
             State state = pages(340);
@@ -154,5 +159,77 @@ final class TouchTests {
 
     private static State pages(int count) {
         return new State(StateTests.record("1", 0, "").replace("340", Integer.toString(count)));
+    }
+
+    /** Two fingers on fixed pages: how long the picture in hand is shown stretched. */
+    private static void stretch() {
+        check("R10 two fingers stretch the picture in hand, and it stays so until the core has painted the pages", () -> {
+            Stretch stretch = new Stretch();
+            same(false, stretch.on());
+            stretch.hold();
+            stretch.to(1.5f, 300f, 700f);
+            same("1.5 300.0 700.0", stretch.by() + " " + stretch.x() + " " + stretch.y());
+            // A picture that comes while the fingers are down (a page drawn beside the
+            // reading) is shown stretched like the one before it.
+            stretch.shown();
+            same(true, stretch.on());
+            same(true, stretch.let());
+            // So is one that comes before the core has answered.
+            stretch.shown();
+            same(1.5f, stretch.by());
+        });
+        check("R10 the pages the core painted at the new size are not stretched again (they once were, until the next touch)", () -> {
+            Stretch stretch = new Stretch();
+            stretch.hold();
+            stretch.to(1.5f, 300f, 700f);
+            stretch.let();
+            // The answer: the picture of the larger pages, and the word that it is that.
+            stretch.shown();
+            stretch.answered();
+            same(false, stretch.on());
+            same(1f, stretch.by());
+        });
+        check("R10 pages that can be no smaller are shown as they were once the core has said so (they once stayed small until they were moved)", () -> {
+            Stretch stretch = new Stretch();
+            stretch.hold();
+            stretch.to(0.6f, 300f, 700f);
+            same(true, stretch.let());
+            // No picture comes: nothing changed. The answer alone ends it.
+            stretch.answered();
+            same(false, stretch.on());
+        });
+        check("R10 two fingers that hardly moved ask for nothing, and the picture is as it was", () -> {
+            Stretch stretch = new Stretch();
+            stretch.hold();
+            stretch.to(1.03f, 10f, 10f);
+            same(false, stretch.let());
+            same(false, stretch.on());
+        });
+        check("R10 the picture is stretched within bounds, and by fingers only", () -> {
+            Stretch stretch = new Stretch();
+            // (Nothing is held: a factor from elsewhere stretches nothing.)
+            stretch.to(2f, 0f, 0f);
+            same(false, stretch.on());
+            stretch.hold();
+            stretch.to(100f, 0f, 0f);
+            same(Stretch.MOST, stretch.by());
+            stretch.to(0.01f, 0f, 0f);
+            same(Stretch.LEAST, stretch.by());
+            stretch.to(Float.NaN, 0f, 0f);
+            same(Stretch.LEAST, stretch.by());
+        });
+        check("R10 fingers put down again before the core has answered keep the picture stretched when it does", () -> {
+            Stretch stretch = new Stretch();
+            stretch.hold();
+            stretch.to(1.5f, 0f, 0f);
+            stretch.let();
+            stretch.hold();
+            stretch.to(1.2f, 0f, 0f);
+            stretch.answered();
+            same(1.2f, stretch.by());
+            same(true, stretch.let());
+            stretch.answered();
+            same(false, stretch.on());
+        });
     }
 }

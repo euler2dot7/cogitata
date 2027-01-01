@@ -219,7 +219,7 @@ impl Reading {
         // Text is scrolled if the reader wants it so; pages that are pictures move in their own way.
         session.set_scrolling(view.scroll && !fixed);
         Self {
-            progress: ProgressLine::new(progress_marks(&session)),
+            progress: ProgressLine::new(progress_marks(&session)).clearer(),
             fixed: Pages::of(&session, &view),
             sought: None,
             places: None,
@@ -289,7 +289,7 @@ impl Reading {
             // The book hands its chapters out set the other way from now
             // on: the one in view is read again, at the same place.
             self.ragged.set(ragged);
-            self.session.restore(self.session.locator());
+            self.session.read_again();
         }
         match &mut self.fixed {
             Some(pages) => pages.set_view(&self.session, &view),

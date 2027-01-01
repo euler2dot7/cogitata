@@ -106,13 +106,13 @@ final class LookSheet extends ScrollView {
                     post(() -> chosen.look(Chosen.OWN_FONT));
                 }
             });
-            toggle(T.SCROLLING, look.scroll, on -> look.scroll = on);
+            toggle(T.SCROLLING, look.scrolled(false), on -> look.scroll(false, on));
         } else {
             choice(T.FIT, new int[] {T.FIT_PAGE, T.FIT_WIDTH}, look.fitWidth ? 1 : 0, which -> {
                 look.fitWidth = which == 1;
                 chosen.look(Chosen.FIT);
             });
-            toggle(T.SCROLLING, look.scrollPages, on -> look.scrollPages = on);
+            toggle(T.SCROLLING, look.scrolled(true), on -> look.scroll(true, on));
         }
         further();
     }

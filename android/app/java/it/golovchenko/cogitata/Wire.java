@@ -198,7 +198,11 @@ final class Wire {
         static final int TOP_INFO = 86;
         static final int TOP_EMPTY = 87;
         static final int TOP_WHOLE = 88;
-        static final int COUNT = 89;
+        static final int SCROLL_SPEED = 89;
+        static final int SPEED_SLOW = 90;
+        static final int SPEED_NORMAL = 91;
+        static final int SPEED_FAST = 92;
+        static final int COUNT = 93;
     }
 
     static final class Field {
@@ -308,6 +312,8 @@ final class Wire {
         /** How many line spacings there are, and how many margins: each a step, from 0. */
         static final int SPACINGS = 9;
         static final int MARGINS = 10;
+        /** The least height of a screen on its side, in density-independent pixels, at which it is wide as an open book is - a tablet's, not a phone's: two pictures of pages are shown side by side there, and the reader's choice of scrolling is one of its own. */
+        static final int WIDE_FROM = 520;
     }
 
     /** The formats of books: what each is called, and which endings of a file's name say it. */

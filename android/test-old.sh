@@ -151,7 +151,8 @@ tap 'Theme: Sepia' 1.5 || true
 tap 'All settings' 1.5 || true
 check "T38 the screen of all settings is shown" on_screen 'Volume keys turn pages'
 shot settings
-tap 'Scrolling' 1.5 || true
+# (What is read is scrolled at first: the row is there, and is left as it is.)
+check "T38 the settings have the row of scrolling" on_screen 'Scrolling'
 adb shell input keyevent 4
 sleep 1
 paper=$(adb shell screencap -p /sdcard/shot.png >/dev/null; adb pull /sdcard/shot.png "$shots/old-sepia.png" >/dev/null 2>&1; magick "$shots/old-sepia.png" -format '%[hex:p{20,200}]' info:)

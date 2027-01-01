@@ -69,7 +69,7 @@ final class Settings extends LinearLayout {
             choice(T.FIT, new int[] {T.FIT_PAGE, T.FIT_WIDTH}, look.fitWidth ? 1 : 0, LookSheet.Chosen.FIT, false,
                     which -> look.fitWidth = which == 1);
             toggle(T.CROP_MARGINS, look.trim, LookSheet.Chosen.PAGE, on -> look.trim = on);
-            toggle(T.SCROLLING, look.scrollPages, LookSheet.Chosen.PAGE, on -> look.scrollPages = on);
+            toggle(T.SCROLLING, look.scrolled(true), LookSheet.Chosen.PAGE, on -> look.scroll(true, on));
         } else {
             heading(T.TEXT);
             // (The typeface that is in force can be taken again: that is how other files of the
@@ -85,8 +85,8 @@ final class Settings extends LinearLayout {
             // pages turned again: or the reader would choose two and see one.
             Switch[] scrolling = new Switch[1];
             Choice[] columns = new Choice[1];
-            scrolling[0] = toggle(T.SCROLLING, look.scroll, LookSheet.Chosen.PAGE, on -> {
-                look.scroll = on;
+            scrolling[0] = toggle(T.SCROLLING, look.scrolled(false), LookSheet.Chosen.PAGE, on -> {
+                look.scroll(false, on);
                 columns[0].show(look.columnsInForce());
             });
             columns[0] = choice(T.COLUMNS, new int[] {T.AUTO, T.ONE_COLUMN, T.TWO_COLUMNS}, look.columnsInForce(),
@@ -105,6 +105,8 @@ final class Settings extends LinearLayout {
         choice(T.TAPS, new int[] {T.TAPS_USUAL, T.TAPS_BOTH, T.TAPS_SWAPPED}, look.taps, LookSheet.Chosen.NOTHING,
                 false, which -> look.taps = which);
         toggle(T.VOLUME_KEYS, look.volume, LookSheet.Chosen.NOTHING, on -> look.volume = on);
+        choice(T.SCROLL_SPEED, new int[] {T.SPEED_SLOW, T.SPEED_NORMAL, T.SPEED_FAST}, look.speed,
+                LookSheet.Chosen.NOTHING, false, which -> look.speed = which);
         toggle(T.LOCK_ROTATION, look.locked, LookSheet.Chosen.ROTATION, on -> look.locked = on);
         rows.addView(rule(), apart());
         TextView reset = name(T.RESET_DEFAULTS);

@@ -235,6 +235,42 @@ fn the_text_is_set_as_the_reader_wants_at_the_same_place() {
     assert!(reading.text(text::SELECTED, 0).ends_with("remarkable"));
 }
 
+/// R31: how lines end at the right is changed in the chapter in view,
+/// turned or scrolled, and not only in those entered later. (The chapter
+/// in view once stayed as it was.) No letters are drawn here, so the
+/// place of a word in its line says how the line is set: further right
+/// where the words are spread to a straight edge.
+#[test]
+fn lines_end_as_the_reader_wants_in_the_chapter_in_view() {
+    let folder = book("aligned");
+    let place = Locator { chapter: 1, position: Position { block: 20, ..Position::default() } };
+    let line = |align: u8, scroll: u8| {
+        View::parse(&format!("360 640 1 0 18 2 4 0 0 0 0 0 {align} 1 0 0 {scroll} 0 1")).unwrap()
+    };
+    let open = |view: View| {
+        Reading::open(&folder.join("book.fb2"), "book.fb2", None, view, Some(place), "", false).unwrap()
+    };
+    // How far from the left the word found first from the place stands.
+    let word_at = |reading: &mut Reading| -> f32 {
+        assert!(reading.find("enough", true));
+        told(reading, field::SELECTION).split(' ').next().unwrap().parse().unwrap()
+    };
+    for scroll in [0, 1] {
+        let (straight, ragged) = (word_at(&mut open(line(1, scroll))), word_at(&mut open(line(2, scroll))));
+        assert!(straight > ragged + 1.0, "scrolled {scroll}: the word is at {straight} and at {ragged}");
+        let mut reading = open(line(1, scroll));
+        reading.set_view(line(2, scroll));
+        assert_eq!(
+            word_at(&mut reading),
+            ragged,
+            "scrolled {scroll}: ragged, chosen while the chapter is read"
+        );
+        let mut reading = open(line(2, scroll));
+        reading.set_view(line(1, scroll));
+        assert_eq!(word_at(&mut reading), straight, "scrolled {scroll}: straight, chosen while it is read");
+    }
+}
+
 /// R29, D34: the text of a book stands in two columns where the reader
 /// wants them - on a tablet held upright too, which is too narrow for
 /// the engine to choose them by itself.
@@ -972,14 +1008,18 @@ fn a_line_along_the_foot_says_how_far_the_reader_is() {
     let line = foot(&mut reading, (360, 640), 638);
     let paper = Theme::LIGHT.background.to_pixel();
     assert!(
-        line.iter().filter(|pixel| **pixel == paper).count() <= 30,
+        line.iter().filter(|pixel| **pixel == paper).count() <= 40,
         "only the cuts between chapters are paper"
     );
     assert_eq!(line[10], line[170], "read");
     assert_eq!(line[190], line[350], "not read yet");
     assert_ne!(line[170], line[190]);
-    // Six pixels high at two pixels to the point: not higher.
-    assert!(foot(&mut reading, (360, 640), 633)
+    // Nine pixels high at two pixels to the point (half as thick again as in a window): not higher.
+    assert!(
+        foot(&mut reading, (360, 640), 632).iter().any(|pixel| *pixel == line[10]),
+        "the line is so high"
+    );
+    assert!(foot(&mut reading, (360, 640), 630)
         .iter()
         .all(|pixel| *pixel != line[10] && *pixel != line[350]));
     // The twelve parts of the book are cut apart.

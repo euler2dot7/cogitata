@@ -319,6 +319,11 @@ numbers! {
         /// step, from 0.
         SPACINGS = 9,
         MARGINS = 10,
+        /// The least height of a screen on its side, in density-independent
+        /// pixels, at which it is wide as an open book is - a tablet's, not a
+        /// phone's: two pictures of pages are shown side by side there, and
+        /// the reader's choice of scrolling is one of its own.
+        WIDE_FROM = 520,
     }
 }
 
@@ -414,6 +419,10 @@ pub const TEXTS: &[(&str, Text)] = &[
     ("TOP_INFO", say::TOP_INFO),
     ("TOP_EMPTY", say::TOP_EMPTY),
     ("TOP_WHOLE", say::TOP_WHOLE),
+    ("SCROLL_SPEED", say::SCROLL_SPEED),
+    ("SPEED_SLOW", say::SPEED_SLOW),
+    ("SPEED_NORMAL", say::SPEED_NORMAL),
+    ("SPEED_FAST", say::SPEED_FAST),
 ];
 
 /// The texts of the interface in the language spoken, in the order of

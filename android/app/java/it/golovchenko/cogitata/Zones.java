@@ -26,4 +26,14 @@ final class Zones {
         boolean forward = taps == 1 || (taps == 0 ? right : left);
         return forward ? Tap.FORWARD : Tap.BACK;
     }
+
+    /**
+     * Whether a stroke that begins so far down a screen of a height is the system's: within
+     * the strips at its top and bottom where a stroke calls the system's bar down, or leaves
+     * the app. Such a stroke does not move what is read - it once threw the text on while the
+     * bar came down. (A tap there is still a tap.)
+     */
+    static boolean systems(float y, int height, int top, int bottom) {
+        return y < top || y >= height - bottom;
+    }
 }

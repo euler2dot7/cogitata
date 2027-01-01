@@ -81,35 +81,58 @@ final class Shelf implements Library {
         /** A fixed page is as wide as the screen, and moved up and down. */
         boolean fitWidth;
         /** The text of a book is one strip that moves under the finger; else its pages are turned. */
-        boolean scroll;
+        boolean scroll = true;
         /** Fixed pages lie one after another on a strip that moves under the finger; else they are turned. */
-        boolean scrollPages;
+        boolean scrollPages = true;
+        /**
+         * The same two for a tablet on its side. Two pages lie side by side there, like an
+         * open book, and are turned - unless the reader has them scrolled there too.
+         */
+        boolean scrollWide, scrollPagesWide;
+        /** The view is a tablet's on its side now. (Not a choice, and not kept: it is how the device is held.) */
+        boolean wide;
         /** The columns of text side by side: 0 as many as are comfortable, 1 one, 2 two wherever they fit. */
         int columns;
         /** Which sides turn forward: 0 the right one, 1 both, 2 the left one. */
         int taps;
         /** The picture stays as it is when the phone is turned. */
         boolean locked;
-        /** The keys of the volume turn the pages: only if the reader has it so. */
-        boolean volume;
+        /** The keys of the volume turn the pages, unless the reader has them left alone. */
+        boolean volume = true;
+        /** How fast what is thrown goes on: 0 slowly, 1 as at first, 2 fast ({@link #thrown}). */
+        int speed = 1;
         /** What is at the top of the screen while a book is read: one of {@link Top}'s. */
-        int top = Top.STATUS;
+        int top = Top.INFO;
         /** How bright the screen is, 0.01 to 1; less than 0: as the system has it. */
         float brightness = -1f;
 
         /**
-         * The look before the reader has chosen anything. On a `small` screen - a phone's - the
-         * text is a little smaller, so that a line has its words, and a fixed page is as wide
-         * as the screen and moves under the finger: whole, it could not be read.
+         * The look before the reader has chosen anything. What is read is scrolled, but on a
+         * tablet on its side. On a `small` screen - a phone's - the text is a little smaller,
+         * so that a line has its words, and a fixed page is as wide as the screen: whole, it
+         * could not be read.
          */
         static Look fresh(boolean small) {
             Look look = new Look();
             if (small) {
                 look.size = 17f;
                 look.fitWidth = true;
-                look.scrollPages = true;
             }
             return look;
+        }
+
+        /**
+         * The share of the finger's speed at which what it has thrown goes on. At the
+         * finger's own - the fast one, and the only one at first - the lines went by faster
+         * than the eye follows them, and further than was meant: three quarters is the usual.
+         */
+        float thrown() {
+            return speed <= 0 ? 0.5f : speed == 1 ? 0.75f : 1f;
+        }
+
+        /** The view has this size: so the device is held. */
+        void held(int width, int height, float density) {
+            wide = width > height && height / density >= Wire.Choices.WIDE_FROM;
         }
 
         /** Take every choice of another look. */
@@ -125,10 +148,13 @@ final class Shelf implements Library {
             fitWidth = other.fitWidth;
             scroll = other.scroll;
             scrollPages = other.scrollPages;
+            scrollWide = other.scrollWide;
+            scrollPagesWide = other.scrollPagesWide;
             columns = other.columns;
             taps = other.taps;
             locked = other.locked;
             volume = other.volume;
+            speed = other.speed;
             top = other.top;
             brightness = other.brightness;
         }
@@ -140,12 +166,12 @@ final class Shelf implements Library {
          */
         void choose(int chosen) {
             columns = Math.max(0, Math.min(2, chosen));
-            scroll = false;
+            scroll(false, false);
         }
 
         /** The choice of columns that is in force, or -1 while the text is scrolled: then none is. */
         int columnsInForce() {
-            return scroll ? -1 : columns;
+            return scrolled(false) ? -1 : columns;
         }
 
         /**
@@ -159,9 +185,28 @@ final class Shelf implements Library {
             return choose;
         }
 
-        /** Whether what is read moves as one strip: `pictures` says that its pages are fixed ones. */
+        /**
+         * Whether what is read moves as one strip, as the device is held now: `pictures` says
+         * that its pages are fixed ones.
+         */
         boolean scrolled(boolean pictures) {
+            if (wide) {
+                return pictures ? scrollPagesWide : scrollWide;
+            }
             return pictures ? scrollPages : scroll;
+        }
+
+        /** The reader has what is read scrolled, or turned: as the device is held now, and from now on so held. */
+        void scroll(boolean pictures, boolean on) {
+            if (wide && pictures) {
+                scrollPagesWide = on;
+            } else if (wide) {
+                scrollWide = on;
+            } else if (pictures) {
+                scrollPages = on;
+            } else {
+                scroll = on;
+            }
         }
 
         /**
@@ -204,6 +249,7 @@ final class Shelf implements Library {
         String line(int width, int height, float density, float scale, boolean night, boolean pictures,
                 int[] insets, boolean foot) {
             // Each number where the core looks for it.
+            held(width, height, density);
             float[] n = new float[Wire.Line.COUNT];
             n[Wire.Line.WIDTH] = width;
             n[Wire.Line.HEIGHT] = height;
@@ -530,10 +576,13 @@ final class Shelf implements Library {
         look.scroll = is("scroll", look.scroll);
         // ... and one choice of scrolling for text and for fixed pages: it was for both.
         look.scrollPages = is(has("scrollPages") ? "scrollPages" : "scroll", look.scrollPages);
+        look.scrollWide = is("scrollWide", look.scrollWide);
+        look.scrollPagesWide = is("scrollPagesWide", look.scrollPagesWide);
         look.columns = within(whole("columns", look.columns), 3);
         look.taps = within(whole("taps", look.taps), 3);
         look.locked = is("locked", look.locked);
         look.volume = is("volume", look.volume);
+        look.speed = within(whole("speed", look.speed), 3);
         look.top = within(whole("top", look.top), Top.CHOICES);
         look.brightness = number("brightness", look.brightness);
         return look;
@@ -557,10 +606,13 @@ final class Shelf implements Library {
         kept.put("fitWidth", String.valueOf(look.fitWidth));
         kept.put("scroll", String.valueOf(look.scroll));
         kept.put("scrollPages", String.valueOf(look.scrollPages));
+        kept.put("scrollWide", String.valueOf(look.scrollWide));
+        kept.put("scrollPagesWide", String.valueOf(look.scrollPagesWide));
         kept.put("columns", String.valueOf(look.columns));
         kept.put("taps", String.valueOf(look.taps));
         kept.put("locked", String.valueOf(look.locked));
         kept.put("volume", String.valueOf(look.volume));
+        kept.put("speed", String.valueOf(look.speed));
         kept.put("top", String.valueOf(look.top));
         kept.put("brightness", String.valueOf(look.brightness));
         // What earlier versions kept under other names is kept under the new ones now.

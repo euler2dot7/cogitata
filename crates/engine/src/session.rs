@@ -1091,6 +1091,14 @@ impl Session {
         }
     }
 
+    /// The book hands its chapters out otherwise from now on - set another
+    /// way, say: the one in view is read again and laid out anew. The
+    /// reader stays at the same text, as when the look changes.
+    pub fn read_again(&mut self) {
+        self.chapter = self.read_chapter(self.chapter_index);
+        self.reflow();
+    }
+
     /// Set the text in other fonts. The reader stays at the same text.
     pub fn set_fonts(&mut self, fonts: Rc<dyn FontBackend>) {
         self.fonts = fonts;

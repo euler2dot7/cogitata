@@ -25,6 +25,12 @@ interface OpenBook {
          */
         void stripped(Bitmap page, State state);
 
+        /**
+         * The book was laid out for another view or another look, and this is its page:
+         * whatever pictures are kept of it as it was show it no longer.
+         */
+        void relaid(Bitmap page, State state);
+
         /** There is more in the list of all the places found, or it is complete: it can be asked for again. */
         void found();
 
@@ -63,7 +69,10 @@ interface OpenBook {
     /** The view has another size, or the reader chose another look. */
     void view(String view, int w, int h);
 
-    /** Ask something of the book. A page that changed is painted before `then` is told. */
+    /**
+     * Ask something of the book. A page that changed is shown before `then` is told, and in
+     * the same turn of the screen's thread: nothing is drawn between the two.
+     */
     void act(int what, float x, float y, long id, Came then);
 
     /**

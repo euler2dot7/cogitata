@@ -25,13 +25,15 @@ test plan, and what was measured.
   pages are turned. A finger along the left edge sets the brightness. Along the foot of the
   page a thin line says how far into the book the reader is, cut where its chapters begin, as
   in the window of the desktop.
-- **Scrolling:** a book of text can be read as one strip instead: it moves under the finger,
-  goes on when thrown, and a tap at a side glides on by a screen. Chapter follows chapter. A
-  page is still a page: its number, a bookmark and the place kept are the same either way
-  (but where two pages lie side by side, on a tablet on its side, scrolled text is one column
-  with pages of its own). The pages of a PDF or DjVu can be scrolled too, by a choice of their
-  own: they lie one under another, each as large as when it was turned, and a tap at a side
-  glides to the next one. On a phone a PDF is so at first, and as wide as the screen.
+- **Scrolling:** a book of text is read as one strip at first: it moves under the finger,
+  goes on when thrown, and a tap at a side glides on by a screen. Chapter follows chapter. Its
+  pages can be turned instead, by a switch. A page is still a page: its number, a bookmark and
+  the place kept are the same either way (but where two pages lie side by side, on a tablet on
+  its side, scrolled text is one column with pages of its own). The pages of a PDF or DjVu are
+  scrolled at first too, by a choice of their own: they lie one under another, each as large as
+  when it was turned, and a tap at a side glides to the next one; on a phone they are as wide
+  as the screen. On a tablet on its side two pages lie side by side at first, and are turned:
+  what the reader chooses there is kept for a tablet so held.
 - **Notes of the book:** a tap on the number of a note shows the note over the foot of the page.
 - **Bars:** at the top, the title and the part. At the bottom, in reach of a thumb: a slider
   through the book and the page number (tap it to go to a page); contents, bookmarks and
@@ -51,7 +53,8 @@ test plan, and what was measured.
   either ends scrolling); for a PDF or DjVu how a page is fitted, whether its margins are cut,
   scrolling, and a PDF as text; which side of the screen turns the page (for the right hand,
   for one thumb, for the left hand), what is at the top of the screen beside the camera (Android's
-  bar, the time and the page number, nothing, or the page itself), the volume keys, and whether the screen turns with the
+  bar, the time and the page number, nothing, or the page itself), the volume keys, how fast what
+  is thrown goes on (slowly, as at first, or as fast as the finger went), and whether the screen turns with the
   device. "Reset to defaults" puts everything back. Two fingers on a page of text change its
   size.
 - **Marks:** hold a word, then draw the selection out by its two handles. Highlight in four
