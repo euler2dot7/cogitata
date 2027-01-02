@@ -14,6 +14,10 @@
   <img src="https://img.shields.io/badge/Android-4.3%2B-informational" alt="Android 4.3 and later">
 </p>
 
+<p align="center">
+  <a href="https://play.google.com/store/apps/details?id=it.golovchenko.cogitata"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" height="80" alt="Get it on Google Play"></a>
+</p>
+
 cogitata reads EPUB and FB2 books as text set for your screen, and PDF and DjVu books as their
 pages. The four formats are read, laid out and drawn by its own code, written in Rust and shared
 by the Linux program and the Android app. It has no network access, no ads and no tracking.
