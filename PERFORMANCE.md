@@ -1,7 +1,7 @@
 # Cogitata: performance work and status
 
 Language: ASD-STE100 Simplified Technical English.
-Date of the last measurement: 2026-11-27.
+Date of the last measurement: 2027-01-02 (section 3.5).
 
 This file records the performance work on cogitata. It gives the
 measurements, the changes, the comparison with other readers, and the
@@ -86,6 +86,8 @@ work that remains. Use it to continue the work later.
 ### 2.4 Scripts
 
 The scripts were temporary files. Appendix A gives the two main scripts.
+Since 2027-01-02 the comparison with mupdf is a script of the repository:
+`bench/compare.sh` (section 3.5). Its first lines tell you how to use it.
 
 - `one.sh LABEL FILE CMD...` measures one launch of one program.
 - `trace.sh BINARY FILE` measures the first frame of cogitata 3 times.
@@ -230,6 +232,66 @@ The binary is 0.9 MB. It depends only on `rustix` and `miniz_oxide`.
 | fb2 (before item 6) | approximately 200 ms | 48 MB | 25 MB | 1 ms |
 | fb2 (after item 6) | approximately 90 ms | 39 MB | 25 MB | 1 ms |
 | fb2 (after item 7) | approximately 32 ms | 8.3 MB | 8.4 MB | 1 ms |
+
+### 3.5 Cogitata 0.1.4 and mupdf 1.28.7 (2027-01-02)
+
+`bench/compare.sh` made this table. Run it again to make the table again:
+
+```
+mkdir -p bench/samples        # put the sample books there (the folder is not in git)
+bench/compare.sh              # or: bench/compare.sh BOOK...
+```
+
+- The script builds cogitata, then launches each program with each book:
+  one warm-up launch, then 3 measured launches in turn. The table gives
+  the medians.
+- Each launch has a new Xvfb server and an empty home directory.
+- The script cannot stop in a wait. Each wait has a limit, and a launch
+  that is longer than 60 s (`LIMIT`) is stopped. The script stops only
+  the process IDs that it started.
+- If the first page is blank, the picture is one flat colour. Then "Page
+  on screen" is the time when the script first saw that picture, after
+  the program did no work for 1.5 s. The first page of mupdf for the EPUB
+  and the FB2 samples is blank.
+
+The samples are those of section 2.3, with two differences: the EPUB is
+a different book (14 MB), and the text PDF is possibly a different file
+(62 pages, 0.9 MB). The script gives the FB2 to mupdf unzipped.
+
+| File | Program | Window | Page on screen | CPU to start | Memory after open | Memory after 30 pages | CPU for 30 pages |
+|---|---|---|---|---|---|---|---|
+| djvu | cogitata | 195 ms | 451 ms | 0.47 s | 24 MB | 35 MB | 0.69 s |
+|  | mupdf | cannot open | | | | | |
+| epub | cogitata | 98 ms | 147 ms | 0.22 s | 18 MB | 18 MB | 0.07 s |
+|  | mupdf | 650 ms | 668 ms | 0.55 s | 78 MB | 82 MB | 0.10 s |
+| fb2 | cogitata | 102 ms | 179 ms | 0.20 s | 18 MB | 39 MB | 0.14 s |
+|  | mupdf | 1233 ms | 1253 ms | 1.14 s | 64 MB | 68 MB | 0.23 s |
+| pdf-big | cogitata | 102 ms | 195 ms | 0.11 s | 23 MB | 30 MB | 0.37 s |
+|  | mupdf | 125 ms | 144 ms | 0.03 s | 16 MB | 46 MB | 0.63 s |
+| pdf-scan | cogitata | 101 ms | 155 ms | 0.05 s | 23 MB | 28 MB | 0.44 s |
+|  | mupdf | 116 ms | 134 ms | 0.02 s | 14 MB | 41 MB | 0.71 s |
+| pdf-text | cogitata | 99 ms | 150 ms | 0.04 s | 22 MB | 32 MB | 0.30 s |
+|  | mupdf | 117 ms | 141 ms | 0.02 s | 18 MB | 25 MB | 0.20 s |
+
+Results:
+
+- PDF, window: cogitata shows its window 15 to 23 ms before mupdf.
+- PDF, page on screen: mupdf is 9 ms faster for the text PDF, 21 ms for
+  the scans with a text layer and 51 ms for the large PDF with a JPEG
+  cover.
+- PDF, 30 pages: for the scans, cogitata uses approximately 40% less
+  CPU and 13 to 16 MB less memory. For the text PDF, mupdf uses 0.10 s
+  less CPU and 7 MB less memory.
+- PDF, start: mupdf uses less CPU (0.02 to 0.08 s less) and 4 to 9 MB
+  less memory.
+- EPUB: cogitata shows the page in 147 ms and uses 18 MB. Mupdf shows
+  it in 668 ms and uses 78 MB.
+- FB2: cogitata shows the page in 179 ms and uses 18 MB. Mupdf shows it
+  in 1253 ms and uses 64 MB.
+- Mupdf cannot read DjVu.
+- The windows do not have the same size: cogitata opens 820 x 1040
+  pixels, mupdf 794 x 720. Thus cogitata paints more pixels for each
+  page.
 
 ## 4. Completed changes
 
